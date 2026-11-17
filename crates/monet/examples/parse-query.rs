@@ -9,7 +9,7 @@ pub struct Pagination {
     pub offset: i32,
 }
 
-async fn parse_query(_: &(), req: Request) -> Result<String, Error> {
+async fn parse_query(req: Request) -> Result<String, Error> {
     let q = req.query_params::<Pagination>()?;
     Ok(q.offset.to_string())
 }

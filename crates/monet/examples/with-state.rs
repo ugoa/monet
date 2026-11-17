@@ -33,6 +33,10 @@ impl AppState {
     }
 }
 
+async fn root(_req: Request) -> String {
+    "hello".to_string()
+}
+
 async fn greeting(app: &AppState, _req: Request) -> String {
     format!(
         "{:?} served {} request(s), paths so far: {:?}",
@@ -60,7 +64,8 @@ fn main() {
 
     monet::Server::new(addr, async || {
         let router = Router::new()
-            .at("/", get(greeting))
+            .at("/", get(root))
+            .at("/hi", get(greeting))
             .at("/other", get(greeting))
             .wrap_by(count);
         (AppState::init().await, router)

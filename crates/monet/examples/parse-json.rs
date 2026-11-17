@@ -10,12 +10,12 @@ pub struct UserPayload {
     pub password: String,
 }
 
-async fn parse_json(_: &(), req: Request) -> Result<Json<UserPayload>, Error> {
+async fn parse_json(req: Request) -> Result<Json<UserPayload>, Error> {
     req.into_json().await
 }
 
 // Return a serde_json::Value using the json! macro
-async fn return_json(_: &(), _req: Request) -> Json<Value> {
+async fn return_json(_req: Request) -> Json<Value> {
     let data = json!({
         "status": "success",
         "data": { "id": 1, "name": "example" }

@@ -11,7 +11,7 @@ struct Scan {
 
 // curl 0.0.0.0:9527/users/35/posts/7
 // expect: User 35 posted #7
-async fn analysis(_: &(), req: Request) -> String {
+async fn analysis(req: Request) -> String {
     let path: Path<Scan> = req.path().unwrap();
     format!("User {} posted #{}", path.user_id, path.post_id)
 }

@@ -3,22 +3,22 @@ use std::net::SocketAddr;
 use http::HeaderValue;
 use monet::{Chain, Request, Response, Router, get};
 
-async fn endpoint(_: &(), _req: Request) -> &'static str {
+async fn endpoint(_req: Request) -> &'static str {
     println!("endpoint");
     "endpoint"
 }
 
-async fn inner(_: &(), req: Request, chain: Chain<'_, ()>) -> Response {
+async fn inner(req: Request, chain: Chain<'_, ()>) -> Response {
     println!("inner");
     chain.next(req).await
 }
 
-async fn outer(_: &(), req: Request, chain: Chain<'_, ()>) -> Response {
+async fn outer(req: Request, chain: Chain<'_, ()>) -> Response {
     println!("outer");
     chain.next(req).await
 }
 
-async fn outmost(_: &(), req: Request, chain: Chain<'_, ()>) -> Response {
+async fn outmost(req: Request, chain: Chain<'_, ()>) -> Response {
     println!("outmost");
 
     let mut resp = chain.next(req).await;

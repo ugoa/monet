@@ -2,7 +2,7 @@ use std::net::SocketAddr;
 
 use monet::{Router, get, request::Request, types::Html};
 
-async fn return_html(_: &(), _req: Request) -> Html<&'static str> {
+async fn return_html(_req: Request) -> Html<&'static str> {
     Html(
         r#"
         <!doctype html>

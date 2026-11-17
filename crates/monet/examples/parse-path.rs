@@ -9,7 +9,7 @@ struct Expected {
     name: String,
 }
 
-async fn parse_path(_: &(), req: Request) -> Result<String, Error> {
+async fn parse_path(req: Request) -> Result<String, Error> {
     let path: Path<Expected> = req.path()?;
     Ok(format!("Received id: {}, name: {}", path.id, path.name))
 }

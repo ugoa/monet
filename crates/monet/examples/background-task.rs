@@ -3,7 +3,7 @@ use std::{net::SocketAddr, time::Duration};
 use compio::runtime::time::sleep;
 use monet::{Request, Router, get};
 
-async fn spawn_background_task(_: &(), _req: Request) -> &'static str {
+async fn spawn_background_task(_req: Request) -> &'static str {
     monet::spawn(async {
         let sec = 2;
         sleep(Duration::from_millis(sec * 1000)).await;

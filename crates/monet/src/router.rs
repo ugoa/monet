@@ -13,7 +13,10 @@ use http::Method;
 
 use crate::{
     NEVEL_FAIL, ServeDir,
-    handler::{Endpoint, Middleware, ResponseFuture, middleware::strip_prefix::StripPrefix},
+    handler::{
+        Endpoint, IntoEndpoint, IntoMiddleware, Middleware, ResponseFuture,
+        middleware::strip_prefix::StripPrefix,
+    },
     request::Request,
     response::Response,
     router::url::{NEST_TAIL_PARAM, insert_matched_params},
@@ -95,51 +98,51 @@ impl<S: 'static> std::fmt::Debug for Chain<'_, S> {
     }
 }
 
-pub fn get<S: 'static>(endpoint: impl Endpoint<S>) -> Route<S> {
+pub fn get<S: 'static, M>(endpoint: impl IntoEndpoint<S, M>) -> Route<S> {
     on(endpoint, Method::GET)
 }
 
-pub fn post<S: 'static>(endpoint: impl Endpoint<S>) -> Route<S> {
+pub fn post<S: 'static, M>(endpoint: impl IntoEndpoint<S, M>) -> Route<S> {
     on(endpoint, Method::POST)
 }
 
-pub fn connect<S: 'static>(endpoint: impl Endpoint<S>) -> Route<S> {
+pub fn connect<S: 'static, M>(endpoint: impl IntoEndpoint<S, M>) -> Route<S> {
     on(endpoint, Method::CONNECT)
 }
 
-pub fn head<S: 'static>(endpoint: impl Endpoint<S>) -> Route<S> {
+pub fn head<S: 'static, M>(endpoint: impl IntoEndpoint<S, M>) -> Route<S> {
     on(endpoint, Method::HEAD)
 }
 
-pub fn put<S: 'static>(endpoint: impl Endpoint<S>) -> Route<S> {
+pub fn put<S: 'static, M>(endpoint: impl IntoEndpoint<S, M>) -> Route<S> {
     on(endpoint, Method::PUT)
 }
 
-pub fn patch<S: 'static>(endpoint: impl Endpoint<S>) -> Route<S> {
+pub fn patch<S: 'static, M>(endpoint: impl IntoEndpoint<S, M>) -> Route<S> {
     on(endpoint, Method::PATCH)
 }
 
-pub fn delete<S: 'static>(endpoint: impl Endpoint<S>) -> Route<S> {
+pub fn delete<S: 'static, M>(endpoint: impl IntoEndpoint<S, M>) -> Route<S> {
     on(endpoint, Method::DELETE)
 }
 
-pub fn trace<S: 'static>(endpoint: impl Endpoint<S>) -> Route<S> {
+pub fn trace<S: 'static, M>(endpoint: impl IntoEndpoint<S, M>) -> Route<S> {
     on(endpoint, Method::TRACE)
 }
 
-pub fn options<S: 'static>(endpoint: impl Endpoint<S>) -> Route<S> {
+pub fn options<S: 'static, M>(endpoint: impl IntoEndpoint<S, M>) -> Route<S> {
     on(endpoint, Method::OPTIONS)
 }
 
-pub fn any<S: 'static>(endpoint: impl Endpoint<S>) -> Route<S> {
+pub fn any<S: 'static, M>(endpoint: impl IntoEndpoint<S, M>) -> Route<S> {
     let mut mr = MethodRoute::new();
     mr.fallback(endpoint);
     Route::MethodRoute(mr)
 }
 
-fn on<S: 'static>(endpoint: impl Endpoint<S>, method: Method) -> Route<S> {
+fn on<S: 'static, M>(endpoint: impl IntoEndpoint<S, M>, method: Method) -> Route<S> {
     let mut mr = MethodRoute::new();
-    mr.register(endpoint, method);
+    mr.register(endpoint.into_endpoint(), method);
 
     Route::MethodRoute(mr)
 }
@@ -253,8 +256,8 @@ impl<S: 'static> Router<S> {
         self.at(&wildcard_path, Route::Service(layers))
     }
 
-    pub fn wrap_by(mut self, mw: impl Middleware<S>) -> Self {
-        let shared: Rc<dyn Middleware<S>> = Rc::new(mw);
+    pub fn wrap_by<M>(mut self, mw: impl IntoMiddleware<S, M>) -> Self {
+        let shared: Rc<dyn Middleware<S>> = Rc::new(mw.into_middleware());
 
         self.routes.iter_mut().for_each(|route| match route {
             Route::MethodRoute(mr) => mr.map.iter_mut().for_each(|(_, layers)| {
@@ -268,8 +271,8 @@ impl<S: 'static> Router<S> {
         self
     }
 
-    pub fn catch(mut self, endpoint: impl Endpoint<S>) -> Self {
-        self.fallback = Some(Rc::new(endpoint));
+    pub fn catch<M>(mut self, endpoint: impl IntoEndpoint<S, M>) -> Self {
+        self.fallback = Some(Rc::new(endpoint.into_endpoint()));
         self
     }
 
@@ -330,39 +333,39 @@ impl<'a, S: 'static> Chain<'a, S> {
 }
 
 impl<S: 'static> Route<S> {
-    pub fn head(self, endpoint: impl Endpoint<S>) -> Self {
+    pub fn head<M>(self, endpoint: impl IntoEndpoint<S, M>) -> Self {
         self.register(endpoint, Method::HEAD)
     }
 
-    pub fn get(self, endpoint: impl Endpoint<S>) -> Self {
+    pub fn get<M>(self, endpoint: impl IntoEndpoint<S, M>) -> Self {
         self.register(endpoint, Method::GET)
     }
 
-    pub fn post(self, endpoint: impl Endpoint<S>) -> Self {
+    pub fn post<M>(self, endpoint: impl IntoEndpoint<S, M>) -> Self {
         self.register(endpoint, Method::POST)
     }
 
-    pub fn put(self, endpoint: impl Endpoint<S>) -> Self {
+    pub fn put<M>(self, endpoint: impl IntoEndpoint<S, M>) -> Self {
         self.register(endpoint, Method::PUT)
     }
 
-    pub fn patch(self, endpoint: impl Endpoint<S>) -> Self {
+    pub fn patch<M>(self, endpoint: impl IntoEndpoint<S, M>) -> Self {
         self.register(endpoint, Method::PATCH)
     }
 
-    pub fn delete(self, endpoint: impl Endpoint<S>) -> Self {
+    pub fn delete<M>(self, endpoint: impl IntoEndpoint<S, M>) -> Self {
         self.register(endpoint, Method::DELETE)
     }
 
-    pub fn connect(self, endpoint: impl Endpoint<S>) -> Self {
+    pub fn connect<M>(self, endpoint: impl IntoEndpoint<S, M>) -> Self {
         self.register(endpoint, Method::CONNECT)
     }
 
-    pub fn options(self, endpoint: impl Endpoint<S>) -> Self {
+    pub fn options<M>(self, endpoint: impl IntoEndpoint<S, M>) -> Self {
         self.register(endpoint, Method::OPTIONS)
     }
 
-    pub fn trace(self, endpoint: impl Endpoint<S>) -> Self {
+    pub fn trace<M>(self, endpoint: impl IntoEndpoint<S, M>) -> Self {
         self.register(endpoint, Method::TRACE)
     }
 
@@ -388,16 +391,16 @@ impl<S: 'static> Route<S> {
         }
     }
 
-    pub fn register(mut self, endpoint: impl Endpoint<S>, method: Method) -> Self {
+    pub fn register<M>(mut self, endpoint: impl IntoEndpoint<S, M>, method: Method) -> Self {
         if let Route::MethodRoute(ref mut mr) = self {
-            mr.register(endpoint, method);
+            mr.register(endpoint.into_endpoint(), method);
         }
         self
     }
 
-    pub fn any(mut self, endpoint: impl Endpoint<S>) -> Self {
+    pub fn any<M>(mut self, endpoint: impl IntoEndpoint<S, M>) -> Self {
         if let Route::MethodRoute(ref mut mr) = self {
-            mr.fallback = Some(Rc::new(endpoint));
+            mr.fallback = Some(Rc::new(endpoint.into_endpoint()));
         }
         self
     }
@@ -408,8 +411,8 @@ impl<S: 'static> MethodRoute<S> {
         Default::default()
     }
 
-    pub fn fallback(&mut self, endpoint: impl Endpoint<S>) {
-        self.fallback = Some(Rc::new(endpoint));
+    pub fn fallback<M>(&mut self, endpoint: impl IntoEndpoint<S, M>) {
+        self.fallback = Some(Rc::new(endpoint.into_endpoint()));
     }
 
     fn register(&mut self, endpoint: impl Endpoint<S>, method: Method) {

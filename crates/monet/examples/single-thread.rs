@@ -3,7 +3,7 @@ use std::net::SocketAddr;
 use monet::{Request, Router, get};
 use tracing::trace;
 
-async fn light(_: &(), _req: Request) -> String {
+async fn light(_req: Request) -> String {
     let received = jiff::Zoned::now();
     compio::runtime::time::sleep(std::time::Duration::from_millis(2000)).await;
     let handled = jiff::Zoned::now();
@@ -11,7 +11,7 @@ async fn light(_: &(), _req: Request) -> String {
     format!("Request received at {received}, response sent at {handled}\n",)
 }
 
-async fn heavy(_: &(), _req: Request) -> String {
+async fn heavy(_req: Request) -> String {
     let received = jiff::Zoned::now();
     compio::runtime::time::sleep(std::time::Duration::from_millis(4000)).await;
     let handled = jiff::Zoned::now();
@@ -29,7 +29,7 @@ fn main() {
     trace!("Server running at: {}", addr);
 
     let app = Router::new()
-        .at("/", get(async |_: &(), _req: Request| format!("hi")))
+        .at("/", get(async |_req: Request| format!("hi")))
         .at("/light", get(light))
         .at("/heavy", get(heavy));
 
