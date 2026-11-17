@@ -1,4 +1,3 @@
-mod project;
 mod tests;
 pub(crate) mod url;
 

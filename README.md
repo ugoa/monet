@@ -61,10 +61,6 @@ fn main() {
 - Chain methods on a single route: `get(a).post(b).any(c)`.
 - `Router::nest(prefix, router)` — mount a sub-router under a prefix.
 - `Router::merge(other)` — merge two routers (panics on conflicting method handlers).
-- `Router::nest_with(prefix, router, project)` / `Router::merge_with(router, project)` — the same
-  for a sub-router that has its *own* state type (see [Modules with their own state](#modules-with-their-own-state)).
-- `Router::wrap_by_with(middleware, project)` — the same idea for one middleware that has its own
-  state type, for example a middleware from a plugin (see [Middleware from plugins](#middleware-from-plugins)).
 - `Router::catch(endpoint)` — global fallback for unmatched paths. Without one, a request to an
   unregistered path currently panics instead of returning a 404.
 - `Router::serve_dir(path, dir)` — static file serving (see below).
@@ -175,25 +171,10 @@ Router::new()
 - The derive is on by default. Turn it off with `default-features = false`, and implement
   `Has<T>` by hand: `impl Has<AuthState> for AppState { fn get(&self) -> &AuthState { &self.auth } }`.
 
-See the `derive-state` example. For a projection that is not a plain field, use the explicit
-closure forms below.
-
-#### Modules with their own state, with an explicit projection
-
-A module can also be written as a router with its own state type, and plugged into the app by
-borrowing that part of the app state with a closure, with no cloning:
-
-```rust
-fn auth_router() -> Router<AuthState> { .. }       // handlers here take `&AuthState`
-
-Router::new()
-    .at("/", get(home))
-    .nest_with("/auth", auth_router(), |app: &AppState| &app.auth)
-```
-
-`merge_with` does the same without a path prefix, and `Router::map_state` is the underlying
-building block. Each handler and middleware of the module is wrapped in a small adapter, costing
-one extra indirect call per layer per request.
+See the `derive-state` example. A part must be a direct field of the state struct. For two parts of
+the same type (`primary: Db`, `replica: Db`), give each its own newtype. A module that has its own
+state type is written as a router that is generic over the root state (see the
+`nested-route-with-state` and `merge-route-with-state` examples).
 
 #### Background jobs with state
 
@@ -236,30 +217,33 @@ Router::new()
 
 #### Middleware from plugins
 
-With `#[derive(monet::State)]` (see [Parts of the state, found by type](#parts-of-the-state-found-by-type)) a plugin
-middleware needs no projection at all: you just call `wrap_by`. The explicit form below works for a
-plugin that ships its own state type and a `Middleware<PluginState>`.
-
 A plugin crate should not know the state type of your app. It ships a small state type of its own,
-and a middleware written against that type (an `async fn(Request, &PluginState, Chain<'_>)`, or a
-type that implements `Middleware<PluginState>`). You keep the plugin's state in a field of your
-`AppState`, and lend that field to the plugin:
+and a middleware that asks for it by type. There are two ways to write the middleware:
 
 ```rust
-struct AppState { visits: VisitState }    // `VisitState` comes from the plugin crate
+// 1. An `async fn` that takes the plugin's part of the state:
+pub async fn count_visits(req: Request, visits: &VisitState, chain: Chain<'_>) -> Response { .. }
+
+// 2. A type, with a bound on its impl:
+impl<S: Has<AuditState> + 'static> Middleware<S> for Audit { .. }   // calls `state.get()`
+```
+
+You keep the plugin's state in a field of your `AppState`, put `#[derive(monet::State)]` on it,
+and call `wrap_by`. The router finds the plugin's state by type:
+
+```rust
+#[derive(monet::State)]
+struct AppState { visits: VisitState, audit: AuditState }    // both come from plugin crates
 
 Router::new()
     .at("/", get(home))
-    .wrap_by_with(count_visits, |app: &AppState| &app.visits)
+    .wrap_by(count_visits)
+    .wrap_by(Audit)
 ```
 
-The lend is a plain borrow, so nothing is cloned. Your handlers can read the plugin's data through
-the same field. Plugin state lives in your `AppState`, so it is per worker. A plugin that needs a
-value for all workers must hold an `Arc` inside its state type. See the `plugin-state` example.
-
-A middleware can also be generic over your state and ask for a trait (`impl<S: HasAudit + 'static>
-Middleware<S>`). Then you implement that trait for your state. This works, but `wrap_by_with` needs
-no trait impl from you.
+Your handlers can read the plugin's data through the same fields. Plugin state lives in your
+`AppState`, so it is per worker. A plugin that needs a value for all workers must hold an `Arc`
+inside its state type. See the `plugin-state` example.
 
 Built-in middlewares:
 
@@ -330,9 +314,9 @@ The [`crates/monet/examples`](crates/monet/examples) directory contains runnable
 | `simple-middleware` | Before/after middleware and response mutation |
 | `with-state` | Per-worker application state borrowed as `&State` |
 | `derive-state` | `#[derive(monet::State)]`: handlers and a middleware that take different parts of the state, found by type |
-| `plugin-state` | Middleware from plugins that keep data in their own state type, via `wrap_by_with` |
-| `nested-route-with-state` | A module with its own state, mounted with `nest_with` |
-| `merge-route-with-state` | Modules with their own state, combined with `merge_with` |
+| `plugin-state` | Middleware from plugins that keep data in their own state type, found by type |
+| `nested-route-with-state` | A module with its own state (generic over the root state), mounted with `nest` |
+| `merge-route-with-state` | Modules with their own state (generic over the root state), combined with `merge` |
 | `nested-route`, `nested-route-2` | Nesting routers and nested path params |
 | `merge-route` | Merging independent routers |
 | `wildcard-route` | Catch-all and matched-path reporting |
@@ -359,8 +343,7 @@ crates/
     src/
       server.rs   # Server builder, workers, core affinity, event loop, background jobs
       router.rs   # routing, nesting, merging, middleware chains
-      router/
-        project.rs # map_state / nest_with / merge_with: sub-routers with their own state
+      state.rs    # `Has<T>`: parts of the state, found by type
       request.rs  # request parts, extractors, request extensions
       response.rs # IntoResponse implementations
       handler/    # Endpoint/Middleware traits + built-in impls

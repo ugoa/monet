@@ -73,3 +73,15 @@ jiff = "0.2.23"
 [[example]]
 name = "derive-state"
 required-features = ["derive"]
+
+[[example]]
+name = "nested-route-with-state"
+required-features = ["derive"]
+
+[[example]]
+name = "merge-route-with-state"
+required-features = ["derive"]
+
+[[example]]
+name = "plugin-state"
+required-features = ["derive"]

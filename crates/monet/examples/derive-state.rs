@@ -79,7 +79,7 @@ fn main() {
             .at("/requests", get(requests))
             .at("/greet", get(greet))
             .at("/summary", get(summary))
-            .wrap_by(count_requests); // found by the type `Counter`
+            .wrap_by(count_requests);
 
         let state = AppState {
             auth: Auth::default(),

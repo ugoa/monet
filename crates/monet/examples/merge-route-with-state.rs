@@ -1,8 +1,9 @@
-//! Merging routers that have their own state: `merge_with` borrows a part of the app state
-//! for each merged router, so routes from different modules live side by side at the same
-//! level (unlike `nest_with`, no path prefix is added).
+//! Merging modules that each have their own state, side by side at the same level.
 //!
-//! Each module is written against its own small state and cannot see the rest of `AppState`.
+//! Each module is a router that is generic over the root state `S`, and asks for its part with a
+//! bound (`S: Has<AuthState>`, `S: Has<MetricsState>`). A module cannot see the rest of `AppState`.
+//! With `#[derive(monet::State)]` on the app state, a plain `.merge(..)` is enough. Unlike `nest`,
+//! `merge` adds no path prefix.
 //!
 //! Try:
 //!   curl 0.0.0.0:9527/
@@ -12,7 +13,7 @@
 
 use std::cell::Cell;
 
-use monet::{Chain, Request, Response, Router, get};
+use monet::{Chain, Has, Request, Response, Router, get};
 
 // ---- auth module: only knows `AuthState` ----
 
@@ -26,7 +27,7 @@ async fn login(auth: &AuthState) -> String {
     format!("logged in (login #{})", auth.logins.get())
 }
 
-fn auth_router() -> Router<AuthState> {
+fn auth_router<S: Has<AuthState> + 'static>() -> Router<S> {
     Router::new().at("/login", get(login))
 }
 
@@ -50,15 +51,23 @@ async fn report(metrics: &MetricsState) -> String {
     )
 }
 
-fn metrics_router() -> Router<MetricsState> {
+fn metrics_router<S: Has<MetricsState> + 'static>() -> Router<S> {
     Router::new()
         .at("/metrics", get(report))
         .wrap_by(count_requests)
 }
 
+
+fn combined<S: Has<MetricsState> + Has<AuthState> + 'static>() -> Router<S> {
+    Router::new()
+        .at("/metrics1", get(report))
+        .at("/login1", get(login))
+        .wrap_by(count_requests)
+}
+
 // ---- the app ----
 
-#[derive(Default)]
+#[derive(Default, monet::State)]
 struct AppState {
     auth: AuthState,
     metrics: MetricsState,
@@ -75,8 +84,10 @@ fn main() {
     monet::Server::new(|| {
         let router = Router::new()
             .at("/", get(home))
-            .merge_with(auth_router(), |app: &AppState| &app.auth)
-            .merge_with(metrics_router(), |app: &AppState| &app.metrics);
+            .merge(auth_router())
+            .merge(combined())
+            .merge(metrics_router());
+
         (router, AppState::default())
     })
     .bind(addr)

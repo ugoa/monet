@@ -115,8 +115,7 @@ pub trait IntoEndpoint<S: 'static, M>: 'static {
     label = "not a middleware for state `{S}`",
     note = "a middleware is `async fn(Request, Chain)`, `async fn(Request, &State, Chain)`, or a type that implements `Middleware<State>`",
     note = "if it takes `&T` for a part `T` of the state, `{S}` needs a field of type `T`, and `#[derive(monet::State)]`",
-    note = "if it implements `Middleware<T>` for its own state type `T`, use `Router::wrap_by_with(mw, |state: &{S}| &state.field)`",
-    note = "or the middleware can implement `Middleware<S>` for any `S: Has<T>`, and then needs no projection"
+    note = "a middleware type that needs a part `T` of the state should implement `Middleware<S>` for any `S: Has<T>`"
 )]
 pub trait IntoMiddleware<S: 'static, M>: 'static {
     type Middleware: Middleware<S>;
