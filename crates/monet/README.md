@@ -7,8 +7,6 @@ It is built on top of [compio](https://github.com/compio-rs/compio) for the runt
 `axum`-flavored routing and extractor API.
 
 ```rust
-use std::net::SocketAddr;
-
 use monet::{Request, Router, get};
 
 async fn greeting(_req: Request) -> String {
@@ -16,18 +14,21 @@ async fn greeting(_req: Request) -> String {
 }
 
 fn main() {
-    let addr: SocketAddr = ([0, 0, 0, 0], 9527).into();
-
-    monet::run(addr, || Router::new().at("/", get(greeting)));
+    monet::Server::new(|| Router::new().at("/", get(greeting)))
+        .bind("0.0.0.0:9527")
+        .run();
 }
 ```
 
 ## Highlights
 
 - **io-uring first** — I/O is driven by `compio`, so on Linux it uses io-uring instead of epoll.
-- **Thread-per-core / share-nothing** — each worker owns its own runtime and per-thread `Router`,
-  avoiding cross-core synchronization on the hot path.
-- **Structured concurrency** — in-flight requests, accepted connections, and background tasks are
+- **Thread-per-core / share-nothing** — each worker owns its own runtime, `Router` and application
+  state, avoiding cross-core synchronization on the hot path.
+- **Application state without `Arc<Mutex<_>>`** — handlers and middlewares borrow the worker's
+  state as a plain `&State`. No `Arc`, no `Mutex`, no `Rc<RefCell<_>>` wrapper around it: mutate it
+  through `Cell`/`RefCell` fields.
+- **Structured concurrency** — in-flight requests, accepted connections, and background jobs are
   all tracked and raced inside a single event loop, so nothing is left dangling.
 - **Composable middleware** — plain `async fn(Request, Chain) -> Response` functions, wrapped in
   order with `wrap_by`.
@@ -38,17 +39,19 @@ fn main() {
 
 ### Runtime & concurrency
 
-- `monet::run(addrs, || Router)` — spawns one worker per CPU core, each with its own router built
-  from the factory closure (share-nothing).
-- `Server::new(|| router).bind(addrs).with_state(async || state).workers(n).run()` — builder form of
-  the above: the router factory and the (optional, async) per-worker state initializer both run on
-  each worker thread, so state can be `!Send` and handlers receive it as `&State`.
-- `SingleThreadServer::new(addrs, router).run()` — runs everything on the current thread.
-  Useful for tests, embedding, or manually managing threads.
+- `Server::new(|| router).bind(addrs).run()` — spawns one worker per CPU core, each with its
+  own router built by the factory closure (share-nothing). `.workers(n)` picks an explicit worker
+  count. The factory runs on each worker thread, inside that worker's runtime. It may be a plain
+  closure, or an `async ||` closure when setting up per-worker state needs `.await`.
+- `monet::run(addrs, || router)` — shorthand for the above.
+- Per-worker application state: return `(router, state)` from the factory instead of just a router
+  (see [Application state](#application-state)).
 - CPU core affinity per worker (best-effort; not supported on macOS).
 - `SO_REUSEPORT` so all workers can bind the same address and let the kernel load-balance.
-- `monet::spawn(fut)` — fire-and-forget background tasks that run on the calling worker's runtime
+- `monet::spawn(fut)` — fire-and-forget background jobs that run on the calling worker's runtime
   without blocking request handlers.
+- `monet::spawn_with(|state: JobState<S>| fut)` — the same, for background jobs that need the
+  worker's state (see below).
 
 ### Routing
 
@@ -58,17 +61,119 @@ fn main() {
 - Chain methods on a single route: `get(a).post(b).any(c)`.
 - `Router::nest(prefix, router)` — mount a sub-router under a prefix.
 - `Router::merge(other)` — merge two routers (panics on conflicting method handlers).
-- `Router::catch(endpoint)` — global fallback for unmatched paths.
+- `Router::nest_with(prefix, router, project)` / `Router::merge_with(router, project)` — the same
+  for a sub-router that has its *own* state type (see [Modules with their own state](#modules-with-their-own-state)).
+- `Router::catch(endpoint)` — global fallback for unmatched paths. Without one, a request to an
+  unregistered path currently panics instead of returning a 404.
 - `Router::serve_dir(path, dir)` — static file serving (see below).
 - Path syntax supports named params, wildcards, and nesting:
   - `/{id}`, `/{name}`
   - `/{*rest}` catch-all wildcards
   - `req.matched_path()` exposes the matched route pattern.
 
+### Handlers
+
+A handler is an `async fn` returning anything that implements `IntoResponse`. It may take the
+request, the application state, or both. The state, when present, comes first:
+
+```rust
+async fn hello(req: Request) -> String { .. }                       // no state needed
+async fn counter(app: &AppState, req: Request) -> String { .. }     // with state
+```
+
+Closures work too: `get(async |req: Request| "hi")`.
+
+### Application state
+
+State is a struct you define. Each worker thread builds its own instance, and every handler and
+middleware on that worker receives it as `&State`:
+
+```rust
+#[derive(Default)]
+struct AppState {
+    hits: Cell<u64>,
+    cache: RefCell<HashMap<String, String>>,
+}
+
+async fn count(app: &AppState, req: Request, chain: Chain<'_>) -> Response {
+    app.hits.set(app.hits.get() + 1);
+    chain.next(req).await
+}
+
+monet::Server::new(|| {
+    let router = Router::new().at("/", get(home)).wrap_by(count);
+    (router, AppState::default())          // (router, state)
+})
+.bind("0.0.0.0:9527")
+.run();
+
+// State that needs `.await` to set up (e.g. a per-core connection): use an async closure.
+monet::Server::new(async || {
+    let router = Router::new().at("/", get(home)).wrap_by(count);
+    (router, AppState::connect().await)
+})
+.bind("0.0.0.0:9527")
+.run();
+```
+
+Things worth knowing:
+
+- **Mutation goes through `Cell`/`RefCell`.** Many requests are in flight on one thread at once
+  (interleaved at every `.await`), so the framework can only hand out a shared `&State`, never
+  `&mut`. Thread-per-core removes `Arc` and `Mutex`, not interior mutability.
+- **Never hold a `RefCell` borrow across an `.await`** — a second request on the same worker would
+  hit a `BorrowMutError` panic. Keep borrows short, or use an async lock for state that must be
+  held across awaits.
+- **State is per worker, not global.** With `SO_REUSEPORT` the kernel spreads connections across
+  workers, so counters, sessions and caches in the state are sharded per core. To share data across
+  workers, capture an `Arc` in the factory and keep it in the state.
+- **The state may be `!Send`.** The factory runs on the worker thread, inside its runtime, so it
+  can hold `Rc`, `Cell`, per-core connections, and, with an `async ||` factory, can `.await`
+  while being built. Only the factory
+  closure itself must be `Send + Sync`.
+- **Stateless apps** return just a `Router<()>` from the factory. The state type of the router must
+  match: returning a `Router<App>` without `(router, state)` is a compile error with a hint.
+
+#### Modules with their own state
+
+A module can be written against its own small state type and plugged into the app by borrowing
+that part of the app state, with no cloning:
+
+```rust
+fn auth_router() -> Router<AuthState> { .. }       // handlers here take `&AuthState`
+
+Router::new()
+    .at("/", get(home))
+    .nest_with("/auth", auth_router(), |app: &AppState| &app.auth)
+```
+
+`merge_with` does the same without a path prefix, and `Router::map_state` is the underlying
+building block. Each handler and middleware of the module is wrapped in a small adapter, costing
+one extra indirect call per layer per request.
+
+#### Background jobs with state
+
+A handler only borrows the state for the duration of the request, so a `'static` background job
+can't capture it. `spawn_with` hands the job an owned, cloneable `JobState<S>` handle that derefs to
+`&S`, and runs it on the same worker:
+
+```rust
+async fn enqueue(app: &AppState, _req: Request) -> &'static str {
+    monet::spawn_with(|app: JobState<AppState>| async move {
+        app.done.set(app.done.get() + 1);
+    });
+    "queued"
+}
+```
+
+It panics if called off a worker thread, or if `S` is not this worker's state type (use `()` for
+stateless apps).
+
 ### Middleware
 
 Middlewares are just async functions `async fn(Request, Chain) -> Response`, so they can run code
-before and after `chain.next(req).await`. Applied bottom-up via `wrap_by`:
+before and after `chain.next(req).await`. Like handlers, they can optionally take the state first:
+`async fn(&State, Request, Chain<'_>)`. Applied bottom-up via `wrap_by`:
 
 ```rust
 Router::new()
@@ -78,10 +183,10 @@ Router::new()
     .wrap_by(outmost) // wraps outer
 ```
 
+`Chain` has a lifetime, so write it as `Chain<'_>` in function signatures.
+
 Built-in middlewares:
 
-- `AttachState<T>` / `Router::with_state(value)` — attach cloneable application state so handlers
-  can read it via `req.state::<T>()`.
 - `CatchPanic` — catch panics inside the handler chain and turn them into `500 Internal Server
   Error` instead of killing the connection/worker.
 - `StripPrefix` — rewrite the request URI when serving a sub-path.
@@ -104,18 +209,19 @@ Answers are returned with `IntoResponse`. Many common types are supported out of
 `&'static str`, `String`, `StatusCode`, `(StatusCode, T)`, `Json<T>`, `Form<T>`, `Html<T>`,
 `Bytes`/`Vec<u8>`, `HeaderMap`, `()`, and `Result<T, E>`.
 
-### Per-request state
+### Per-request extensions
 
-`Request` carries a cloneable, `Send`-free extension map:
+`Request` carries a type-keyed extension map for request-scoped data (matched path params, the
+authenticated user, ...). Values don't need to be `Clone`, `Send` or `Sync`:
 
 ```rust
-req.add_state(value);          // insert
-req.state::<T>();              // read
-req.state_mut::<T>();          // mutate
-req.remove_state::<T>();       // take
+req.insert_ext(value);         // insert
+req.ext::<T>();                // read
+req.ext_mut::<T>();            // mutate
+req.remove_ext::<T>();         // take
 ```
 
-This is also how path params and application state flow downstream to handlers.
+This is separate from the application state above, which handlers receive as `&State`.
 
 ### Error handling
 
@@ -145,9 +251,10 @@ The [`crates/monet/examples`](crates/monet/examples) directory contains runnable
 | Example | What it shows |
 | --- | --- |
 | `hello-world` | Minimal multi-core server |
-| `single-thread` | `SingleThreadServer` and concurrent I/O |
 | `simple-middleware` | Before/after middleware and response mutation |
-| `with-state` | Shared application state |
+| `with-state` | Per-worker application state borrowed as `&State` |
+| `nested-route-with-state` | A module with its own state, mounted with `nest_with` |
+| `merge-route-with-state` | Modules with their own state, combined with `merge_with` |
 | `nested-route`, `nested-route-2` | Nesting routers and nested path params |
 | `merge-route` | Merging independent routers |
 | `wildcard-route` | Catch-all and matched-path reporting |
@@ -156,7 +263,8 @@ The [`crates/monet/examples`](crates/monet/examples) directory contains runnable
 | `serve-html` | Returning HTML |
 | `serve-static` | Serving a directory |
 | `catch-panic` | Recovering from handler panics |
-| `background-task` | Offloading work with `monet::spawn` |
+| `background-job` | Offloading work with `monet::spawn` |
+| `background-job-with-state` | Background jobs that use the worker's state, via `monet::spawn_with` |
 
 Run one with:
 
@@ -171,9 +279,11 @@ cargo run --example serve-static   # run from the project root
 crates/
   monet/          # the framework
     src/
-      server.rs   # workers, core affinity, event loop, background tasks
+      server.rs   # Server builder, workers, core affinity, event loop, background jobs
       router.rs   # routing, nesting, merging, middleware chains
-      request.rs  # request parts, extractors, extension state
+      router/
+        project.rs # map_state / nest_with / merge_with: sub-routers with their own state
+      request.rs  # request parts, extractors, request extensions
       response.rs # IntoResponse implementations
       handler/    # Endpoint/Middleware traits + built-in impls
       listener.rs # Listener trait and hyper stream adapter
@@ -185,7 +295,9 @@ crates/
 
 `monet` is an early-stage project and the API is still evolving. See the
 [git history](https://github.com/) for the change log. Known gaps include HTTP/2/3, TLS
-termination at the server level, range requests, and a stable middleware extractor story.
+termination at the server level, range requests, a built-in 404 for unmatched paths without a
+`Router::catch` fallback, and a stable middleware extractor story. Handler and middleware
+parameters currently have a fixed order (state, then request, then chain).
 
 ## License
 

@@ -1,6 +1,15 @@
 use std::{
-    cell::RefCell, convert::Infallible, future::Future, panic::AssertUnwindSafe, pin::Pin,
-    sync::Arc, thread,
+    any::{Any, type_name},
+    cell::RefCell,
+    convert::Infallible,
+    future::Future,
+    marker::PhantomData,
+    ops::Deref,
+    panic::AssertUnwindSafe,
+    pin::Pin,
+    rc::Rc,
+    sync::Arc,
+    thread,
 };
 
 use compio::net::{TcpListener, TcpSocket, TcpStream, ToSocketAddrsAsync};
@@ -21,7 +30,10 @@ use crate::{
 };
 
 thread_local! {
-    static BACKGROUND_TASKSET: RefCell<FutureGroup<Pin<Box<dyn Future<Output = ()>>>>> =
+    /// The current worker's state, so that `spawn_with` can hand a `'static` handle to jobs.
+    static WORKER_STATE: RefCell<Option<Rc<dyn Any>>> = const { RefCell::new(None) };
+
+    static BACKGROUND_JOBS: RefCell<FutureGroup<Pin<Box<dyn Future<Output = ()>>>>> =
         RefCell::new(FutureGroup::new());
 }
 
@@ -31,15 +43,75 @@ pub fn spawn<F>(future: F)
 where
     F: Future<Output = ()> + 'static, // 'static is required because it's stored in thread_local
 {
-    BACKGROUND_TASKSET.with(|group| {
+    BACKGROUND_JOBS.with(|group| {
         group.borrow_mut().insert(Box::pin(future));
     });
+}
+
+/// An owned, cloneable handle to the worker's state, for background jobs that outlive the
+/// request that spawned them. Derefs to `&S`; see [`spawn_with`].
+///
+/// Request handlers and middlewares don't need this: they simply receive `&S`.
+pub struct JobState<S>(Rc<S>);
+
+// Manual impl: deriving would wrongly require `S: Clone`.
+impl<S> Clone for JobState<S> {
+    fn clone(&self) -> Self {
+        JobState(Rc::clone(&self.0))
+    }
+}
+
+impl<S> Deref for JobState<S> {
+    type Target = S;
+
+    fn deref(&self) -> &S {
+        &self.0
+    }
+}
+
+/// Like [`spawn`], but gives the job a [`JobState`] handle to the current worker's state.
+///
+/// Handlers only borrow the state (`&S`) for the duration of the request, so a background
+/// job, which must be `'static`, can't capture it. This hands it an owned handle instead:
+///
+/// ```ignore
+/// async fn enqueue(_app: &AppState, _req: Request) -> &'static str {
+///     monet::spawn_with(|app: JobState<AppState>| async move {
+///         // runs on this same worker, so `Cell`/`RefCell` fields are fine
+///         app.jobs_done.set(app.jobs_done.get() + 1);
+///     });
+///     "queued"
+/// }
+/// ```
+///
+/// # Panics
+///
+/// If called outside a worker thread, or if `S` is not the state type this worker was started
+/// with (use `()` for stateless apps).
+pub fn spawn_with<S, F, Fut>(f: F)
+where
+    S: 'static,
+    F: FnOnce(JobState<S>) -> Fut,
+    Fut: Future<Output = ()> + 'static,
+{
+    let state = WORKER_STATE
+        .with(|s| s.borrow().clone())
+        .expect("`spawn_with` must be called from a monet worker thread");
+
+    let state = state.downcast::<S>().unwrap_or_else(|_| {
+        panic!(
+            "`spawn_with::<{}>`: this worker's state is of a different type",
+            type_name::<S>()
+        )
+    });
+
+    spawn(f(JobState(state)));
 }
 
 enum Event {
     NewConnection { io: TcpStream },
     RequestProcessed,
-    BackgroundTaskCompleted,
+    BackgroundJobCompleted,
 }
 
 /// What a server factory may return: the worker's router together with its private state,
@@ -78,10 +150,6 @@ impl<S: 'static> IntoApp for (Router<S>, S) {
 /// Marker: no address bound yet, see [`Server::bind`]. A server in this state can't `run`.
 pub struct Unbound;
 
-/// Marker: no state initializer given, see [`Server::with_state`]. Only valid for
-/// stateless routers (`Router<()>`).
-pub struct NoState;
-
 /// An address the server can listen on; see [`Server::bind`].
 #[diagnostic::on_unimplemented(
     message = "this server has no address to listen on, or `{Self}` is not a usable address",
@@ -91,31 +159,48 @@ pub trait ListenAddr: Send + Clone + 'static + ToSocketAddrsAsync {}
 
 impl<A: Send + Clone + 'static + ToSocketAddrsAsync> ListenAddr for A {}
 
-/// Builds a worker's private state. It runs once on each worker thread, inside that
-/// worker's runtime.
-///
-/// Implemented for async closures / `async fn`s returning the state, and for [`NoState`]
-/// (which yields `()`).
+/// Marker: the factory is a plain closure, `|| router` or `|| (router, state)`.
+#[doc(hidden)]
+pub struct SyncFactory;
+
+/// Marker: the factory is an async closure, `async || { .. }`, for setup that needs `.await`.
+#[doc(hidden)]
+pub struct AsyncFactory;
+
+/// A server factory: a closure, sync or `async`, that builds one worker's app. Implemented
+/// for both forms so that users never name this trait or its marker `M`.
+#[doc(hidden)]
 #[diagnostic::on_unimplemented(
-    message = "this server's router needs state `{S}`, but no matching state initializer was given",
-    label = "call `.with_state(async || ..)` returning `{S}` before `.run()`",
-    note = "stateless routers (`Router<()>`) don't need `.with_state(..)`"
+    message = "a server factory must be a closure returning `Router<()>` or `(Router<State>, State)`, not `{Self}`",
+    note = "it may be a plain closure (`|| router`) or an async one (`async || (router, state.await)`)",
+    note = "if your handlers take `&State`, return `(router, state)`; the router's state type must match"
 )]
-pub trait StateInit<S>: Send + Sync + 'static {
-    fn init(&self) -> impl Future<Output = S>;
+pub trait AppFactory<M>: Send + Sync + 'static {
+    type App: IntoApp;
+
+    fn build(&self) -> impl Future<Output = Self::App>;
 }
 
-impl StateInit<()> for NoState {
-    fn init(&self) -> impl Future<Output = ()> {
-        std::future::ready(())
+impl<R, F> AppFactory<SyncFactory> for F
+where
+    R: IntoApp,
+    F: Send + Sync + 'static + Fn() -> R,
+{
+    type App = R;
+
+    fn build(&self) -> impl Future<Output = R> {
+        std::future::ready(self())
     }
 }
 
-impl<S, F> StateInit<S> for F
+impl<R, F> AppFactory<AsyncFactory> for F
 where
-    F: Send + Sync + 'static + AsyncFn() -> S,
+    R: IntoApp,
+    F: Send + Sync + 'static + AsyncFn() -> R,
 {
-    fn init(&self) -> impl Future<Output = S> {
+    type App = R;
+
+    fn build(&self) -> impl Future<Output = R> {
         self()
     }
 }
@@ -123,70 +208,61 @@ where
 /// Multi-threaded server: one worker per core, each with its own router and state.
 ///
 /// ```ignore
-/// monet::Server::new(|| Router::new().at("/", get(home)))   // runs on every worker
+/// // stateless, or state that needs no setup: a plain closure
+/// monet::Server::new(|| Router::new().at("/", get(home)))
 ///     .bind("0.0.0.0:9527")
-///     .with_state(async || AppState::connect().await)      // runs on every worker, in its runtime
 ///     .run();
+///
+/// // state that needs `.await` to set up: an async closure
+/// monet::Server::new(async || {
+///     let router = Router::new().at("/", get(home));
+///     (router, AppState::connect().await)
+/// })
+/// .bind("0.0.0.0:9527")
+/// .run();
 /// ```
 ///
-/// - The router factory runs once on each worker thread. It must be `Send + Sync`, the
-///   `Router` it returns need not be.
-/// - The state initializer runs once on each worker thread, **inside that worker's runtime**, so
-///   the state may be `!Send` (`Cell`, `RefCell`, per-core connections, ...) and may `.await`
-///   during setup. State is **per worker**, not global: to share data across workers, capture an
-///   `Arc` in the initializer and keep it in the state.
-/// - Stateless apps simply omit [`with_state`](Server::with_state).
-pub struct Server<F, A = Unbound, I = NoState> {
-    router_factory: Arc<F>,
+/// `factory` runs once **on each worker thread, inside that worker's runtime**, and returns
+/// the worker's router together with its private state (or only a `Router<()>` when stateless,
+/// see [`IntoApp`]). Because it runs on the worker, the state may be `!Send` (`Cell`,
+/// `RefCell`, per-core connections, ...); only the factory itself must be `Send + Sync`.
+/// State is **per worker**, not global: to share data across workers, capture an `Arc` in the
+/// factory and keep it in the state.
+pub struct Server<F, A = Unbound, M = SyncFactory> {
+    factory: Arc<F>,
     socket_addrs: A,
-    state_init: Arc<I>,
     workers: usize,
+    _marker: PhantomData<fn() -> M>,
 }
 
-impl<S, F> Server<F>
+impl<F, M> Server<F, Unbound, M>
 where
-    S: 'static,
-    F: Send + Sync + 'static + Fn() -> Router<S>,
+    F: AppFactory<M>,
 {
-    pub fn new(router_factory: F) -> Self {
+    pub fn new(factory: F) -> Self {
         Self {
-            router_factory: Arc::new(router_factory),
+            factory: Arc::new(factory),
             socket_addrs: Unbound,
-            state_init: Arc::new(NoState),
             workers: 0,
+            _marker: PhantomData,
         }
     }
 }
 
-impl<S, F, A, I> Server<F, A, I>
+impl<F, A, M> Server<F, A, M>
 where
-    S: 'static,
-    F: Send + Sync + 'static + Fn() -> Router<S>,
+    F: AppFactory<M>,
 {
     /// The address(es) to listen on.
-    pub fn bind<A2>(self, addrs: A2) -> Server<F, A2, I>
+    pub fn bind<A2>(self, addrs: A2) -> Server<F, A2, M>
     where
         A2: ListenAddr,
     {
         Server {
-            router_factory: self.router_factory,
+            factory: self.factory,
             socket_addrs: addrs,
-            state_init: self.state_init,
             workers: self.workers,
-        }
-    }
-
-    /// How to build each worker's state, which handlers and middlewares receive as `&S`.
-    /// `S` must be the state type of the router.
-    pub fn with_state<I2>(self, init: I2) -> Server<F, A, I2>
-    where
-        I2: StateInit<S>,
-    {
-        Server {
-            router_factory: self.router_factory,
-            socket_addrs: self.socket_addrs,
-            state_init: Arc::new(init),
-            workers: self.workers,
+            _marker: PhantomData,
         }
     }
 
@@ -195,20 +271,13 @@ where
         self.workers = num;
         self
     }
-}
 
-impl<S, F, A, I> Server<F, A, I>
-where
-    S: 'static,
-    F: Send + Sync + 'static + Fn() -> Router<S>,
-{
     /// Run the server, blocking the current thread until the workers exit.
     pub fn run(self)
     where
-        // Method-level (not impl-level) bounds so that rustc reports the custom diagnostics
-        // above instead of a generic "method exists but its trait bounds were not satisfied".
+        // A method-level (not impl-level) bound so that rustc reports the custom diagnostic
+        // above instead of "method exists but its trait bounds were not satisfied".
         A: ListenAddr,
-        I: StateInit<S>,
     {
         try_enable_tracing();
 
@@ -217,38 +286,13 @@ where
             core_ids.truncate(self.workers);
         }
 
-        let (router_factory, state_init) = (self.router_factory, self.state_init);
-        let app_factory = async move || {
-            let state = state_init.init().await;
-            (router_factory(), state)
-        };
+        let factory = self.factory;
+        let app_factory = async move || factory.build().await;
 
         spawn_workers(core_ids, &self.socket_addrs, &Arc::new(app_factory));
     }
 }
 
-
-pub fn run<R, A, F>(addrs: A, factory: F)
-where
-    R: IntoApp,
-    A: Send + Clone + 'static + ToSocketAddrsAsync,
-    F: Send + Sync + 'static + AsyncFn() -> R,
-{
-    try_enable_tracing();
-
-    let core_ids = core_affinity::get_core_ids().expect("shall succeed on supported platforms");
-    spawn_workers(core_ids, &addrs, &Arc::new(factory));
-}
-
-pub fn run_with_single_thread<R, A, F>(addrs: A, factory: F)
-where
-    R: IntoApp,
-    A: Send + Clone + 'static + ToSocketAddrsAsync,
-    F: AsyncFnOnce() -> R,
-{
-    try_enable_tracing();
-    build_service(addrs, factory(), false);
-}
 
 fn spawn_workers<R, A, F>(core_ids: Vec<core_affinity::CoreId>, addrs: &A, factory: &Arc<F>)
 where
@@ -282,6 +326,11 @@ where
     let app = async {
         // Runs inside the worker's runtime so per-core resources can be created here.
         let (router, state) = init.await.into_app();
+
+        // Owned by the worker for its whole life; requests borrow it (`&S`), and `spawn_with`
+        // clones this handle into background jobs.
+        let state = Rc::new(state);
+        WORKER_STATE.with(|s| *s.borrow_mut() = Some(Rc::clone(&state) as Rc<dyn Any>));
 
         let mut inflight_requests = FutureGroup::new();
 
@@ -322,19 +371,19 @@ where
                 }
             };
 
-            let bg_taskset_fut = async {
-                if BACKGROUND_TASKSET.with(|g| !g.borrow().is_empty()) {
+            let bg_jobs_fut = async {
+                if BACKGROUND_JOBS.with(|g| !g.borrow().is_empty()) {
                     poll_fn(|cx| {
-                        BACKGROUND_TASKSET.with(|g| Pin::new(&mut *g.borrow_mut()).poll_next(cx))
+                        BACKGROUND_JOBS.with(|g| Pin::new(&mut *g.borrow_mut()).poll_next(cx))
                     })
                     .await;
-                    Event::BackgroundTaskCompleted
+                    Event::BackgroundJobCompleted
                 } else {
                     pending().await
                 }
             };
 
-            match (accept_fut, requests_fut, bg_taskset_fut).race().await {
+            match (accept_fut, requests_fut, bg_jobs_fut).race().await {
                 Event::NewConnection { io } => {
                     let service = async {
                         http1::Builder::new()
@@ -354,7 +403,7 @@ where
                     inflight_requests.insert(AssertUnwindSafe(service).catch_unwind());
                 }
                 Event::RequestProcessed => (),
-                Event::BackgroundTaskCompleted => (),
+                Event::BackgroundJobCompleted => (),
             }
         }
     };

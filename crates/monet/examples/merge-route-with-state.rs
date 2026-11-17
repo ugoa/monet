@@ -73,13 +73,13 @@ fn main() {
     println!("Server running at: {}", addr);
 
     monet::Server::new(|| {
-        Router::new()
+        let router = Router::new()
             .at("/", get(home))
             .merge_with(auth_router(), |app: &AppState| &app.auth)
-            .merge_with(metrics_router(), |app: &AppState| &app.metrics)
+            .merge_with(metrics_router(), |app: &AppState| &app.metrics);
+        (router, AppState::default())
     })
     .bind(addr)
-    .with_state(async || AppState::default())
     .workers(1)
     .run()
 }

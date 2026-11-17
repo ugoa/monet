@@ -20,10 +20,12 @@ fn main() {
     let addr: SocketAddr = ([0, 0, 0, 0], 9527).into();
     println!("Server running at: {}", addr);
 
-    monet::run(addr, async || {
+    monet::Server::new(|| {
         Router::new().nest(
             "/users/{user_id}",
             Router::new().at("/posts/{post_id}", get(analysis)),
         )
-    });
+    })
+    .bind(addr)
+    .run();
 }

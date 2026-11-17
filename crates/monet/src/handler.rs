@@ -62,17 +62,22 @@ impl<S: 'static> std::fmt::Debug for dyn Endpoint<S> {
 //
 // Both can't be blanket-implemented for `Endpoint<S>` directly (the impls would overlap), so
 // registration goes through `IntoEndpoint<S, M>` / `IntoMiddleware<S, M>`, where the marker `M`
-// disambiguates the impls. `M` is always inferred; users never name it.
+// disambiguates the impls. `M` is always inferred; users never name it, so all of this
+// machinery is `#[doc(hidden)]` and not re-exported from the crate root.
 // ---------------------------------------------------------------------------------------
 
 /// Marker: `async fn(&S, Request)` / `async fn(&S, Request, Chain<S>)`.
+#[doc(hidden)]
 pub struct WithState;
 /// Marker: `async fn(Request)` / `async fn(Request, Chain<S>)`.
+#[doc(hidden)]
 pub struct NoState;
 /// Marker: a hand-written type that implements [`Endpoint`] / [`Middleware`] itself.
+#[doc(hidden)]
 pub struct Custom;
 
 /// Anything that can be registered as a route's endpoint.
+#[doc(hidden)]
 pub trait IntoEndpoint<S: 'static, M>: 'static {
     type Endpoint: Endpoint<S>;
 
@@ -80,6 +85,7 @@ pub trait IntoEndpoint<S: 'static, M>: 'static {
 }
 
 /// Anything that can be registered as a middleware.
+#[doc(hidden)]
 pub trait IntoMiddleware<S: 'static, M>: 'static {
     type Middleware: Middleware<S>;
 
@@ -103,6 +109,7 @@ impl<S: 'static, M: Middleware<S>> IntoMiddleware<S, Custom> for M {
 }
 
 /// Adapter for `AsyncFn(&S, Request)` endpoints.
+#[doc(hidden)]
 pub struct StatefulFn<F>(F);
 
 impl<S, F, Resp> Endpoint<S> for StatefulFn<F>
@@ -134,6 +141,7 @@ where
 }
 
 /// Adapter for `AsyncFn(Request)` endpoints.
+#[doc(hidden)]
 pub struct StatelessFn<F>(F);
 
 impl<S, F, Resp> Endpoint<S> for StatelessFn<F>
@@ -165,6 +173,7 @@ where
 }
 
 /// Adapter for `AsyncFn(&S, Request, Chain<S>)` middlewares.
+#[doc(hidden)]
 pub struct StatefulMiddlewareFn<F>(F);
 
 impl<S, F, Resp> Middleware<S> for StatefulMiddlewareFn<F>
@@ -196,6 +205,7 @@ where
 }
 
 /// Adapter for `AsyncFn(Request, Chain<S>)` middlewares.
+#[doc(hidden)]
 pub struct StatelessMiddlewareFn<F>(F);
 
 impl<S, F, Resp> Middleware<S> for StatelessMiddlewareFn<F>

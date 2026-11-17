@@ -63,14 +63,14 @@ fn main() {
     let addr = "0.0.0.0:9527";
     println!("Server running at: {}", addr);
 
-    monet::Server::new(|| {
-        Router::new()
+    monet::Server::new(async || {
+        let router = Router::new()
             .at("/", get(root))
             .at("/hi", get(greeting))
             .at("/other", get(greeting))
-            .wrap_by(count)
+            .wrap_by(count);
+        (router, AppState::init().await)
     })
     .bind(addr)
-    .with_state(AppState::init)
     .run()
 }

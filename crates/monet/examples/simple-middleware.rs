@@ -31,11 +31,13 @@ fn main() {
     let addr: SocketAddr = ([0, 0, 0, 0], 9527).into();
     println!("Server running at: {}", addr);
 
-    monet::run(addr, async || {
+    monet::Server::new(|| {
         Router::new()
             .at("/", get(endpoint))
             .wrap_by(inner)
             .wrap_by(outer)
             .wrap_by(outmost)
-    });
+    })
+    .bind(addr)
+    .run();
 }

@@ -61,12 +61,13 @@ fn main() {
     println!("Server running at: {}", addr);
 
     monet::Server::new(|| {
-        Router::new()
-            .at("/", get(home))
-            .nest_with("/auth", auth_router(), |app: &AppState| &app.auth)
+        let router =
+            Router::new()
+                .at("/", get(home))
+                .nest_with("/auth", auth_router(), |app: &AppState| &app.auth);
+        (router, AppState::default())
     })
     .bind(addr)
-    .with_state(async || AppState::default())
     .workers(1)
     .run()
 }

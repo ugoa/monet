@@ -18,7 +18,7 @@ fn main() {
     let addr: SocketAddr = ([0, 0, 0, 0], 9527).into();
     println!("Server running at: {}", addr);
 
-    monet::run(addr, async || {
+    monet::Server::new(|| {
         Router::new()
             .nest(
                 "/public",
@@ -28,5 +28,7 @@ fn main() {
                 "/private",
                 Router::new().at("/secret/{*rest}", get(secret_reveal)),
             )
-    });
+    })
+    .bind(addr)
+    .run();
 }

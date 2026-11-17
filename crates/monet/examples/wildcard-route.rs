@@ -16,10 +16,12 @@ fn main() {
     let addr: SocketAddr = ([0, 0, 0, 0], 9527).into();
     println!("Server running at: {}", addr);
 
-    monet::run(addr, async || {
+    monet::Server::new(|| {
         let nested = Router::new().at("/hello/{*rest}", get(hello));
         Router::new()
             .at("/wild/{id}/card/{*another}", get(catch_all))
             .nest("/api", nested)
-    });
+    })
+    .bind(addr)
+    .run();
 }

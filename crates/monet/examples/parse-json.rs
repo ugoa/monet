@@ -28,7 +28,7 @@ fn main() {
     let addr: SocketAddr = ([0, 0, 0, 0], 9527).into();
     println!("Server running at: {}", addr);
 
-    monet::run(addr, async || {
-        Router::new().at("/", get(return_json).post(parse_json))
-    });
+    monet::Server::new(|| Router::new().at("/", get(return_json).post(parse_json)))
+        .bind(addr)
+        .run();
 }
