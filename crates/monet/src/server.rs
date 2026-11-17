@@ -293,7 +293,6 @@ where
     }
 }
 
-
 fn spawn_workers<R, A, F>(core_ids: Vec<core_affinity::CoreId>, addrs: &A, factory: &Arc<F>)
 where
     R: IntoApp,
