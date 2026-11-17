@@ -37,7 +37,7 @@ async fn root(_req: Request) -> String {
     "hello".to_string()
 }
 
-async fn greeting(state: &AppState, _req: Request) -> String {
+async fn greeting(_req: Request, state: &AppState) -> String {
     format!(
         "{:?} served {} request(s), paths so far: {:?}",
         state.worker,
@@ -48,7 +48,7 @@ async fn greeting(state: &AppState, _req: Request) -> String {
 
 // Middlewares get the same `&AppState`.
 // Keep `RefCell` borrows short: never hold one across an `.await`.
-async fn count(state: &AppState, req: Request, chain: Chain<'_>) -> Response {
+async fn count(req: Request, state: &AppState, chain: Chain<'_>) -> Response {
     state.hits.set(state.hits.get() + 1);
     *state
         .paths

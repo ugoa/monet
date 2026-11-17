@@ -69,7 +69,7 @@ fn nest_with_projects_state() {
     }
     struct Sub;
 
-    async fn sub_handler(_sub: &Sub, _req: Request) -> &'static str {
+    async fn sub_handler(_req: Request, _sub: &Sub) -> &'static str {
         "sub"
     }
 

@@ -58,7 +58,7 @@ impl<S: 'static> std::fmt::Debug for dyn Endpoint<S> {
 // Handlers may be written with or without the worker state:
 //
 //     async fn a(req: Request) -> ..                     // doesn't need state
-//     async fn b(app: &AppState, req: Request) -> ..     // needs state
+//     async fn b(req: Request, app: &AppState) -> ..     // needs state
 //
 // Both can't be blanket-implemented for `Endpoint<S>` directly (the impls would overlap), so
 // registration goes through `IntoEndpoint<S, M>` / `IntoMiddleware<S, M>`, where the marker `M`
@@ -66,7 +66,7 @@ impl<S: 'static> std::fmt::Debug for dyn Endpoint<S> {
 // machinery is `#[doc(hidden)]` and not re-exported from the crate root.
 // ---------------------------------------------------------------------------------------
 
-/// Marker: `async fn(&S, Request)` / `async fn(&S, Request, Chain<S>)`.
+/// Marker: `async fn(Request, &S)` / `async fn(Request, &S, Chain)`.
 #[doc(hidden)]
 pub struct WithState;
 /// Marker: `async fn(Request)` / `async fn(Request, Chain<S>)`.
@@ -108,18 +108,18 @@ impl<S: 'static, M: Middleware<S>> IntoMiddleware<S, Custom> for M {
     }
 }
 
-/// Adapter for `AsyncFn(&S, Request)` endpoints.
+/// Adapter for `AsyncFn(Request, &S)` endpoints.
 #[doc(hidden)]
 pub struct StatefulFn<F>(F);
 
 impl<S, F, Resp> Endpoint<S> for StatefulFn<F>
 where
     S: 'static,
-    F: 'static + AsyncFn(&S, Request) -> Resp,
+    F: 'static + AsyncFn(Request, &S) -> Resp,
     Resp: IntoResponse,
 {
     fn call<'a>(&'a self, state: &'a S, req: Request) -> ResponseFuture<'a> {
-        Box::pin(async move { (self.0)(state, req).await.into_response() })
+        Box::pin(async move { (self.0)(req, state).await.into_response() })
     }
 
     fn name(&self) -> &str {
@@ -130,7 +130,7 @@ where
 impl<S, F, Resp> IntoEndpoint<S, WithState> for F
 where
     S: 'static,
-    F: 'static + AsyncFn(&S, Request) -> Resp,
+    F: 'static + AsyncFn(Request, &S) -> Resp,
     Resp: IntoResponse,
 {
     type Endpoint = StatefulFn<F>;
@@ -172,18 +172,18 @@ where
     }
 }
 
-/// Adapter for `AsyncFn(&S, Request, Chain<S>)` middlewares.
+/// Adapter for `AsyncFn(Request, &S, Chain)` middlewares.
 #[doc(hidden)]
 pub struct StatefulMiddlewareFn<F>(F);
 
 impl<S, F, Resp> Middleware<S> for StatefulMiddlewareFn<F>
 where
     S: 'static,
-    F: 'static + AsyncFn(&S, Request, Chain<'_>) -> Resp,
+    F: 'static + AsyncFn(Request, &S, Chain<'_>) -> Resp,
     Resp: IntoResponse,
 {
     fn transform<'a>(&'a self, state: &'a S, req: Request, chain: Chain<'a>) -> ResponseFuture<'a> {
-        Box::pin(async move { (self.0)(state, req, chain).await.into_response() })
+        Box::pin(async move { (self.0)(req, state, chain).await.into_response() })
     }
 
     fn name(&self) -> &str {
@@ -194,7 +194,7 @@ where
 impl<S, F, Resp> IntoMiddleware<S, WithState> for F
 where
     S: 'static,
-    F: 'static + AsyncFn(&S, Request, Chain<'_>) -> Resp,
+    F: 'static + AsyncFn(Request, &S, Chain<'_>) -> Resp,
     Resp: IntoResponse,
 {
     type Middleware = StatefulMiddlewareFn<F>;
@@ -204,7 +204,7 @@ where
     }
 }
 
-/// Adapter for `AsyncFn(Request, Chain<S>)` middlewares.
+/// Adapter for `AsyncFn(Request, Chain)` middlewares.
 #[doc(hidden)]
 pub struct StatelessMiddlewareFn<F>(F);
 

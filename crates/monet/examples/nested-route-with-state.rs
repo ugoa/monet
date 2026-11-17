@@ -17,12 +17,12 @@ struct AuthState {
     requests: Cell<u64>,
 }
 
-async fn login(auth: &AuthState, _req: Request) -> String {
+async fn login(_req: Request, auth: &AuthState) -> String {
     auth.logins.set(auth.logins.get() + 1);
     format!("logged in (login #{})", auth.logins.get())
 }
 
-async fn stats(auth: &AuthState, _req: Request) -> String {
+async fn stats(_req: Request, auth: &AuthState) -> String {
     format!(
         "{} login(s), {} auth request(s)",
         auth.logins.get(),
@@ -31,7 +31,7 @@ async fn stats(auth: &AuthState, _req: Request) -> String {
 }
 
 // A middleware of the auth module: also gets `&AuthState`.
-async fn count_auth_requests(auth: &AuthState, req: Request, chain: Chain<'_>) -> Response {
+async fn count_auth_requests(req: Request, auth: &AuthState, chain: Chain<'_>) -> Response {
     auth.requests.set(auth.requests.get() + 1);
     chain.next(req).await
 }
@@ -51,7 +51,7 @@ struct AppState {
     auth: AuthState,
 }
 
-async fn home(app: &AppState, _req: Request) -> String {
+async fn home(_req: Request, app: &AppState) -> String {
     app.home_hits.set(app.home_hits.get() + 1);
     format!("home hit {} time(s)", app.home_hits.get())
 }

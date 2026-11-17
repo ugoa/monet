@@ -74,11 +74,11 @@ fn main() {
 ### Handlers
 
 A handler is an `async fn` returning anything that implements `IntoResponse`. It may take the
-request, the application state, or both. The state, when present, comes first:
+request, the application state, or both. The state, when present, comes after the request:
 
 ```rust
 async fn hello(req: Request) -> String { .. }                       // no state needed
-async fn counter(app: &AppState, req: Request) -> String { .. }     // with state
+async fn counter(req: Request, app: &AppState) -> String { .. }     // with state
 ```
 
 Closures work too: `get(async |req: Request| "hi")`.
@@ -95,7 +95,7 @@ struct AppState {
     cache: RefCell<HashMap<String, String>>,
 }
 
-async fn count(app: &AppState, req: Request, chain: Chain<'_>) -> Response {
+async fn count(req: Request, app: &AppState, chain: Chain<'_>) -> Response {
     app.hits.set(app.hits.get() + 1);
     chain.next(req).await
 }
@@ -158,7 +158,7 @@ can't capture it. `spawn_with` hands the job an owned, cloneable `JobState<S>` h
 `&S`, and runs it on the same worker:
 
 ```rust
-async fn enqueue(app: &AppState, _req: Request) -> &'static str {
+async fn enqueue(_req: Request, app: &AppState) -> &'static str {
     monet::spawn_with(|app: JobState<AppState>| async move {
         app.done.set(app.done.get() + 1);
     });
@@ -172,8 +172,8 @@ stateless apps).
 ### Middleware
 
 Middlewares are just async functions `async fn(Request, Chain) -> Response`, so they can run code
-before and after `chain.next(req).await`. Like handlers, they can optionally take the state first:
-`async fn(&State, Request, Chain<'_>)`. Applied bottom-up via `wrap_by`:
+before and after `chain.next(req).await`. Like handlers, they can optionally take the state after the request:
+`async fn(Request, &State, Chain<'_>)`. Applied bottom-up via `wrap_by`:
 
 ```rust
 Router::new()
@@ -297,7 +297,7 @@ crates/
 [git history](https://github.com/) for the change log. Known gaps include HTTP/2/3, TLS
 termination at the server level, range requests, a built-in 404 for unmatched paths without a
 `Router::catch` fallback, and a stable middleware extractor story. Handler and middleware
-parameters currently have a fixed order (state, then request, then chain).
+parameters currently have a fixed order (request, then state, then chain).
 
 ## License
 

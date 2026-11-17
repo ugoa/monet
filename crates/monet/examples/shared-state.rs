@@ -74,7 +74,7 @@ struct Key {
     key: String,
 }
 
-async fn read_key(app: &AppState, req: Request) -> Result<(StatusCode, String), monet::Error> {
+async fn read_key(req: Request, app: &AppState) -> Result<(StatusCode, String), monet::Error> {
     let Path(Key { key }) = req.path()?;
 
     Ok(match app.get(&key) {
@@ -83,7 +83,7 @@ async fn read_key(app: &AppState, req: Request) -> Result<(StatusCode, String), 
     })
 }
 
-async fn write_key(app: &AppState, req: Request) -> Result<String, monet::Error> {
+async fn write_key(req: Request, app: &AppState) -> Result<String, monet::Error> {
     let Path(Key { key }) = req.path()?;
 
     // Do all `.await` work BEFORE the lock. `AppState::set` locks, writes, and unlocks.
@@ -97,7 +97,7 @@ async fn write_key(app: &AppState, req: Request) -> Result<String, monet::Error>
     })
 }
 
-async fn stats(app: &AppState, _req: Request) -> String {
+async fn stats(_req: Request, app: &AppState) -> String {
     format!(
         "all workers: {} request(s), {} key(s)\nthis worker: last written keys {:?}",
         app.requests.load(Relaxed),
@@ -106,7 +106,7 @@ async fn stats(app: &AppState, _req: Request) -> String {
     )
 }
 
-async fn count(app: &AppState, req: Request, chain: Chain<'_>) -> Response {
+async fn count(req: Request, app: &AppState, chain: Chain<'_>) -> Response {
     app.requests.fetch_add(1, Relaxed);
     chain.next(req).await
 }

@@ -75,7 +75,7 @@ impl<S> Deref for JobState<S> {
 /// job, which must be `'static`, can't capture it. This hands it an owned handle instead:
 ///
 /// ```ignore
-/// async fn enqueue(_app: &AppState, _req: Request) -> &'static str {
+/// async fn enqueue(_req: Request, _app: &AppState) -> &'static str {
 ///     monet::spawn_with(|app: JobState<AppState>| async move {
 ///         // runs on this same worker, so `Cell`/`RefCell` fields are fine
 ///         app.jobs_done.set(app.jobs_done.get() + 1);
