@@ -1,14 +1,13 @@
 use std::{
-    any::{Any, type_name},
-    cell::RefCell,
+    any::{Any, TypeId, type_name},
+    cell::{Cell, RefCell},
     convert::Infallible,
     future::Future,
     marker::PhantomData,
-    ops::Deref,
     panic::AssertUnwindSafe,
     pin::Pin,
-    rc::Rc,
     sync::Arc,
+    task::{Context, Poll, Waker},
     thread,
 };
 
@@ -29,83 +28,120 @@ use crate::{
     logging::try_enable_tracing,
 };
 
-thread_local! {
-    /// The current worker's state, so that `spawn_with` can hand a `'static` handle to jobs.
-    static WORKER_STATE: RefCell<Option<Rc<dyn Any>>> = const { RefCell::new(None) };
+/// A running background job. It runs on the worker thread, and may borrow the worker's state.
+type JobFut<'a> = Pin<Box<dyn Future<Output = ()> + 'a>>;
 
-    static BACKGROUND_JOBS: RefCell<FutureGroup<Pin<Box<dyn Future<Output = ()>>>>> =
-        RefCell::new(FutureGroup::new());
+/// A queued background job. It is `'static`, so that a handler can queue it. The worker loop
+/// calls it later with the worker's state, which gives a future that borrows that state.
+type Job = Box<dyn for<'a> FnOnce(&'a dyn Any) -> JobFut<'a>>;
+
+thread_local! {
+    /// Jobs that `spawn` / `spawn_with` queued, and the worker loop has not taken yet.
+    static JOB_QUEUE: RefCell<Vec<Job>> = const { RefCell::new(Vec::new()) };
+
+    /// The waker of the worker loop, so that queueing a job wakes the loop.
+    static JOB_WAKER: RefCell<Option<Waker>> = const { RefCell::new(None) };
+
+    /// The state type of the current worker. `spawn_with` checks it in the caller.
+    static WORKER_STATE_TYPE: Cell<Option<(TypeId, &'static str)>> = const { Cell::new(None) };
 }
 
 const BACKLOG: i32 = 1024;
 
+fn queue_job(job: Job) {
+    JOB_QUEUE.with(|queue| queue.borrow_mut().push(job));
+
+    let waker = JOB_WAKER.with(|waker| waker.borrow().clone());
+    if let Some(waker) = waker {
+        waker.wake();
+    }
+}
+
+/// Run a background job on the current worker. It does not block the request handlers.
+///
+/// The job can not use the worker's state. To use the state, call [`spawn_with`].
 pub fn spawn<F>(future: F)
 where
-    F: Future<Output = ()> + 'static, // 'static is required because it's stored in thread_local
+    F: Future<Output = ()> + 'static, // the job is queued in a thread_local until the loop takes it
 {
-    BACKGROUND_JOBS.with(|group| {
-        group.borrow_mut().insert(Box::pin(future));
-    });
+    queue_job(Box::new(move |_state| Box::pin(future)));
 }
 
-/// An owned, cloneable handle to the worker's state, for background jobs that outlive the
-/// request that spawned them. Derefs to `&S`; see [`spawn_with`].
+/// Run a background job on the current worker, and give it the worker's state as `&S`.
 ///
-/// Request handlers and middlewares don't need this: they simply receive `&S`.
-pub struct JobState<S>(Rc<S>);
-
-// Manual impl: deriving would wrongly require `S: Clone`.
-impl<S> Clone for JobState<S> {
-    fn clone(&self) -> Self {
-        JobState(Rc::clone(&self.0))
-    }
-}
-
-impl<S> Deref for JobState<S> {
-    type Target = S;
-
-    fn deref(&self) -> &S {
-        &self.0
-    }
-}
-
-/// Like [`spawn`], but gives the job a [`JobState`] handle to the current worker's state.
-///
-/// Handlers only borrow the state (`&S`) for the duration of the request, so a background
-/// job, which must be `'static`, can't capture it. This hands it an owned handle instead:
+/// The job is written like a handler: it borrows the state. It runs later on this same worker,
+/// so `Cell` and `RefCell` fields are fine. The job can also capture its own values with
+/// `async move`, and it can call `spawn_with` again.
 ///
 /// ```ignore
-/// async fn enqueue(_req: Request, _app: &AppState) -> &'static str {
-///     monet::spawn_with(|app: JobState<AppState>| async move {
-///         // runs on this same worker, so `Cell`/`RefCell` fields are fine
-///         app.jobs_done.set(app.jobs_done.get() + 1);
+/// async fn enqueue(app: &AppState) -> &'static str {
+///     monet::spawn_with(async |state: &AppState| {
+///         state.jobs_done.set(state.jobs_done.get() + 1);
 ///     });
 ///     "queued"
 /// }
 /// ```
 ///
+/// Never hold a `RefCell` borrow across an `.await` in a job. A job that panics is logged and
+/// dropped. It does not stop the worker.
+///
 /// # Panics
 ///
-/// If called outside a worker thread, or if `S` is not the state type this worker was started
-/// with (use `()` for stateless apps).
-pub fn spawn_with<S, F, Fut>(f: F)
+/// If it is called outside a worker thread, or if `S` is not the state type of this worker
+/// (use `()` for stateless apps).
+pub fn spawn_with<S, F>(job: F)
 where
     S: 'static,
-    F: FnOnce(JobState<S>) -> Fut,
-    Fut: Future<Output = ()> + 'static,
+    F: AsyncFnOnce(&S) + 'static,
 {
-    let state = WORKER_STATE
-        .with(|s| s.borrow().clone())
-        .expect("`spawn_with` must be called from a monet worker thread");
+    // Checked here, in the caller, so that a wrong `S` panics in the handler, not in the loop.
+    match WORKER_STATE_TYPE.with(Cell::get) {
+        None => panic!("`spawn_with` must be called from a monet worker thread"),
+        Some((id, name)) if id != TypeId::of::<S>() => {
+            panic!(
+                "`spawn_with::<{}>`: the state of this worker is `{name}`",
+                type_name::<S>()
+            )
+        }
+        Some(_) => {}
+    }
 
-    let state = state.downcast::<S>().unwrap_or_else(|_| {
-        panic!(
-            "`spawn_with::<{}>`: this worker's state is of a different type",
-            type_name::<S>()
-        )
-    });
+    queue_job(Box::new(move |state: &dyn Any| {
+        let state: &S = state
+            .downcast_ref()
+            .expect("the state type was checked by `spawn_with`");
+        Box::pin(async move { job(state).await })
+    }));
+}
 
-    spawn(f(JobState(state)));
+/// One step of the job part of the worker loop: take the queued jobs, remember the loop's
+/// waker, and poll the running jobs. It is `Ready` when one job has finished, and `Pending` when
+/// no job has finished (or no job is running).
+fn poll_jobs<'a>(
+    cx: &mut Context<'_>,
+    state: &'a dyn Any,
+    jobs: &mut FutureGroup<JobFut<'a>>,
+) -> Poll<()> {
+    // Remember the waker first: a job that queues another job while it runs must wake the loop.
+    JOB_WAKER.with(|waker| *waker.borrow_mut() = Some(cx.waker().clone()));
+
+    for make in JOB_QUEUE.with(|queue| std::mem::take(&mut *queue.borrow_mut())) {
+        let job = make(state);
+        jobs.insert(Box::pin(async move {
+            // A panic in a job must not take down the worker, like a panic in a request.
+            if AssertUnwindSafe(job).catch_unwind().await.is_err() {
+                tracing::error!("a background job panicked");
+            }
+        }));
+    }
+
+    if jobs.is_empty() {
+        return Poll::Pending;
+    }
+    match Pin::new(jobs).poll_next(cx) {
+        Poll::Ready(Some(())) => Poll::Ready(()),
+        _ => Poll::Pending,
+    }
 }
 
 enum Event {
@@ -326,11 +362,13 @@ where
         // Runs inside the worker's runtime so per-core resources can be created here.
         let (router, state) = init.await.into_app();
 
-        // Owned by the worker for its whole life; requests borrow it (`&S`), and `spawn_with`
-        // clones this handle into background jobs.
-        let state = Rc::new(state);
-        WORKER_STATE.with(|s| *s.borrow_mut() = Some(Rc::clone(&state) as Rc<dyn Any>));
+        // Owned by the worker for its whole life. Requests and background jobs both borrow it
+        // (`&S`). The groups below are declared after it, so they are dropped before it.
+        WORKER_STATE_TYPE
+            .with(|t| t.set(Some((TypeId::of::<R::State>(), type_name::<R::State>()))));
+        let state_any: &dyn Any = &state;
 
+        let mut jobs: FutureGroup<JobFut<'_>> = FutureGroup::new();
         let mut inflight_requests = FutureGroup::new();
 
         let socket: TcpSocket = any_addrs(addrs, |addr| async move {
@@ -371,15 +409,8 @@ where
             };
 
             let bg_jobs_fut = async {
-                if BACKGROUND_JOBS.with(|g| !g.borrow().is_empty()) {
-                    poll_fn(|cx| {
-                        BACKGROUND_JOBS.with(|g| Pin::new(&mut *g.borrow_mut()).poll_next(cx))
-                    })
-                    .await;
-                    Event::BackgroundJobCompleted
-                } else {
-                    pending().await
-                }
+                poll_fn(|cx| poll_jobs(cx, state_any, &mut jobs)).await;
+                Event::BackgroundJobCompleted
             };
 
             match (accept_fut, requests_fut, bg_jobs_fut).race().await {
@@ -409,4 +440,97 @@ where
 
     let rt = compio::runtime::Runtime::new().expect("shall not fail to create runtime");
     rt.block_on(app);
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        sync::atomic::{AtomicUsize, Ordering::SeqCst},
+        task::Wake,
+    };
+
+    use super::*;
+
+    struct Counter(Cell<u32>);
+
+    // Each test runs on its own thread, so the thread-locals are not shared between tests.
+    fn become_worker<S: 'static>() {
+        WORKER_STATE_TYPE.with(|t| t.set(Some((TypeId::of::<S>(), type_name::<S>()))));
+    }
+
+    #[test]
+    fn job_borrows_the_state_and_can_queue_another_job() {
+        compio::runtime::Runtime::new().unwrap().block_on(async {
+            become_worker::<Counter>();
+            let state = Counter(Cell::new(0));
+            let who = String::from("alice");
+
+            spawn_with(async move |counter: &Counter| {
+                assert_eq!(who, "alice"); // the job owns what it captured
+                counter.0.set(counter.0.get() + 1);
+
+                spawn_with(async |counter: &Counter| counter.0.set(counter.0.get() + 10));
+            });
+
+            let mut jobs = FutureGroup::new();
+            for _ in 0..2 {
+                poll_fn(|cx| poll_jobs(cx, &state, &mut jobs)).await;
+            }
+            assert_eq!(state.0.get(), 11);
+        });
+    }
+
+    #[test]
+    fn queueing_a_job_wakes_the_loop() {
+        struct CountWakes(AtomicUsize);
+        impl Wake for CountWakes {
+            fn wake(self: Arc<Self>) {
+                self.0.fetch_add(1, SeqCst);
+            }
+        }
+
+        become_worker::<Counter>();
+        let state = Counter(Cell::new(0));
+        let wakes = Arc::new(CountWakes(AtomicUsize::new(0)));
+        let waker = Waker::from(Arc::clone(&wakes));
+        let mut jobs = FutureGroup::new();
+
+        // No job yet: pending, and the loop's waker is remembered.
+        let polled = poll_jobs(&mut Context::from_waker(&waker), &state, &mut jobs);
+        assert!(polled.is_pending());
+        assert_eq!(wakes.0.load(SeqCst), 0);
+
+        spawn(async {});
+        assert_eq!(wakes.0.load(SeqCst), 1);
+    }
+
+    #[test]
+    fn a_panicking_job_is_dropped_and_does_not_stop_the_loop() {
+        compio::runtime::Runtime::new().unwrap().block_on(async {
+            become_worker::<Counter>();
+            let state = Counter(Cell::new(0));
+
+            spawn_with(async |_: &Counter| panic!("boom, on purpose"));
+            spawn_with(async |counter: &Counter| counter.0.set(7));
+
+            let mut jobs = FutureGroup::new();
+            for _ in 0..2 {
+                poll_fn(|cx| poll_jobs(cx, &state, &mut jobs)).await;
+            }
+            assert_eq!(state.0.get(), 7);
+        });
+    }
+
+    #[test]
+    #[should_panic(expected = "monet worker thread")]
+    fn spawn_with_panics_off_a_worker_thread() {
+        spawn_with(async |_: &Counter| {});
+    }
+
+    #[test]
+    #[should_panic(expected = "the state of this worker is")]
+    fn spawn_with_panics_for_a_wrong_state_type() {
+        become_worker::<Counter>();
+        spawn_with(async |_: &u32| {});
+    }
 }

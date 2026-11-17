@@ -1,9 +1,9 @@
 //! Background jobs that use the worker's state.
 //!
-//! A handler only *borrows* the state (`&AppState`) for the duration of the request, but a
-//! background job outlives the request, so it needs an owned handle: `monet::spawn_with`
-//! gives the job a cloneable `JobState<AppState>` (derefs to `&AppState`). The job runs on the
-//! same worker, so plain `Cell`/`RefCell` fields are still all you need.
+//! A job is written like a handler: `monet::spawn_with` runs an async closure that borrows the
+//! worker's state as `&AppState`. The job runs later on this same worker, so plain
+//! `Cell`/`RefCell` fields are all you need. The job can also capture its own values with
+//! `async move`, and it can call `spawn_with` again.
 //!
 //! Try (a job takes 2 seconds):
 //!   curl 0.0.0.0:9527/enqueue
@@ -13,7 +13,7 @@
 use std::{cell::Cell, time::Duration};
 
 use compio::runtime::time::sleep;
-use monet::{JobState, Router, get};
+use monet::{Router, get};
 
 #[derive(Default)]
 struct AppState {
@@ -24,9 +24,11 @@ struct AppState {
 async fn enqueue(app: &AppState) -> &'static str {
     app.queued.set(app.queued.get() + 1);
 
-    monet::spawn_with(|app: JobState<AppState>| async move {
+    // The job borrows the state, like a handler does. It runs after this handler has returned.
+    monet::spawn_with(async |state: &AppState| {
         sleep(Duration::from_secs(2)).await;
-        app.done.set(app.done.get() + 1);
+        state.done.set(state.done.get() + 1);
+        println!("state updated");
     });
 
     "Job queued, response returned immediately"

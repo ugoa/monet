@@ -50,8 +50,8 @@ fn main() {
 - `SO_REUSEPORT` so all workers can bind the same address and let the kernel load-balance.
 - `monet::spawn(fut)` — fire-and-forget background jobs that run on the calling worker's runtime
   without blocking request handlers.
-- `monet::spawn_with(|state: JobState<S>| fut)` — the same, for background jobs that need the
-  worker's state (see below).
+- `monet::spawn_with(async |state: &S| { .. })` — the same, for background jobs that need the
+  worker's state. The job borrows it like a handler does (see below).
 
 ### Routing
 
@@ -141,10 +141,47 @@ Things worth knowing:
 - **Stateless apps** return just a `Router<()>` from the factory. The state type of the router must
   match: returning a `Router<App>` without `(router, state)` is a compile error with a hint.
 
-#### Modules with their own state
+#### Parts of the state, found by type
 
-A module can be written against its own small state type and plugged into the app by borrowing
-that part of the app state, with no cloning:
+A handler or middleware can be written for just the part of the state that it needs. Put
+`#[derive(monet::State)]` on your state struct. It implements `Has<T>` ("this state has a `T`
+inside") for each field, and then the router finds the part by type, with no projection closure:
+
+```rust
+#[derive(monet::State)]
+struct AppState { auth: AuthState, visits: VisitState }
+
+async fn login(auth: &AuthState) -> String { .. }                                   // one part
+async fn count_visits(req: Request, visits: &VisitState, chain: Chain<'_>) -> Response { .. }
+
+// A module is generic over the root state, and asks for its part with one bound:
+fn auth_router<S: Has<AuthState> + 'static>() -> Router<S> {
+    Router::new().at("/login", get(login))
+}
+
+Router::new()
+    .at("/", get(home))
+    .nest("/auth", auth_router())      // a plain `nest`: no closure, no turbofish
+    .wrap_by(count_visits)             // found by the type `VisitState`
+```
+
+- **Endpoints** may take `(&T)` or `(Request, &T)` for any part `T`. **Middleware functions** may
+  take `(Request, &T, Chain)`.
+- **A middleware type** asks for its part with a bound on its impl, so the app writes nothing:
+  `impl<S: Has<AuditState> + 'static> Middleware<S> for Audit`, and it calls `state.get()`.
+- **`Has<T>` is looked up by type**, so each type may appear in only one field. Wrap a repeated type
+  in its own newtype, or skip a field with `#[state(skip)]`. The derive reports a repeated type.
+- **A state without a field of the needed type** gives a compile error that says so.
+- The derive is on by default. Turn it off with `default-features = false`, and implement
+  `Has<T>` by hand: `impl Has<AuthState> for AppState { fn get(&self) -> &AuthState { &self.auth } }`.
+
+See the `derive-state` example. For a projection that is not a plain field, use the explicit
+closure forms below.
+
+#### Modules with their own state, with an explicit projection
+
+A module can also be written as a router with its own state type, and plugged into the app by
+borrowing that part of the app state with a closure, with no cloning:
 
 ```rust
 fn auth_router() -> Router<AuthState> { .. }       // handlers here take `&AuthState`
@@ -160,21 +197,26 @@ one extra indirect call per layer per request.
 
 #### Background jobs with state
 
-A handler only borrows the state for the duration of the request, so a `'static` background job
-can't capture it. `spawn_with` hands the job an owned, cloneable `JobState<S>` handle that derefs to
-`&S`, and runs it on the same worker:
+A background job is written like a handler. `spawn_with` takes an async closure that borrows the
+worker's state as `&S`, and runs it later on the same worker. The worker owns the state, so the job
+never outlives it:
 
 ```rust
-async fn enqueue(_req: Request, app: &AppState) -> &'static str {
-    monet::spawn_with(|app: JobState<AppState>| async move {
-        app.done.set(app.done.get() + 1);
+async fn enqueue(app: &AppState) -> &'static str {
+    monet::spawn_with(async |state: &AppState| {
+        state.done.set(state.done.get() + 1);
     });
     "queued"
 }
 ```
 
-It panics if called off a worker thread, or if `S` is not this worker's state type (use `()` for
-stateless apps).
+The job can capture its own values with `async move |state: &AppState| { .. }`, and it can call
+`spawn_with` again. Keep each `RefCell` borrow short and never hold one across an `.await`.
+
+- `spawn_with` panics if it is called off a worker thread, or if `S` is not the state type of this
+  worker (use `()` for stateless apps). The check runs in the caller, so a handler sees the panic.
+- A job that panics is logged and dropped. It does not stop the worker.
+- `monet::spawn(fut)` is for jobs that do not need the state.
 
 ### Middleware
 
@@ -193,6 +235,10 @@ Router::new()
 `Chain` has a lifetime, so write it as `Chain<'_>` in function signatures.
 
 #### Middleware from plugins
+
+With `#[derive(monet::State)]` (see [Parts of the state, found by type](#parts-of-the-state-found-by-type)) a plugin
+middleware needs no projection at all: you just call `wrap_by`. The explicit form below works for a
+plugin that ships its own state type and a `Middleware<PluginState>`.
 
 A plugin crate should not know the state type of your app. It ships a small state type of its own,
 and a middleware written against that type (an `async fn(Request, &PluginState, Chain<'_>)`, or a
@@ -283,6 +329,7 @@ The [`crates/monet/examples`](crates/monet/examples) directory contains runnable
 | `hello-world` | Minimal multi-core server |
 | `simple-middleware` | Before/after middleware and response mutation |
 | `with-state` | Per-worker application state borrowed as `&State` |
+| `derive-state` | `#[derive(monet::State)]`: handlers and a middleware that take different parts of the state, found by type |
 | `plugin-state` | Middleware from plugins that keep data in their own state type, via `wrap_by_with` |
 | `nested-route-with-state` | A module with its own state, mounted with `nest_with` |
 | `merge-route-with-state` | Modules with their own state, combined with `merge_with` |
@@ -319,6 +366,7 @@ crates/
       handler/    # Endpoint/Middleware traits + built-in impls
       listener.rs # Listener trait and hyper stream adapter
       error.rs    # error types and status-code mapping
+  monet-derive/   # `#[derive(monet::State)]`
   monet-macros/   # experimental proc-macros (currently disabled)
 ```
 

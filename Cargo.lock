@@ -867,6 +867,7 @@ dependencies = [
  "matchit",
  "mime",
  "mime_guess",
+ "monet-derive",
  "percent-encoding",
  "send_wrapper",
  "serde",
@@ -880,6 +881,16 @@ dependencies = [
  "thiserror",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "monet-derive"
+version = "0.3.2"
+dependencies = [
+ "proc-macro-crate",
+ "proc-macro2",
+ "quote",
+ "syn",
 ]
 
 [[package]]

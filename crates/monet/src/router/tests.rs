@@ -196,3 +196,146 @@ fn wrap_by_with_gives_middleware_its_own_state() {
         }
     });
 }
+
+#[cfg(feature = "derive")]
+#[test]
+fn state_parts_are_found_by_type_with_no_projection() {
+    use std::cell::Cell;
+
+    use bytes::Bytes;
+    use http::{HeaderMap, Method, Version};
+    use http_body_util::{BodyExt, Full};
+
+    use crate::{
+        CatchPanic, Has, Middleware,
+        body::Body,
+        handler::ResponseFuture,
+        request::{Extensions, Parts},
+    };
+
+    // ---- a module (e.g. a plugin): it only knows its own parts of the state ----
+    struct Auth(Cell<u32>);
+    struct Visits(Cell<u32>);
+    struct Audit(Cell<u32>);
+
+    async fn login(auth: &Auth) -> String {
+        auth.0.set(auth.0.get() + 1);
+        format!("login #{}", auth.0.get())
+    }
+    async fn who(_req: Request, auth: &Auth) -> String {
+        format!("{} login(s)", auth.0.get())
+    }
+    // The module is generic over the ROOT state, and asks for its part with one bound.
+    fn auth_router<S: Has<Auth> + 'static>() -> Router<S> {
+        Router::new().at("/login", get(login)).at("/who", get(who))
+    }
+
+    // A middleware written as an `async fn` for one part of the state.
+    async fn count_visits(req: Request, visits: &Visits, chain: Chain<'_>) -> Response {
+        visits.0.set(visits.0.get() + 1);
+        chain.next(req).await
+    }
+
+    // A middleware type: it asks for its part with a bound on its impl.
+    struct AuditMw;
+    impl<S: Has<Audit> + 'static> Middleware<S> for AuditMw {
+        fn transform<'a>(
+            &'a self,
+            state: &'a S,
+            req: Request,
+            chain: Chain<'a>,
+        ) -> ResponseFuture<'a> {
+            Box::pin(async move {
+                let audit = <S as Has<Audit>>::get(state);
+                audit.0.set(audit.0.get() + 10);
+                chain.next(req).await
+            })
+        }
+    }
+
+    // ---- the app: it derives `Has<T>` for its fields, and writes no projection ----
+    #[derive(crate::State)]
+    struct App {
+        auth: Auth,
+        visits: Visits,
+        audit: Audit,
+        #[state(skip)]
+        own: Cell<u32>,
+    }
+
+    async fn home(app: &App) -> String {
+        app.own.set(app.own.get() + 1);
+        format!(
+            "home #{} | visits {} | audit {}",
+            app.own.get(),
+            app.visits.0.get(),
+            app.audit.0.get()
+        )
+    }
+
+    let router: Router<App> = Router::new()
+        .at("/", get(home))
+        .nest("/auth", auth_router())
+        .wrap_by(count_visits)
+        .wrap_by(AuditMw)
+        .wrap_by(CatchPanic); // a generic middleware must stay unambiguous
+    let app = App {
+        auth: Auth(Cell::new(0)),
+        visits: Visits(Cell::new(0)),
+        audit: Audit(Cell::new(0)),
+        own: Cell::new(0),
+    };
+
+    let request = |uri: &str| Request {
+        body: Body::new(Full::new(Bytes::new())),
+        head: Parts {
+            method: Method::GET,
+            uri: uri.parse().unwrap(),
+            version: Version::HTTP_11,
+            headers: HeaderMap::new(),
+        },
+        extensions: Extensions::default(),
+    };
+
+    compio::runtime::Runtime::new().unwrap().block_on(async {
+        let mut bodies = Vec::new();
+        for uri in ["/", "/auth/login", "/auth/login", "/auth/who", "/"] {
+            let resp = router.dispatch(&app, request(uri)).await;
+            let body = resp.into_body().collect().await.unwrap().to_bytes();
+            bodies.push(String::from_utf8(body.to_vec()).unwrap());
+        }
+
+        assert_eq!(bodies[0], "home #1 | visits 1 | audit 10");
+        assert_eq!(bodies[1], "login #1");
+        assert_eq!(bodies[2], "login #2");
+        assert_eq!(bodies[3], "2 login(s)");
+        assert_eq!(bodies[4], "home #2 | visits 5 | audit 50");
+    });
+}
+
+#[cfg(feature = "derive")]
+#[test]
+fn derive_state_handles_tuple_structs_and_skipped_fields() {
+    use crate::Has;
+
+    struct A;
+    struct B;
+    struct C;
+
+    #[derive(crate::State)]
+    struct Pair(A, B);
+
+    #[derive(crate::State)]
+    struct Named {
+        a: A,
+        #[state(skip)]
+        _b: B,
+        c: C,
+    }
+
+    fn has<S: Has<T>, T>() {}
+    has::<Pair, A>();
+    has::<Pair, B>();
+    has::<Named, A>();
+    has::<Named, C>();
+}
