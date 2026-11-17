@@ -73,15 +73,20 @@ fn main() {
 
 ### Handlers
 
-A handler is an `async fn` returning anything that implements `IntoResponse`. It may take the
-request, the application state, or both. The state, when present, comes after the request:
+A handler is an `async fn` returning anything that implements `IntoResponse`. It takes the
+request, the application state, both, or neither. The state, when present, comes after the request:
 
 ```rust
-async fn hello(req: Request) -> String { .. }                       // no state needed
-async fn counter(req: Request, app: &AppState) -> String { .. }     // with state
+async fn health() -> &'static str { .. }                            // takes nothing
+async fn hello(req: Request) -> String { .. }                       // request only
+async fn status(app: &AppState) -> String { .. }                    // state only
+async fn counter(req: Request, app: &AppState) -> String { .. }     // request and state
 ```
 
-Closures work too: `get(async |req: Request| "hi")`.
+Closures work too: `get(async || "ok")` or `get(async |req: Request| "hi")`. A closure with one
+unannotated parameter is read as the request, so annotate a state parameter: `|app: &AppState|`.
+
+Middlewares always take the request, because they need it for `chain.next(req)`.
 
 ### Application state
 

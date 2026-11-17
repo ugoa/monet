@@ -1,16 +1,16 @@
 use std::net::SocketAddr;
 
-use monet::{Request, Router, get};
+use monet::{Router, get};
 
-async fn hello(_req: Request) -> String {
+async fn hello() -> String {
     "Hello from /public/hello".to_string()
 }
 
-async fn hi(_req: Request) -> String {
+async fn hi() -> String {
     "Hello from /public/hi".to_string()
 }
 
-async fn secret_reveal(_req: Request) -> String {
+async fn secret_reveal() -> String {
     "Hello from /private/secret/12".to_string()
 }
 

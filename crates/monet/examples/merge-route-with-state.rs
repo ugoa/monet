@@ -21,7 +21,7 @@ struct AuthState {
     logins: Cell<u64>,
 }
 
-async fn login(_req: Request, auth: &AuthState) -> String {
+async fn login(auth: &AuthState) -> String {
     auth.logins.set(auth.logins.get() + 1);
     format!("logged in (login #{})", auth.logins.get())
 }
@@ -43,7 +43,7 @@ async fn count_requests(req: Request, metrics: &MetricsState, chain: Chain<'_>) 
     chain.next(req).await
 }
 
-async fn report(_req: Request, metrics: &MetricsState) -> String {
+async fn report(metrics: &MetricsState) -> String {
     format!(
         "{} request(s) to the metrics module",
         metrics.requests.get()
@@ -64,7 +64,7 @@ struct AppState {
     metrics: MetricsState,
 }
 
-async fn home(_req: Request, _app: &AppState) -> &'static str {
+async fn home() -> &'static str {
     "home"
 }
 

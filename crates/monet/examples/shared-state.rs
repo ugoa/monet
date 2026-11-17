@@ -97,7 +97,7 @@ async fn write_key(req: Request, app: &AppState) -> Result<String, monet::Error>
     })
 }
 
-async fn stats(_req: Request, app: &AppState) -> String {
+async fn stats(app: &AppState) -> String {
     format!(
         "all workers: {} request(s), {} key(s)\nthis worker: last written keys {:?}",
         app.requests.load(Relaxed),

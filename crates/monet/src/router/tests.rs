@@ -79,3 +79,32 @@ fn nest_with_projects_state() {
     let other: Router<Sub> = Router::new().at("/y", get(sub_handler));
     let _app: Router<App> = Router::new().merge_with(other, |app: &App| &app.sub);
 }
+
+#[test]
+fn endpoint_forms_ok() {
+    struct App;
+
+    async fn nothing() -> &'static str {
+        "nothing"
+    }
+    async fn request_only(_req: Request) -> &'static str {
+        "request"
+    }
+    async fn state_only(_app: &App) -> &'static str {
+        "state"
+    }
+    async fn request_and_state(_req: Request, _app: &App) -> &'static str {
+        "both"
+    }
+
+    let _app: Router<App> = Router::new()
+        .at("/nothing", get(nothing))
+        .at("/request", get(request_only))
+        .at("/state", get(state_only))
+        .at("/both", get(request_and_state))
+        .at("/closure", get(async || "closure"))
+        .at(
+            "/closure-state",
+            get(async |_app: &App| "closure with state"),
+        );
+}

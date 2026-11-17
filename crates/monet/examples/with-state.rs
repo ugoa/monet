@@ -33,11 +33,13 @@ impl AppState {
     }
 }
 
-async fn root(_req: Request) -> String {
+// An endpoint that needs neither the request nor the state can take no arguments.
+async fn root() -> String {
     "hello".to_string()
 }
 
-async fn greeting(_req: Request, state: &AppState) -> String {
+// An endpoint that needs only the state can take just `&AppState`.
+async fn greeting(state: &AppState) -> String {
     format!(
         "{:?} served {} request(s), paths so far: {:?}",
         state.worker,

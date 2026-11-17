@@ -55,12 +55,17 @@ impl<S: 'static> std::fmt::Debug for dyn Endpoint<S> {
 // ---------------------------------------------------------------------------------------
 // Closure / `async fn` support.
 //
-// Handlers may be written with or without the worker state:
+// Endpoints may take the request, the worker state, both (in that order), or neither:
 //
-//     async fn a(req: Request) -> ..                     // doesn't need state
-//     async fn b(req: Request, app: &AppState) -> ..     // needs state
+//     async fn a(req: Request) -> ..                     // request only
+//     async fn b(req: Request, app: &AppState) -> ..     // request and state
+//     async fn c(app: &AppState) -> ..                   // state only
+//     async fn d() -> ..                                 // nothing
 //
-// Both can't be blanket-implemented for `Endpoint<S>` directly (the impls would overlap), so
+// Middlewares always take the request (they need it for `chain.next(req)`), and optionally
+// the state: `(Request, Chain)` or `(Request, &S, Chain)`.
+//
+// These can't all be blanket-implemented for `Endpoint<S>` directly (the impls would overlap), so
 // registration goes through `IntoEndpoint<S, M>` / `IntoMiddleware<S, M>`, where the marker `M`
 // disambiguates the impls. `M` is always inferred; users never name it, so all of this
 // machinery is `#[doc(hidden)]` and not re-exported from the crate root.
@@ -72,6 +77,12 @@ pub struct WithState;
 /// Marker: `async fn(Request)` / `async fn(Request, Chain<S>)`.
 #[doc(hidden)]
 pub struct NoState;
+/// Marker: `async fn(&S)`, an endpoint that takes the state but not the request.
+#[doc(hidden)]
+pub struct StateOnly;
+/// Marker: `async fn()`, an endpoint that takes neither the request nor the state.
+#[doc(hidden)]
+pub struct NoArgs;
 /// Marker: a hand-written type that implements [`Endpoint`] / [`Middleware`] itself.
 #[doc(hidden)]
 pub struct Custom;
@@ -169,6 +180,70 @@ where
 
     fn into_endpoint(self) -> StatelessFn<F> {
         StatelessFn(self)
+    }
+}
+
+/// Adapter for `AsyncFn(&S)` endpoints.
+#[doc(hidden)]
+pub struct StateOnlyFn<F>(F);
+
+impl<S, F, Resp> Endpoint<S> for StateOnlyFn<F>
+where
+    S: 'static,
+    F: 'static + AsyncFn(&S) -> Resp,
+    Resp: IntoResponse,
+{
+    fn call<'a>(&'a self, state: &'a S, _req: Request) -> ResponseFuture<'a> {
+        Box::pin(async move { (self.0)(state).await.into_response() })
+    }
+
+    fn name(&self) -> &str {
+        std::any::type_name::<F>()
+    }
+}
+
+impl<S, F, Resp> IntoEndpoint<S, StateOnly> for F
+where
+    S: 'static,
+    F: 'static + AsyncFn(&S) -> Resp,
+    Resp: IntoResponse,
+{
+    type Endpoint = StateOnlyFn<F>;
+
+    fn into_endpoint(self) -> StateOnlyFn<F> {
+        StateOnlyFn(self)
+    }
+}
+
+/// Adapter for `AsyncFn()` endpoints.
+#[doc(hidden)]
+pub struct NoArgsFn<F>(F);
+
+impl<S, F, Resp> Endpoint<S> for NoArgsFn<F>
+where
+    S: 'static,
+    F: 'static + AsyncFn() -> Resp,
+    Resp: IntoResponse,
+{
+    fn call<'a>(&'a self, _state: &'a S, _req: Request) -> ResponseFuture<'a> {
+        Box::pin(async move { (self.0)().await.into_response() })
+    }
+
+    fn name(&self) -> &str {
+        std::any::type_name::<F>()
+    }
+}
+
+impl<S, F, Resp> IntoEndpoint<S, NoArgs> for F
+where
+    S: 'static,
+    F: 'static + AsyncFn() -> Resp,
+    Resp: IntoResponse,
+{
+    type Endpoint = NoArgsFn<F>;
+
+    fn into_endpoint(self) -> NoArgsFn<F> {
+        NoArgsFn(self)
     }
 }
 

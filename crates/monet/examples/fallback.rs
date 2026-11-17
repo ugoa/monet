@@ -1,21 +1,21 @@
 use std::net::SocketAddr;
 
 use http::StatusCode;
-use monet::{Request, Router, get, router::any};
+use monet::{Router, get, router::any};
 
-async fn hello(_req: Request) -> &'static str {
+async fn hello() -> &'static str {
     "hello"
 }
 
-async fn partial_support(_req: Request) -> &'static str {
+async fn partial_support() -> &'static str {
     "Only GET is supported at this route"
 }
 
-async fn no_support(_req: Request) -> &'static str {
+async fn no_support() -> &'static str {
     "No support at this route"
 }
 
-async fn global_notfound(_req: Request) -> (StatusCode, &'static str) {
+async fn global_notfound() -> (StatusCode, &'static str) {
     (StatusCode::NOT_FOUND, "Page not Found")
 }
 

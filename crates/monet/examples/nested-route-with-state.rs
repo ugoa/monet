@@ -17,12 +17,12 @@ struct AuthState {
     requests: Cell<u64>,
 }
 
-async fn login(_req: Request, auth: &AuthState) -> String {
+async fn login(auth: &AuthState) -> String {
     auth.logins.set(auth.logins.get() + 1);
     format!("logged in (login #{})", auth.logins.get())
 }
 
-async fn stats(_req: Request, auth: &AuthState) -> String {
+async fn stats(auth: &AuthState) -> String {
     format!(
         "{} login(s), {} auth request(s)",
         auth.logins.get(),
@@ -51,7 +51,7 @@ struct AppState {
     auth: AuthState,
 }
 
-async fn home(_req: Request, app: &AppState) -> String {
+async fn home(app: &AppState) -> String {
     app.home_hits.set(app.home_hits.get() + 1);
     format!("home hit {} time(s)", app.home_hits.get())
 }

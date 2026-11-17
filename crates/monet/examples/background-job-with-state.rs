@@ -13,7 +13,7 @@
 use std::{cell::Cell, time::Duration};
 
 use compio::runtime::time::sleep;
-use monet::{JobState, Request, Router, get};
+use monet::{JobState, Router, get};
 
 #[derive(Default)]
 struct AppState {
@@ -21,7 +21,7 @@ struct AppState {
     done: Cell<u64>,
 }
 
-async fn enqueue(_req: Request, app: &AppState) -> &'static str {
+async fn enqueue(app: &AppState) -> &'static str {
     app.queued.set(app.queued.get() + 1);
 
     monet::spawn_with(|app: JobState<AppState>| async move {
@@ -32,7 +32,7 @@ async fn enqueue(_req: Request, app: &AppState) -> &'static str {
     "Job queued, response returned immediately"
 }
 
-async fn status(_req: Request, app: &AppState) -> String {
+async fn status(app: &AppState) -> String {
     format!("{} queued, {} done", app.queued.get(), app.done.get())
 }
 
