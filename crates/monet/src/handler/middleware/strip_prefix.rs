@@ -11,7 +11,7 @@ impl<S: 'static> Middleware<S> for StripPrefix {
         &'a self,
         _state: &'a S,
         mut req: Request,
-        chain: Chain<'a, S>,
+        chain: Chain<'a>,
     ) -> ResponseFuture<'a> {
         Box::pin(async move {
             if let Some(new_uri) = strip_prefix(req.uri(), &self.0) {

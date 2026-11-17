@@ -48,7 +48,7 @@ async fn greeting(app: &AppState, _req: Request) -> String {
 
 // Middlewares get the same `&AppState`.
 // Keep `RefCell` borrows short: never hold one across an `.await`.
-async fn count(app: &AppState, req: Request, chain: Chain<'_, AppState>) -> Response {
+async fn count(app: &AppState, req: Request, chain: Chain<'_>) -> Response {
     app.hits.set(app.hits.get() + 1);
     *app.paths
         .borrow_mut()

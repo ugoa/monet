@@ -47,7 +47,7 @@ fn wrap_by_middleware_ok() {
     Router::<()>::new().at("/", get(hello)).wrap_by(middleware_api);
 }
 
-async fn middleware_api(req: Request, chain: Chain<'_, ()>) -> Response {
+async fn middleware_api(req: Request, chain: Chain<'_>) -> Response {
     let mut resp = chain.next(req).await;
     resp.headers_mut()
         .insert("mark", HeaderValue::from_static("modified"));

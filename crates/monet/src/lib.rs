@@ -12,7 +12,8 @@ pub mod types;
 pub use crate::{
     error::{BodyError, BoxError, Error},
     handler::{
-        Endpoint, IntoEndpoint, IntoMiddleware, Middleware, endpoint::serve_dir::ServeDir, middleware::catch_panic::CatchPanic,
+        Endpoint, IntoEndpoint, IntoMiddleware, Middleware, endpoint::serve_dir::ServeDir,
+        middleware::catch_panic::CatchPanic,
     },
     request::Request,
     response::{IntoResponse, Response},

@@ -23,7 +23,7 @@ pub trait Middleware<S: 'static>: 'static {
         &'a self,
         state: &'a S,
         request: Request,
-        chain: Chain<'a, S>,
+        chain: Chain<'a>,
     ) -> ResponseFuture<'a>;
 
     fn name(&self) -> &str {
@@ -170,15 +170,10 @@ pub struct StatefulMiddlewareFn<F>(F);
 impl<S, F, Resp> Middleware<S> for StatefulMiddlewareFn<F>
 where
     S: 'static,
-    F: 'static + AsyncFn(&S, Request, Chain<'_, S>) -> Resp,
+    F: 'static + AsyncFn(&S, Request, Chain<'_>) -> Resp,
     Resp: IntoResponse,
 {
-    fn transform<'a>(
-        &'a self,
-        state: &'a S,
-        req: Request,
-        chain: Chain<'a, S>,
-    ) -> ResponseFuture<'a> {
+    fn transform<'a>(&'a self, state: &'a S, req: Request, chain: Chain<'a>) -> ResponseFuture<'a> {
         Box::pin(async move { (self.0)(state, req, chain).await.into_response() })
     }
 
@@ -190,7 +185,7 @@ where
 impl<S, F, Resp> IntoMiddleware<S, WithState> for F
 where
     S: 'static,
-    F: 'static + AsyncFn(&S, Request, Chain<'_, S>) -> Resp,
+    F: 'static + AsyncFn(&S, Request, Chain<'_>) -> Resp,
     Resp: IntoResponse,
 {
     type Middleware = StatefulMiddlewareFn<F>;
@@ -206,14 +201,14 @@ pub struct StatelessMiddlewareFn<F>(F);
 impl<S, F, Resp> Middleware<S> for StatelessMiddlewareFn<F>
 where
     S: 'static,
-    F: 'static + AsyncFn(Request, Chain<'_, S>) -> Resp,
+    F: 'static + AsyncFn(Request, Chain<'_>) -> Resp,
     Resp: IntoResponse,
 {
     fn transform<'a>(
         &'a self,
         _state: &'a S,
         req: Request,
-        chain: Chain<'a, S>,
+        chain: Chain<'a>,
     ) -> ResponseFuture<'a> {
         Box::pin(async move { (self.0)(req, chain).await.into_response() })
     }
@@ -226,7 +221,7 @@ where
 impl<S, F, Resp> IntoMiddleware<S, NoState> for F
 where
     S: 'static,
-    F: 'static + AsyncFn(Request, Chain<'_, S>) -> Resp,
+    F: 'static + AsyncFn(Request, Chain<'_>) -> Resp,
     Resp: IntoResponse,
 {
     type Middleware = StatelessMiddlewareFn<F>;

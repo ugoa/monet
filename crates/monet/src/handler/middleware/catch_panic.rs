@@ -13,7 +13,7 @@ impl<S: 'static> Middleware<S> for CatchPanic {
         &'a self,
         _state: &'a S,
         req: Request,
-        chain: Chain<'a, S>,
+        chain: Chain<'a>,
     ) -> ResponseFuture<'a> {
         Box::pin(async move {
             AssertUnwindSafe(chain.next(req))

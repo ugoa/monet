@@ -2,6 +2,7 @@ pub(crate) mod url;
 
 use core::panic;
 use std::{
+    any::Any,
     cell::RefCell,
     collections::{HashMap, hash_map::Entry},
     path::Path,
@@ -82,19 +83,51 @@ pub struct SharedLayers<S: 'static> {
     pub middlewares: Vec<Rc<dyn Middleware<S>>>,
 }
 
-/// The remaining middlewares + endpoint of a request. Carries the borrowed worker state so
-/// that `chain.next(req)` forwards it automatically.
-pub struct Chain<'a, S: 'static> {
-    handlers: Rc<RefCell<SharedLayers<S>>>,
-    state: &'a S,
-    cursor: isize,
+/// The remaining middlewares + endpoint of a request.
+///
+/// `Chain` is deliberately *not* generic over the application state `S`, so middlewares are
+/// written as `chain: Chain<'_>` whether or not they use state. The worker state is carried
+/// type-erased and recovered (with a cheap `TypeId` check) when the chain is advanced.
+/// A middleware that needs the state takes it as its `&S` parameter.
+pub struct Chain<'a> {
+    layers: Rc<dyn ErasedLayers>,
+    state: &'a dyn Any,
+    cursor: usize,
 }
 
-impl<S: 'static> std::fmt::Debug for Chain<'_, S> {
+impl std::fmt::Debug for Chain<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Chain")
             .field("cursor", &self.cursor)
             .finish()
+    }
+}
+
+/// Type-erased view of [`SharedLayers<S>`], so that [`Chain`] needn't name `S`.
+///
+/// It must be a trait object rather than a `fn` pointer: a `fn(Chain<'a>, ..)` field would make
+/// `Chain` invariant in `'a`, and `transform` could no longer borrow a local middleware.
+trait ErasedLayers {
+    fn step<'a>(self: Rc<Self>, chain: Chain<'a>, req: Request) -> ResponseFuture<'a>;
+}
+
+impl<S: 'static> ErasedLayers for RefCell<SharedLayers<S>> {
+    fn step<'a>(self: Rc<Self>, mut chain: Chain<'a>, req: Request) -> ResponseFuture<'a> {
+        Box::pin(async move {
+            let state: &S = chain
+                .state
+                .downcast_ref()
+                .expect("Chain is always built from the router's own state type");
+
+            if chain.cursor > 0 {
+                chain.cursor -= 1;
+                let mw: Rc<dyn Middleware<S>> = self.borrow().middlewares[chain.cursor].clone();
+                mw.transform(state, req, chain).await
+            } else {
+                let endpoint: Rc<dyn Endpoint<S>> = self.borrow().endpoint.clone();
+                endpoint.call(state, req).await
+            }
+        })
     }
 }
 
@@ -298,37 +331,19 @@ impl<S: 'static> Layers<S> {
     }
 }
 
-impl<'a, S: 'static> Chain<'a, S> {
-    pub(crate) fn new(layers: &Layers<S>, state: &'a S) -> Self {
+impl<'a> Chain<'a> {
+    pub(crate) fn new<S: 'static>(layers: &Layers<S>, state: &'a S) -> Self {
         Self {
-            handlers: Rc::clone(&layers.0),
+            layers: Rc::clone(&layers.0) as Rc<dyn ErasedLayers>,
             state,
-            cursor: layers.0.borrow().middlewares.len() as isize,
+            cursor: layers.0.borrow().middlewares.len(),
         }
     }
 
-    /// The worker state, same as the `&S` the current middleware received.
-    pub fn state(&self) -> &'a S {
-        self.state
-    }
-
-    pub async fn next(mut self, req: Request) -> Response {
-        self.cursor -= 1;
-        let state = self.state;
-
-        if self.cursor >= 0 {
-            let mw: Rc<dyn Middleware<S>> = self
-                .handlers
-                .borrow()
-                .middlewares
-                .get(self.cursor as usize)
-                .expect("shall have no out-of-bound error")
-                .clone();
-            mw.transform(state, req, self).await
-        } else {
-            let endpoint: Rc<dyn Endpoint<S>> = self.handlers.borrow().endpoint.clone();
-            endpoint.call(state, req).await
-        }
+    /// Run the rest of the chain: the next middleware, or the endpoint if none are left.
+    pub async fn next(self, req: Request) -> Response {
+        let layers = Rc::clone(&self.layers);
+        layers.step(self, req).await
     }
 }
 
