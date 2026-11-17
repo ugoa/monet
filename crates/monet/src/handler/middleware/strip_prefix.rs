@@ -1,17 +1,18 @@
-use std::{pin::Pin, sync::Arc};
+use std::sync::Arc;
 
 use http::Uri;
 
-use crate::{Chain, Middleware, Request, Response};
+use crate::{Chain, Middleware, Request, handler::ResponseFuture};
 
 pub struct StripPrefix(pub Arc<String>);
 
-impl Middleware for StripPrefix {
-    fn transform(
-        &self,
+impl<S: 'static> Middleware<S> for StripPrefix {
+    fn transform<'a>(
+        &'a self,
+        _state: &'a S,
         mut req: Request,
-        chain: Chain,
-    ) -> Pin<Box<dyn Future<Output = Response> + '_>> {
+        chain: Chain<'a, S>,
+    ) -> ResponseFuture<'a> {
         Box::pin(async move {
             if let Some(new_uri) = strip_prefix(req.uri(), &self.0) {
                 *req.uri_mut() = new_uri;

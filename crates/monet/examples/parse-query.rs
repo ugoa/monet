@@ -9,7 +9,7 @@ pub struct Pagination {
     pub offset: i32,
 }
 
-async fn parse_query(req: Request) -> Result<String, Error> {
+async fn parse_query(_: &(), req: Request) -> Result<String, Error> {
     let q = req.query_params::<Pagination>()?;
     Ok(q.offset.to_string())
 }
@@ -20,5 +20,5 @@ fn main() {
     let addr: SocketAddr = ([0, 0, 0, 0], 9527).into();
     println!("Server running at: {}", addr);
 
-    monet::run(addr, || Router::new().at("/", get(parse_query)));
+    monet::run(addr, async || ((), Router::new().at("/", get(parse_query))));
 }

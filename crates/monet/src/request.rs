@@ -19,7 +19,7 @@ use crate::{
 };
 
 // Custom Parts to remove the Extension due to its Send + Sync bound
-// Instead, we use State which can store both Send and non-Send data
+// Instead, we use Extensions which can store both Send and non-Send data
 #[derive(Clone)]
 pub struct Parts {
     /// The request's method
@@ -94,7 +94,7 @@ impl Request {
          *      -> id=23&name=mike
          *      -> Path(T {id: 23, name: mike})
          */
-        match self.state::<UrlParams>() {
+        match self.ext::<UrlParams>() {
             Some(UrlParams::PairParams(params)) => {
                 let mut serializer = form_urlencoded::Serializer::new(String::new());
                 params.iter().for_each(|(k, v)| {
@@ -131,7 +131,7 @@ impl Request {
     pub fn matched_path(&self) -> Option<&Rc<str>> {
         use crate::router::url::MatchedPath;
 
-        self.state::<MatchedPath>().map(|s| &s.0)
+        self.ext::<MatchedPath>().map(|s| &s.0)
     }
 
     pub fn raw_query(&self) -> Option<String> {
@@ -183,19 +183,22 @@ impl Request {
         }
     }
 
-    pub fn state<T: 'static>(&self) -> Option<&T> {
+    /// Request-scoped extension data (e.g. matched path params, the authenticated user).
+    ///
+    /// This is *not* the application state: that is passed to handlers as `&S`.
+    pub fn ext<T: 'static>(&self) -> Option<&T> {
         self.extensions.get()
     }
 
-    pub fn state_mut<T: 'static>(&mut self) -> Option<&mut T> {
+    pub fn ext_mut<T: 'static>(&mut self) -> Option<&mut T> {
         self.extensions.get_mut()
     }
 
-    pub fn add_state<T: Clone + 'static>(&mut self, val: T) -> Option<T> {
+    pub fn insert_ext<T: 'static>(&mut self, val: T) -> Option<T> {
         self.extensions.insert(val)
     }
 
-    pub fn remove_state<T: 'static>(&mut self) -> Option<T> {
+    pub fn remove_ext<T: 'static>(&mut self) -> Option<T> {
         self.extensions.remove()
     }
 }
@@ -217,38 +220,39 @@ impl From<http::Request<IncomingBody>> for Request {
     }
 }
 
-type AnyCloneMap = HashMap<TypeId, Box<dyn AnyClone>, BuildHasherDefault<IdHasher>>;
+type AnyMap = HashMap<TypeId, Box<dyn Any>, BuildHasherDefault<IdHasher>>;
 
-#[derive(Clone, Default)]
-pub struct Extensions(Option<Box<AnyCloneMap>>);
+/// Request-scoped type map. Values need not be `Clone`, `Send` or `Sync`.
+#[derive(Default)]
+pub struct Extensions(Option<Box<AnyMap>>);
 
 impl Extensions {
-    fn insert<T: Clone + 'static>(&mut self, val: T) -> Option<T> {
+    fn insert<T: 'static>(&mut self, val: T) -> Option<T> {
         self.0
             .get_or_insert_with(Box::default)
             .insert(TypeId::of::<T>(), Box::new(val))
-            .and_then(|boxed| boxed.into_any().downcast().ok().map(|boxed| *boxed))
+            .and_then(|boxed| boxed.downcast().ok().map(|boxed| *boxed))
     }
 
     fn get<T: 'static>(&self) -> Option<&T> {
         self.0
             .as_ref()
             .and_then(|map| map.get(&TypeId::of::<T>()))
-            .and_then(|boxed| (**boxed).as_any().downcast_ref())
+            .and_then(|boxed| boxed.downcast_ref())
     }
 
     fn get_mut<T: 'static>(&mut self) -> Option<&mut T> {
         self.0
             .as_mut()
             .and_then(|map| map.get_mut(&TypeId::of::<T>()))
-            .and_then(|boxed| (**boxed).as_any_mut().downcast_mut())
+            .and_then(|boxed| boxed.downcast_mut())
     }
 
     fn remove<T: 'static>(&mut self) -> Option<T> {
         self.0
             .as_mut()
             .and_then(|map| map.remove(&TypeId::of::<T>()))
-            .and_then(|boxed| boxed.into_any().downcast().ok().map(|boxed| *boxed))
+            .and_then(|boxed| boxed.downcast().ok().map(|boxed| *boxed))
     }
 
     #[inline]
@@ -285,36 +289,5 @@ impl Hasher for IdHasher {
     #[inline]
     fn finish(&self) -> u64 {
         self.0
-    }
-}
-
-pub(crate) trait AnyClone: Any {
-    fn clone_box(&self) -> Box<dyn AnyClone>;
-    fn as_any(&self) -> &dyn Any;
-    fn as_any_mut(&mut self) -> &mut dyn Any;
-    fn into_any(self: Box<Self>) -> Box<dyn Any>;
-}
-
-impl<T: Clone + 'static> AnyClone for T {
-    fn clone_box(&self) -> Box<dyn AnyClone> {
-        Box::new(self.clone())
-    }
-
-    fn as_any(&self) -> &dyn Any {
-        self
-    }
-
-    fn as_any_mut(&mut self) -> &mut dyn Any {
-        self
-    }
-
-    fn into_any(self: Box<Self>) -> Box<dyn Any> {
-        self
-    }
-}
-
-impl Clone for Box<dyn AnyClone> {
-    fn clone(&self) -> Self {
-        (**self).clone_box()
     }
 }

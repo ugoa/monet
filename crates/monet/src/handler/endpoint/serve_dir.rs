@@ -1,6 +1,5 @@
 use std::{
     path::{Component, Path, PathBuf},
-    pin::Pin,
     time::SystemTime,
 };
 
@@ -13,7 +12,7 @@ use http::{
 use httpdate::HttpDate;
 use percent_encoding::percent_decode;
 
-use crate::{Endpoint, IntoResponse, Request, Response};
+use crate::{Endpoint, IntoResponse, Request, Response, handler::ResponseFuture};
 
 // default capacity 64KiB
 const DEFAULT_CAPACITY: usize = 65536;
@@ -44,8 +43,8 @@ impl ServeDir {
     }
 }
 
-impl Endpoint for ServeDir {
-    fn call(&self, req: Request) -> Pin<Box<dyn Future<Output = Response> + '_>> {
+impl<S: 'static> Endpoint<S> for ServeDir {
+    fn call<'a>(&'a self, _state: &'a S, req: Request) -> ResponseFuture<'a> {
         Box::pin(async move {
             if req.method() != Method::GET && req.method() != Method::HEAD {
                 return StatusCode::METHOD_NOT_ALLOWED.into_response();

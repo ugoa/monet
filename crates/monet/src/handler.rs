@@ -9,61 +9,72 @@ use crate::{
     router::Chain,
 };
 
-pub trait Middleware: 'static {
+/// A boxed, non-`Send` response future borrowing from the handler and the worker state.
+pub type ResponseFuture<'a> = Pin<Box<dyn Future<Output = Response> + 'a>>;
+
+/// A step in the request pipeline that may inspect/modify the request and the response.
+///
+/// `S` is the per-worker application state. It is borrowed (never cloned) for the
+/// duration of the request, so interior mutability (`Cell`/`RefCell`) is all a handler
+/// needs to mutate it.
+pub trait Middleware<S: 'static>: 'static {
     #[must_use]
-    fn transform(
-        &self,
+    fn transform<'a>(
+        &'a self,
+        state: &'a S,
         request: Request,
-        chain: Chain,
-    ) -> Pin<Box<dyn Future<Output = Response> + '_>>;
+        chain: Chain<'a, S>,
+    ) -> ResponseFuture<'a>;
 
     fn name(&self) -> &str {
         std::any::type_name::<Self>()
     }
 }
 
-impl std::fmt::Debug for dyn Middleware {
+impl<S: 'static> std::fmt::Debug for dyn Middleware<S> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        write!(f, "Endpoint: {{{}}}", self.name())
+        write!(f, "Middleware: {{{}}}", self.name())
     }
 }
 
-impl<F, Fut, Resp> Middleware for F
+impl<S, F, Resp> Middleware<S> for F
 where
-    F: 'static + Fn(Request, Chain) -> Fut,
-    Fut: Future<Output = Resp>,
+    S: 'static,
+    F: 'static + AsyncFn(&S, Request, Chain<'_, S>) -> Resp,
     Resp: IntoResponse,
 {
-    fn transform(
-        &self,
+    fn transform<'a>(
+        &'a self,
+        state: &'a S,
         req: Request,
-        chain: Chain,
-    ) -> Pin<Box<dyn Future<Output = Response> + '_>> {
-        Box::pin(async move { (self)(req, chain).await.into_response() })
+        chain: Chain<'a, S>,
+    ) -> ResponseFuture<'a> {
+        Box::pin(async move { (self)(state, req, chain).await.into_response() })
     }
 }
 
-pub trait Endpoint: 'static {
-    fn call(&self, req: Request) -> Pin<Box<dyn Future<Output = Response> + '_>>;
+/// The terminal handler of a route.
+pub trait Endpoint<S: 'static>: 'static {
+    fn call<'a>(&'a self, state: &'a S, req: Request) -> ResponseFuture<'a>;
 
     fn name(&self) -> &str {
         std::any::type_name::<Self>()
     }
 }
 
-impl std::fmt::Debug for dyn Endpoint {
+impl<S: 'static> std::fmt::Debug for dyn Endpoint<S> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(f, "Endpoint: {{{}}}", self.name())
     }
 }
 
-impl<F, Fut, Resp> Endpoint for F
+impl<S, F, Resp> Endpoint<S> for F
 where
-    F: 'static + Fn(Request) -> Fut,
-    Fut: Future<Output = Resp>,
+    S: 'static,
+    F: 'static + AsyncFn(&S, Request) -> Resp,
     Resp: IntoResponse,
 {
-    fn call(&self, req: Request) -> Pin<Box<dyn Future<Output = Response> + '_>> {
-        Box::pin(async move { (self)(req).await.into_response() })
+    fn call<'a>(&'a self, state: &'a S, req: Request) -> ResponseFuture<'a> {
+        Box::pin(async move { (self)(state, req).await.into_response() })
     }
 }

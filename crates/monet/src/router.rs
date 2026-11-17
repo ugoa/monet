@@ -13,10 +13,7 @@ use http::Method;
 
 use crate::{
     NEVEL_FAIL, ServeDir,
-    handler::{
-        Endpoint, Middleware,
-        middleware::{attach_state::AttachState, strip_prefix::StripPrefix},
-    },
+    handler::{Endpoint, Middleware, ResponseFuture, middleware::strip_prefix::StripPrefix},
     request::Request,
     response::Response,
     router::url::{NEST_TAIL_PARAM, insert_matched_params},
@@ -24,101 +21,140 @@ use crate::{
 
 type RouteId = usize;
 
-#[derive(Default, Debug)]
-pub struct Router {
+/// Routes requests to endpoints. `S` is the per-worker application state that handlers
+/// and middlewares receive as `&S`; use `Router<()>` for stateless apps.
+#[derive(Debug)]
+pub struct Router<S: 'static> {
     matcher: matchit::Router<RouteId>,
     id_to_path: HashMap<RouteId, Rc<str>>,
-    routes: Vec<Route>,
-    fallback: Option<Rc<dyn Endpoint>>,
+    routes: Vec<Route<S>>,
+    fallback: Option<Rc<dyn Endpoint<S>>>,
+}
+
+impl<S: 'static> Default for Router<S> {
+    fn default() -> Self {
+        Self {
+            matcher: Default::default(),
+            id_to_path: Default::default(),
+            routes: Default::default(),
+            fallback: None,
+        }
+    }
 }
 
 #[derive(Debug)]
-pub enum Route {
-    MethodRoute(MethodRoute),
-    Service(Layers),
+pub enum Route<S: 'static> {
+    MethodRoute(MethodRoute<S>),
+    Service(Layers<S>),
 }
 
-#[derive(Default, Debug)]
-pub struct MethodRoute {
-    pub map: HashMap<Method, Layers>,
-    pub fallback: Option<Rc<dyn Endpoint>>,
+#[derive(Debug)]
+pub struct MethodRoute<S: 'static> {
+    pub map: HashMap<Method, Layers<S>>,
+    pub fallback: Option<Rc<dyn Endpoint<S>>>,
 }
 
-#[derive(Debug, Clone)]
-pub struct Layers(Rc<RefCell<SharedLayers>>);
-
-#[derive(Debug, Clone)]
-pub struct SharedLayers {
-    pub endpoint: Rc<dyn Endpoint>,
-    pub middlewares: Vec<Rc<dyn Middleware>>,
+impl<S: 'static> Default for MethodRoute<S> {
+    fn default() -> Self {
+        Self {
+            map: Default::default(),
+            fallback: None,
+        }
+    }
 }
 
-#[derive(Debug, Clone)]
-pub struct Chain {
-    handlers: Rc<RefCell<SharedLayers>>,
+#[derive(Debug)]
+pub struct Layers<S: 'static>(Rc<RefCell<SharedLayers<S>>>);
+
+// Manual impl: deriving would wrongly require `S: Clone`.
+impl<S: 'static> Clone for Layers<S> {
+    fn clone(&self) -> Self {
+        Layers(Rc::clone(&self.0))
+    }
+}
+
+#[derive(Debug)]
+pub struct SharedLayers<S: 'static> {
+    pub endpoint: Rc<dyn Endpoint<S>>,
+    pub middlewares: Vec<Rc<dyn Middleware<S>>>,
+}
+
+/// The remaining middlewares + endpoint of a request. Carries the borrowed worker state so
+/// that `chain.next(req)` forwards it automatically.
+pub struct Chain<'a, S: 'static> {
+    handlers: Rc<RefCell<SharedLayers<S>>>,
+    state: &'a S,
     cursor: isize,
 }
 
-pub fn get(endpoint: impl Endpoint) -> Route {
+impl<S: 'static> std::fmt::Debug for Chain<'_, S> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Chain")
+            .field("cursor", &self.cursor)
+            .finish()
+    }
+}
+
+pub fn get<S: 'static>(endpoint: impl Endpoint<S>) -> Route<S> {
     on(endpoint, Method::GET)
 }
 
-pub fn post(endpoint: impl Endpoint) -> Route {
+pub fn post<S: 'static>(endpoint: impl Endpoint<S>) -> Route<S> {
     on(endpoint, Method::POST)
 }
 
-pub fn connect(endpoint: impl Endpoint) -> Route {
+pub fn connect<S: 'static>(endpoint: impl Endpoint<S>) -> Route<S> {
     on(endpoint, Method::CONNECT)
 }
 
-pub fn head(endpoint: impl Endpoint) -> Route {
+pub fn head<S: 'static>(endpoint: impl Endpoint<S>) -> Route<S> {
     on(endpoint, Method::HEAD)
 }
 
-pub fn put(endpoint: impl Endpoint) -> Route {
+pub fn put<S: 'static>(endpoint: impl Endpoint<S>) -> Route<S> {
     on(endpoint, Method::PUT)
 }
 
-pub fn patch(endpoint: impl Endpoint) -> Route {
+pub fn patch<S: 'static>(endpoint: impl Endpoint<S>) -> Route<S> {
     on(endpoint, Method::PATCH)
 }
 
-pub fn delete(endpoint: impl Endpoint) -> Route {
+pub fn delete<S: 'static>(endpoint: impl Endpoint<S>) -> Route<S> {
     on(endpoint, Method::DELETE)
 }
 
-pub fn trace(endpoint: impl Endpoint) -> Route {
+pub fn trace<S: 'static>(endpoint: impl Endpoint<S>) -> Route<S> {
     on(endpoint, Method::TRACE)
 }
 
-pub fn options(endpoint: impl Endpoint) -> Route {
+pub fn options<S: 'static>(endpoint: impl Endpoint<S>) -> Route<S> {
     on(endpoint, Method::OPTIONS)
 }
 
-pub fn any(endpoint: impl Endpoint) -> Route {
+pub fn any<S: 'static>(endpoint: impl Endpoint<S>) -> Route<S> {
     let mut mr = MethodRoute::new();
     mr.fallback(endpoint);
     Route::MethodRoute(mr)
 }
 
-fn on(endpoint: impl Endpoint, method: Method) -> Route {
+fn on<S: 'static>(endpoint: impl Endpoint<S>, method: Method) -> Route<S> {
     let mut mr = MethodRoute::new();
     mr.register(endpoint, method);
 
     Route::MethodRoute(mr)
 }
 
-impl Router {
+impl<S: 'static> Router<S> {
     pub fn new() -> Self {
         Default::default()
     }
 
-    pub fn dispatch(&self, mut req: Request) -> impl Future<Output = Response> {
+    pub fn dispatch<'a>(&'a self, state: &'a S, mut req: Request) -> ResponseFuture<'a> {
         let path = req.uri().path().to_string();
 
         let Ok(matched) = self.matcher.at(path.as_str()) else {
             match &self.fallback {
-                Some(fallback_handler) => return fallback_handler.call(req),
+                Some(fallback_handler) => return fallback_handler.call(state, req),
                 None => panic!("Path {} not found", path),
             }
         };
@@ -131,21 +167,21 @@ impl Router {
         let method = req.method();
 
         let resp_fut = match route {
-            Route::Service(layers) => Chain::from(layers).next(req),
+            Route::Service(layers) => Chain::new(layers, state).next(req),
 
             Route::MethodRoute(mr) => match mr.map.get(method) {
-                Some(layers) => Chain::from(layers).next(req),
+                Some(layers) => Chain::new(layers, state).next(req),
 
                 None => {
                     // If no handler for HEAD, try handler for GET instead
                     if method == Method::HEAD
                         && let Some(layers) = mr.map.get(&Method::GET)
                     {
-                        Chain::from(layers).next(req)
+                        Chain::new(layers, state).next(req)
                     } else {
                         // TODO: Add allowed method in 405 response
                         match &mr.fallback {
-                            Some(handler) => return handler.call(req),
+                            Some(handler) => return handler.call(state, req),
                             None => panic!("No handler for `{}` at Path `{}`", method, path),
                         }
                     }
@@ -156,7 +192,7 @@ impl Router {
         Box::pin(resp_fut)
     }
 
-    pub fn at(mut self, path: &str, other: Route) -> Self {
+    pub fn at(mut self, path: &str, other: Route<S>) -> Self {
         // find() is O(n) operation, but acceptable because it only runs during launching period
         if let Some((route_id, _)) = self.id_to_path.iter().find(|&(_, v)| **v == *path) {
             self.routes
@@ -217,8 +253,8 @@ impl Router {
         self.at(&wildcard_path, Route::Service(layers))
     }
 
-    pub fn wrap_by(mut self, mw: impl Middleware) -> Self {
-        let shared: Rc<dyn Middleware> = Rc::new(mw);
+    pub fn wrap_by(mut self, mw: impl Middleware<S>) -> Self {
+        let shared: Rc<dyn Middleware<S>> = Rc::new(mw);
 
         self.routes.iter_mut().for_each(|route| match route {
             Route::MethodRoute(mr) => mr.map.iter_mut().for_each(|(_, layers)| {
@@ -232,16 +268,12 @@ impl Router {
         self
     }
 
-    pub fn with_state<T: Clone + 'static>(self, value: T) -> Self {
-        self.wrap_by(AttachState { value })
-    }
-
-    pub fn catch(mut self, endpoint: impl Endpoint) -> Self {
+    pub fn catch(mut self, endpoint: impl Endpoint<S>) -> Self {
         self.fallback = Some(Rc::new(endpoint));
         self
     }
 
-    fn add_route(&mut self, path: &str, route: Route) {
+    fn add_route(&mut self, path: &str, route: Route<S>) {
         let new_route_id = self.routes.len();
 
         self.matcher.insert(path, new_route_id).expect(NEVEL_FAIL);
@@ -250,84 +282,91 @@ impl Router {
     }
 }
 
-impl Layers {
-    pub(crate) fn new(endpoint: impl Endpoint) -> Self {
+impl<S: 'static> Layers<S> {
+    pub(crate) fn new(endpoint: impl Endpoint<S>) -> Self {
         Layers(Rc::new(RefCell::new(SharedLayers {
             endpoint: Rc::new(endpoint),
             middlewares: Default::default(),
         })))
     }
 
-    pub(crate) fn push(&mut self, m: Rc<dyn Middleware>) {
+    pub(crate) fn push(&mut self, m: Rc<dyn Middleware<S>>) {
         self.0.borrow_mut().middlewares.push(m.clone());
     }
 }
 
-impl Chain {
-    pub fn from(layers: &Layers) -> Self {
+impl<'a, S: 'static> Chain<'a, S> {
+    pub(crate) fn new(layers: &Layers<S>, state: &'a S) -> Self {
         Self {
             handlers: Rc::clone(&layers.0),
+            state,
             cursor: layers.0.borrow().middlewares.len() as isize,
         }
     }
 
+    /// The worker state, same as the `&S` the current middleware received.
+    pub fn state(&self) -> &'a S {
+        self.state
+    }
+
     pub async fn next(mut self, req: Request) -> Response {
         self.cursor -= 1;
+        let state = self.state;
 
         if self.cursor >= 0 {
-            let mw: Rc<dyn Middleware> = self
+            let mw: Rc<dyn Middleware<S>> = self
                 .handlers
                 .borrow()
                 .middlewares
                 .get(self.cursor as usize)
                 .expect("shall have no out-of-bound error")
                 .clone();
-            mw.transform(req, self).await
+            mw.transform(state, req, self).await
         } else {
-            let endpoint: Rc<dyn Endpoint> = self.handlers.borrow().endpoint.clone();
-            endpoint.call(req).await
+            let endpoint: Rc<dyn Endpoint<S>> = self.handlers.borrow().endpoint.clone();
+            endpoint.call(state, req).await
         }
     }
 }
 
-impl Route {
-    pub fn head(self, endpoint: impl Endpoint) -> Self {
+impl<S: 'static> Route<S> {
+    pub fn head(self, endpoint: impl Endpoint<S>) -> Self {
         self.register(endpoint, Method::HEAD)
     }
 
-    pub fn get(self, endpoint: impl Endpoint) -> Self {
+    pub fn get(self, endpoint: impl Endpoint<S>) -> Self {
         self.register(endpoint, Method::GET)
     }
 
-    pub fn post(self, endpoint: impl Endpoint) -> Self {
+    pub fn post(self, endpoint: impl Endpoint<S>) -> Self {
         self.register(endpoint, Method::POST)
     }
 
-    pub fn put(self, endpoint: impl Endpoint) -> Self {
+    pub fn put(self, endpoint: impl Endpoint<S>) -> Self {
         self.register(endpoint, Method::PUT)
     }
 
-    pub fn patch(self, endpoint: impl Endpoint) -> Self {
+    pub fn patch(self, endpoint: impl Endpoint<S>) -> Self {
         self.register(endpoint, Method::PATCH)
     }
 
-    pub fn delete(self, endpoint: impl Endpoint) -> Self {
+    pub fn delete(self, endpoint: impl Endpoint<S>) -> Self {
         self.register(endpoint, Method::DELETE)
     }
 
-    pub fn connect(self, endpoint: impl Endpoint) -> Self {
+    pub fn connect(self, endpoint: impl Endpoint<S>) -> Self {
         self.register(endpoint, Method::CONNECT)
     }
 
-    pub fn options(self, endpoint: impl Endpoint) -> Self {
+    pub fn options(self, endpoint: impl Endpoint<S>) -> Self {
         self.register(endpoint, Method::OPTIONS)
     }
 
-    pub fn trace(self, endpoint: impl Endpoint) -> Self {
+    pub fn trace(self, endpoint: impl Endpoint<S>) -> Self {
         self.register(endpoint, Method::TRACE)
     }
 
-    pub fn merge(&mut self, other: Route) {
+    pub fn merge(&mut self, other: Route<S>) {
         if let &mut Route::MethodRoute(ref mut this) = self
             && let Route::MethodRoute(ref other) = other
         {
@@ -349,14 +388,14 @@ impl Route {
         }
     }
 
-    pub fn register(mut self, endpoint: impl Endpoint, method: Method) -> Self {
+    pub fn register(mut self, endpoint: impl Endpoint<S>, method: Method) -> Self {
         if let Route::MethodRoute(ref mut mr) = self {
             mr.register(endpoint, method);
         }
         self
     }
 
-    pub fn any(mut self, endpoint: impl Endpoint) -> Self {
+    pub fn any(mut self, endpoint: impl Endpoint<S>) -> Self {
         if let Route::MethodRoute(ref mut mr) = self {
             mr.fallback = Some(Rc::new(endpoint));
         }
@@ -364,21 +403,18 @@ impl Route {
     }
 }
 
-impl MethodRoute {
+impl<S: 'static> MethodRoute<S> {
     pub fn new() -> Self {
         Default::default()
     }
 
-    pub fn fallback(&mut self, endpoint: impl Endpoint) {
+    pub fn fallback(&mut self, endpoint: impl Endpoint<S>) {
         self.fallback = Some(Rc::new(endpoint));
     }
 
-    fn register(&mut self, endpoint: impl Endpoint, method: Method) {
+    fn register(&mut self, endpoint: impl Endpoint<S>, method: Method) {
         match self.map.entry(method.clone()) {
-            Entry::Vacant(e) => e.insert(Layers(Rc::new(RefCell::new(SharedLayers {
-                endpoint: Rc::new(endpoint),
-                middlewares: Default::default(),
-            })))),
+            Entry::Vacant(e) => e.insert(Layers::new(endpoint)),
             Entry::Occupied(_) => {
                 panic!(
                     "Overlapping method route. Cannot add two methods that both handle `{method}`"

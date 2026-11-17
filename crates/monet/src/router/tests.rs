@@ -26,19 +26,19 @@ fn merge_test3() {
     app1.merge(app2);
 }
 
-async fn hello(_req: Request) -> &'static str {
+async fn hello(_: &(), _req: Request) -> &'static str {
     "hello"
 }
 
-async fn hi(_req: Request) -> &'static str {
+async fn hi(_: &(), _req: Request) -> &'static str {
     "hello"
 }
 
-async fn notfound(_req: Request) -> (StatusCode, &'static str) {
+async fn notfound(_: &(), _req: Request) -> (StatusCode, &'static str) {
     (StatusCode::NOT_FOUND, "Page not Found")
 }
 
-async fn no_support(_req: Request) -> String {
+async fn no_support(_: &(), _req: Request) -> String {
     format!("No support for {} METHOD at this route", _req.method())
 }
 
@@ -47,7 +47,7 @@ fn wrap_by_middleware_ok() {
     Router::new().at("/", get(hello)).wrap_by(middleware_api);
 }
 
-async fn middleware_api(req: Request, chain: Chain) -> Response {
+async fn middleware_api(_: &(), req: Request, chain: Chain<'_, ()>) -> Response {
     let mut resp = chain.next(req).await;
     resp.headers_mut()
         .insert("mark", HeaderValue::from_static("modified"));

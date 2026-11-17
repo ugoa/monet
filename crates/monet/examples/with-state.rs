@@ -1,23 +1,69 @@
-use std::sync::Arc;
+//! Per-worker application state, borrowed as `&AppState` by handlers and middlewares.
+//!
+//! No `Rc`/`Arc`/`Mutex` needed: every worker thread builds its own `AppState` and requests
+//! on that thread get a shared reference. Mutation goes through `Cell`/`RefCell` fields.
+//!
+//! Note the state is *per worker* (per core), so the counters below are per core, not
+//! global. Share data across cores by putting an `Arc<..>` field in the state.
+//!
+//! Try: `curl 0.0.0.0:9527/ ; curl 0.0.0.0:9527/` and compare across workers.
 
-use futures::lock::Mutex;
-use monet::{Request, Router, get};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    thread,
+};
 
-type GlobalCounter = Arc<Mutex<usize>>;
+use monet::{Chain, Request, Response, Router, get};
 
-async fn greeting(req: Request) -> String {
-    let mut cnt = req.extensions.get::<GlobalCounter>().unwrap().lock().await;
-    *cnt += 1;
-    format!("Request count is: {:?}", *cnt)
+struct AppState {
+    worker: thread::ThreadId,
+    hits: Cell<u64>,
+    paths: RefCell<HashMap<String, u64>>,
+}
+
+impl AppState {
+    // Runs inside the worker's runtime; could `.await` to open a per-core connection here.
+    async fn init() -> Self {
+        Self {
+            worker: thread::current().id(),
+            hits: Cell::new(0),
+            paths: RefCell::default(),
+        }
+    }
+}
+
+async fn greeting(app: &AppState, _req: Request) -> String {
+    format!(
+        "{:?} served {} request(s), paths so far: {:?}",
+        app.worker,
+        app.hits.get(),
+        app.paths.borrow()
+    )
+}
+
+// Middlewares get the same `&AppState`.
+// Keep `RefCell` borrows short: never hold one across an `.await`.
+async fn count(app: &AppState, req: Request, chain: Chain<'_, AppState>) -> Response {
+    app.hits.set(app.hits.get() + 1);
+    *app.paths
+        .borrow_mut()
+        .entry(req.uri().path().to_string())
+        .or_default() += 1;
+
+    chain.next(req).await
 }
 
 fn main() {
     let addr = "0.0.0.0:9527";
-    tracing::info!("Server running at: {}", addr);
+    println!("Server running at: {}", addr);
 
-    let s: GlobalCounter = Arc::new(Mutex::new(0));
-    monet::Server::new(addr, move || {
-        Router::new().at("/", get(greeting)).with_state(s.clone())
+    monet::Server::new(addr, async || {
+        let router = Router::new()
+            .at("/", get(greeting))
+            .at("/other", get(greeting))
+            .wrap_by(count);
+        (AppState::init().await, router)
     })
     .run()
 }

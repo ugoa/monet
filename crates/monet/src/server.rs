@@ -42,21 +42,28 @@ enum Event {
     BackgroundTaskCompleted,
 }
 
-#[derive(Default)]
+/// Multi-threaded (one worker per core) server.
+///
+/// `factory` runs once **on each worker thread, inside that worker's runtime**, and returns
+/// the worker's private state together with its router. Because it runs on the worker, the
+/// state may be `!Send` (`Cell`, `RefCell`, per-core connections, ...); only the factory
+/// itself must be `Send + Sync`. State is **per worker**, not global: share data across
+/// workers by capturing an `Arc` in the factory and storing it in the state.
 pub struct Server<F, A> {
-    router_factory: Arc<F>,
+    factory: Arc<F>,
     socket_addrs: A,
     workers: usize,
 }
 
-impl<F, A> Server<F, A>
+impl<S, F, A> Server<F, A>
 where
+    S: 'static,
     A: Send + Clone + 'static + ToSocketAddrsAsync,
-    F: Send + Sync + 'static + Fn() -> Router,
+    F: Send + Sync + 'static + AsyncFn() -> (S, Router<S>),
 {
     pub fn new(addrs: A, factory: F) -> Self {
         Self {
-            router_factory: Arc::new(factory),
+            factory: Arc::new(factory),
             socket_addrs: addrs,
             workers: 0,
         }
@@ -75,90 +82,90 @@ where
             core_ids.truncate(self.workers);
         }
 
-        thread::scope(|scope| {
-            core_ids.into_iter().for_each(|core_id| {
-                let addrs = self.socket_addrs.clone();
-                let factory = Arc::clone(&self.router_factory);
-
-                scope.spawn(move || {
-                    trace!("Starting Worker thread {:?} ", core_id.id);
-
-                    // Not supported on macOS.
-                    core_affinity::set_for_current(core_id);
-
-                    let router: Router = factory();
-
-                    build_service(addrs, router, true);
-                });
-            });
-        });
+        spawn_workers(core_ids, &self.socket_addrs, &self.factory);
     }
 }
 
-#[derive(Default)]
-pub struct SingleThreadServer<A> {
-    router: Router,
+/// Single-threaded server: everything runs on the current thread.
+pub struct SingleThreadServer<F, A> {
+    factory: F,
     socket_addrs: A,
 }
 
-impl<A> SingleThreadServer<A>
+impl<S, F, A> SingleThreadServer<F, A>
 where
+    S: 'static,
     A: Send + Clone + 'static + ToSocketAddrsAsync,
+    F: AsyncFnOnce() -> (S, Router<S>),
 {
-    pub fn new(socket_addrs: A, router: Router) -> Self {
+    pub fn new(socket_addrs: A, factory: F) -> Self {
         Self {
-            router,
+            factory,
             socket_addrs,
         }
     }
 
     pub fn run(self) {
         try_enable_tracing();
-        build_service(self.socket_addrs, self.router, false);
+        build_service(self.socket_addrs, (self.factory)(), false);
     }
 }
 
-pub fn run<A, F>(addrs: A, router_threadlocal_factory: F)
+pub fn run<S, A, F>(addrs: A, factory: F)
 where
+    S: 'static,
     A: Send + Clone + 'static + ToSocketAddrsAsync,
-    F: Send + Sync + 'static + Fn() -> Router,
+    F: Send + Sync + 'static + AsyncFn() -> (S, Router<S>),
 {
     try_enable_tracing();
 
     let core_ids = core_affinity::get_core_ids().expect("shall succeed on supported platforms");
-    let factory = Arc::new(router_threadlocal_factory);
+    spawn_workers(core_ids, &addrs, &Arc::new(factory));
+}
 
+pub fn run_with_single_thread<S, A, F>(addrs: A, factory: F)
+where
+    S: 'static,
+    A: Send + Clone + 'static + ToSocketAddrsAsync,
+    F: AsyncFnOnce() -> (S, Router<S>),
+{
+    try_enable_tracing();
+    build_service(addrs, factory(), false);
+}
+
+fn spawn_workers<S, A, F>(core_ids: Vec<core_affinity::CoreId>, addrs: &A, factory: &Arc<F>)
+where
+    S: 'static,
+    A: Send + Clone + 'static + ToSocketAddrsAsync,
+    F: Send + Sync + 'static + AsyncFn() -> (S, Router<S>),
+{
     thread::scope(|scope| {
         core_ids.into_iter().for_each(|core_id| {
             let addrs = addrs.clone();
-            let factory = Arc::clone(&factory);
+            let factory = Arc::clone(factory);
 
             scope.spawn(move || {
                 trace!("Starting Worker thread {:?} ", core_id.id);
 
-                //  Won't work on macos. https://developer.apple.com/forums/thread/44002
+                // Not supported on macOS. https://developer.apple.com/forums/thread/44002
                 core_affinity::set_for_current(core_id);
 
-                let router: Router = factory();
-
-                build_service(addrs, router, true);
+                // The future is created on the worker thread, so it (and `S`) needn't be Send.
+                build_service(addrs, async move { factory().await }, true);
             });
         });
     });
 }
 
-pub fn run_with_single_thread<A>(addrs: A, router: Router)
+fn build_service<S, A>(addrs: A, init: impl Future<Output = (S, Router<S>)>, reuse_port: bool)
 where
-    A: Send + Clone + 'static + ToSocketAddrsAsync,
-{
-    build_service(addrs, router, false);
-}
-
-fn build_service<A>(addrs: A, router: Router, reuse_port: bool)
-where
+    S: 'static,
     A: Send + Clone + 'static + ToSocketAddrsAsync,
 {
     let app = async {
+        // Runs inside the worker's runtime so per-core resources can be created here.
+        let (state, router) = init.await;
+
         let mut inflight_requests = FutureGroup::new();
 
         let socket: TcpSocket = any_addrs(addrs, |addr| async move {
@@ -218,7 +225,10 @@ where
                             .serve_connection(
                                 HyperStream::new_plain(io),
                                 service_fn(async |req| {
-                                    router.dispatch(req.into()).map(Ok::<_, Infallible>).await
+                                    router
+                                        .dispatch(&state, req.into())
+                                        .map(Ok::<_, Infallible>)
+                                        .await
                                 }),
                             )
                             .with_upgrades()

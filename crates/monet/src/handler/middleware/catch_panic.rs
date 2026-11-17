@@ -1,19 +1,20 @@
-use std::{panic::AssertUnwindSafe, pin::Pin};
+use std::panic::AssertUnwindSafe;
 
 use futures_util::FutureExt;
 use http::StatusCode;
 
-use crate::{Chain, IntoResponse, Middleware, Request, Response};
+use crate::{Chain, IntoResponse, Middleware, Request, handler::ResponseFuture};
 
 #[derive(Default, Debug, Clone)]
 pub struct CatchPanic;
 
-impl Middleware for CatchPanic {
-    fn transform(
-        &self,
+impl<S: 'static> Middleware<S> for CatchPanic {
+    fn transform<'a>(
+        &'a self,
+        _state: &'a S,
         req: Request,
-        chain: Chain,
-    ) -> Pin<Box<dyn Future<Output = Response> + '_>> {
+        chain: Chain<'a, S>,
+    ) -> ResponseFuture<'a> {
         Box::pin(async move {
             AssertUnwindSafe(chain.next(req))
                 .catch_unwind()

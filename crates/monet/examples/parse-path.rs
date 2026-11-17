@@ -9,7 +9,7 @@ struct Expected {
     name: String,
 }
 
-async fn parse_path(req: Request) -> Result<String, Error> {
+async fn parse_path(_: &(), req: Request) -> Result<String, Error> {
     let path: Path<Expected> = req.path()?;
     Ok(format!("Received id: {}, name: {}", path.id, path.name))
 }
@@ -20,7 +20,9 @@ fn main() {
     let addr: SocketAddr = ([0, 0, 0, 0], 9527).into();
     println!("Server running at: {}", addr);
 
-    monet::run(addr, || {
-        Router::new().at("/wild/{id}/card/{*name}", get(parse_path))
+    monet::run(addr, async || {
+        ((), {
+            Router::new().at("/wild/{id}/card/{*name}", get(parse_path))
+        })
     });
 }
