@@ -9,6 +9,14 @@
 //!     .nest_with("/auth", auth_router(), |app: &AppState| &app.auth)
 //! ```
 //!
+//! The same works for a single middleware, e.g. one from a third-party plugin crate that keeps
+//! its data in its own state type `T`:
+//!
+//! ```ignore
+//! Router::new()
+//!     .wrap_by_with(plugin::count_visits, |app: &AppState| &app.visits)
+//! ```
+//!
 //! The projection is a plain `&S -> &T` borrow, so nothing is cloned. Each endpoint and
 //! middleware of the sub-router is wrapped in a small adapter that applies the projection
 //! before delegating, which costs one extra indirect call per layer per request.
@@ -18,7 +26,7 @@ use std::{cell::RefCell, marker::PhantomData, rc::Rc};
 use super::{Layers, MethodRoute, Route, Router, SharedLayers};
 use crate::{
     Chain, Request,
-    handler::{Endpoint, Middleware, ResponseFuture},
+    handler::{Endpoint, IntoMiddleware, Middleware, ResponseFuture},
 };
 
 struct ProjectedEndpoint<S, T: 'static, P> {
@@ -174,5 +182,31 @@ impl<S: 'static> Router<S> {
         P: Fn(&S) -> &T + 'static,
     {
         self.merge(other.map_state(project))
+    }
+
+    /// Like [`Router::wrap_by`], for a middleware that is written against its own state type
+    /// `T`, for example a middleware from a plugin crate. `project` borrows that `T` out of this
+    /// router's state, and the middleware receives it as its `&T`.
+    ///
+    /// The middleware may be an `async fn(Request, Chain)`, an `async fn(Request, &T, Chain)`, or
+    /// a type that implements `Middleware<T>`.
+    ///
+    /// ```ignore
+    /// // plugin crate: it owns `VisitState`, and knows nothing about your app
+    /// pub async fn count_visits(req: Request, visits: &VisitState, chain: Chain<'_>) -> Response { .. }
+    ///
+    /// // your app: keep the plugin's state in a field, and lend it to the plugin
+    /// router.wrap_by_with(count_visits, |app: &AppState| &app.visits)
+    /// ```
+    pub fn wrap_by_with<T, M, P>(self, mw: impl IntoMiddleware<T, M>, project: P) -> Self
+    where
+        T: 'static,
+        P: Fn(&S) -> &T + 'static,
+    {
+        self.wrap_by(ProjectedMiddleware {
+            inner: Rc::new(mw.into_middleware()),
+            project: Rc::new(project),
+            _state: PhantomData,
+        })
     }
 }

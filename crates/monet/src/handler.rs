@@ -97,6 +97,13 @@ pub trait IntoEndpoint<S: 'static, M>: 'static {
 
 /// Anything that can be registered as a middleware.
 #[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` can't be used as a middleware for a router with state `{S}`",
+    label = "not a middleware for state `{S}`",
+    note = "a middleware is `async fn(Request, Chain)`, `async fn(Request, &State, Chain)`, or a type that implements `Middleware<State>`",
+    note = "if it was written for its own state type `T` (e.g. in a plugin), use `Router::wrap_by_with(mw, |state: &{S}| &state.field)`",
+    note = "if it needs a trait on your state, implement that trait for `{S}`"
+)]
 pub trait IntoMiddleware<S: 'static, M>: 'static {
     type Middleware: Middleware<S>;
 

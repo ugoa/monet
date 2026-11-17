@@ -63,6 +63,8 @@ fn main() {
 - `Router::merge(other)` — merge two routers (panics on conflicting method handlers).
 - `Router::nest_with(prefix, router, project)` / `Router::merge_with(router, project)` — the same
   for a sub-router that has its *own* state type (see [Modules with their own state](#modules-with-their-own-state)).
+- `Router::wrap_by_with(middleware, project)` — the same idea for one middleware that has its own
+  state type, for example a middleware from a plugin (see [Middleware from plugins](#middleware-from-plugins)).
 - `Router::catch(endpoint)` — global fallback for unmatched paths. Without one, a request to an
   unregistered path currently panics instead of returning a 404.
 - `Router::serve_dir(path, dir)` — static file serving (see below).
@@ -190,6 +192,29 @@ Router::new()
 
 `Chain` has a lifetime, so write it as `Chain<'_>` in function signatures.
 
+#### Middleware from plugins
+
+A plugin crate should not know the state type of your app. It ships a small state type of its own,
+and a middleware written against that type (an `async fn(Request, &PluginState, Chain<'_>)`, or a
+type that implements `Middleware<PluginState>`). You keep the plugin's state in a field of your
+`AppState`, and lend that field to the plugin:
+
+```rust
+struct AppState { visits: VisitState }    // `VisitState` comes from the plugin crate
+
+Router::new()
+    .at("/", get(home))
+    .wrap_by_with(count_visits, |app: &AppState| &app.visits)
+```
+
+The lend is a plain borrow, so nothing is cloned. Your handlers can read the plugin's data through
+the same field. Plugin state lives in your `AppState`, so it is per worker. A plugin that needs a
+value for all workers must hold an `Arc` inside its state type. See the `plugin-state` example.
+
+A middleware can also be generic over your state and ask for a trait (`impl<S: HasAudit + 'static>
+Middleware<S>`). Then you implement that trait for your state. This works, but `wrap_by_with` needs
+no trait impl from you.
+
 Built-in middlewares:
 
 - `CatchPanic` — catch panics inside the handler chain and turn them into `500 Internal Server
@@ -258,6 +283,7 @@ The [`crates/monet/examples`](crates/monet/examples) directory contains runnable
 | `hello-world` | Minimal multi-core server |
 | `simple-middleware` | Before/after middleware and response mutation |
 | `with-state` | Per-worker application state borrowed as `&State` |
+| `plugin-state` | Middleware from plugins that keep data in their own state type, via `wrap_by_with` |
 | `nested-route-with-state` | A module with its own state, mounted with `nest_with` |
 | `merge-route-with-state` | Modules with their own state, combined with `merge_with` |
 | `nested-route`, `nested-route-2` | Nesting routers and nested path params |
