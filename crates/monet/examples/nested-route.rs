@@ -19,16 +19,14 @@ fn main() {
     println!("Server running at: {}", addr);
 
     monet::run(addr, async || {
-        ((), {
-            Router::new()
-                .nest(
-                    "/public",
-                    Router::new().at("/hello", get(hello)).at("/hi", get(hi)),
-                )
-                .nest(
-                    "/private",
-                    Router::new().at("/secret/{*rest}", get(secret_reveal)),
-                )
-        })
+        Router::new()
+            .nest(
+                "/public",
+                Router::new().at("/hello", get(hello)).at("/hi", get(hi)),
+            )
+            .nest(
+                "/private",
+                Router::new().at("/secret/{*rest}", get(secret_reveal)),
+            )
     });
 }

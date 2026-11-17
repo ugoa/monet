@@ -9,8 +9,6 @@ fn main() {
     println!("Server running at: {}", addr);
 
     monet::run(addr, async || {
-        ((), {
-            Router::new().serve_dir("/assets", "./crates/monet/examples/assets")
-        })
+        Router::new().serve_dir("/assets", "./crates/monet/examples/assets")
     });
 }

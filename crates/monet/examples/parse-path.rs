@@ -21,8 +21,6 @@ fn main() {
     println!("Server running at: {}", addr);
 
     monet::run(addr, async || {
-        ((), {
-            Router::new().at("/wild/{id}/card/{*name}", get(parse_path))
-        })
+        Router::new().at("/wild/{id}/card/{*name}", get(parse_path))
     });
 }

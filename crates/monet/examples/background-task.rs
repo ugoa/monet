@@ -16,10 +16,7 @@ fn main() {
     let addr: SocketAddr = ([0, 0, 0, 0], 9527).into();
     println!("Server running at: {}", addr);
 
-    monet::Server::new(addr, async || {
-        ((), {
-            Router::new().at("/hello", get(spawn_background_task))
-        })
-    })
-    .run();
+    monet::Server::new(|| Router::new().at("/hello", get(spawn_background_task)))
+        .bind(addr)
+        .run();
 }

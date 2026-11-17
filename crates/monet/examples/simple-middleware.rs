@@ -32,12 +32,10 @@ fn main() {
     println!("Server running at: {}", addr);
 
     monet::run(addr, async || {
-        ((), {
-            Router::new()
-                .at("/", get(endpoint))
-                .wrap_by(inner)
-                .wrap_by(outer)
-                .wrap_by(outmost)
-        })
+        Router::new()
+            .at("/", get(endpoint))
+            .wrap_by(inner)
+            .wrap_by(outer)
+            .wrap_by(outmost)
     });
 }

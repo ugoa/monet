@@ -21,11 +21,9 @@ fn main() {
     println!("Server running at: {}", addr);
 
     monet::run(addr, async || {
-        ((), {
-            Router::new().nest(
-                "/users/{user_id}",
-                Router::new().at("/posts/{post_id}", get(analysis)),
-            )
-        })
+        Router::new().nest(
+            "/users/{user_id}",
+            Router::new().at("/posts/{post_id}", get(analysis)),
+        )
     });
 }

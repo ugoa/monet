@@ -17,11 +17,9 @@ fn main() {
     println!("Server running at: {}", addr);
 
     monet::run(addr, async || {
-        ((), {
-            let nested = Router::new().at("/hello/{*rest}", get(hello));
-            Router::new()
-                .at("/wild/{id}/card/{*another}", get(catch_all))
-                .nest("/api", nested)
-        })
+        let nested = Router::new().at("/hello/{*rest}", get(hello));
+        Router::new()
+            .at("/wild/{id}/card/{*another}", get(catch_all))
+            .nest("/api", nested)
     });
 }

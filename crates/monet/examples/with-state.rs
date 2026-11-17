@@ -37,20 +37,21 @@ async fn root(_req: Request) -> String {
     "hello".to_string()
 }
 
-async fn greeting(app: &AppState, _req: Request) -> String {
+async fn greeting(state: &AppState, _req: Request) -> String {
     format!(
         "{:?} served {} request(s), paths so far: {:?}",
-        app.worker,
-        app.hits.get(),
-        app.paths.borrow()
+        state.worker,
+        state.hits.get(),
+        state.paths.borrow()
     )
 }
 
 // Middlewares get the same `&AppState`.
 // Keep `RefCell` borrows short: never hold one across an `.await`.
-async fn count(app: &AppState, req: Request, chain: Chain<'_>) -> Response {
-    app.hits.set(app.hits.get() + 1);
-    *app.paths
+async fn count(state: &AppState, req: Request, chain: Chain<'_>) -> Response {
+    state.hits.set(state.hits.get() + 1);
+    *state
+        .paths
         .borrow_mut()
         .entry(req.uri().path().to_string())
         .or_default() += 1;
@@ -62,13 +63,14 @@ fn main() {
     let addr = "0.0.0.0:9527";
     println!("Server running at: {}", addr);
 
-    monet::Server::new(addr, async || {
-        let router = Router::new()
+    monet::Server::new(|| {
+        Router::new()
             .at("/", get(root))
             .at("/hi", get(greeting))
             .at("/other", get(greeting))
-            .wrap_by(count);
-        (AppState::init().await, router)
+            .wrap_by(count)
     })
+    .bind(addr)
+    .with_state(AppState::init)
     .run()
 }

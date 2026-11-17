@@ -29,8 +29,6 @@ fn main() {
     println!("Server running at: {}", addr);
 
     monet::run(addr, async || {
-        ((), {
-            Router::new().at("/", get(return_json).post(parse_json))
-        })
+        Router::new().at("/", get(return_json).post(parse_json))
     });
 }

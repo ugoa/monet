@@ -23,13 +23,12 @@ fn main() {
     let addr: SocketAddr = ([0, 0, 0, 0], 9527).into();
     println!("Server running at: {}", addr);
 
-    monet::Server::new(addr, async || {
-        ((), {
-            Router::new()
-                .at("/hi", any(no_support))
-                .at("/hello", get(hello).any(partial_support))
-                .catch(global_notfound)
-        })
+    monet::Server::new(|| {
+        Router::new()
+            .at("/hi", any(no_support))
+            .at("/hello", get(hello).any(partial_support))
+            .catch(global_notfound)
     })
+    .bind(addr)
     .run();
 }

@@ -44,7 +44,9 @@ async fn no_support(_req: Request) -> String {
 
 #[test]
 fn wrap_by_middleware_ok() {
-    Router::<()>::new().at("/", get(hello)).wrap_by(middleware_api);
+    Router::<()>::new()
+        .at("/", get(hello))
+        .wrap_by(middleware_api);
 }
 
 async fn middleware_api(req: Request, chain: Chain<'_>) -> Response {
@@ -58,4 +60,22 @@ async fn middleware_api(req: Request, chain: Chain<'_>) -> Response {
 fn nest_route_ok() {
     let app1 = Router::<()>::new().at("/world", get(hello)).catch(notfound);
     Router::<()>::new().nest("/hello", app1);
+}
+
+#[test]
+fn nest_with_projects_state() {
+    struct App {
+        sub: Sub,
+    }
+    struct Sub;
+
+    async fn sub_handler(_sub: &Sub, _req: Request) -> &'static str {
+        "sub"
+    }
+
+    let sub: Router<Sub> = Router::new().at("/x", get(sub_handler));
+    let _app: Router<App> = Router::new().nest_with("/sub", sub, |app: &App| &app.sub);
+
+    let other: Router<Sub> = Router::new().at("/y", get(sub_handler));
+    let _app: Router<App> = Router::new().merge_with(other, |app: &App| &app.sub);
 }

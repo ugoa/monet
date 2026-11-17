@@ -40,7 +40,9 @@ fn main() {
 
 - `monet::run(addrs, || Router)` — spawns one worker per CPU core, each with its own router built
   from the factory closure (share-nothing).
-- `Server::new(addrs, factory).workers(n).run()` — same, but with an explicit worker count.
+- `Server::new(|| router).bind(addrs).with_state(async || state).workers(n).run()` — builder form of
+  the above: the router factory and the (optional, async) per-worker state initializer both run on
+  each worker thread, so state can be `!Send` and handlers receive it as `&State`.
 - `SingleThreadServer::new(addrs, router).run()` — runs everything on the current thread.
   Useful for tests, embedding, or manually managing threads.
 - CPU core affinity per worker (best-effort; not supported on macOS).
