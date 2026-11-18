@@ -306,7 +306,7 @@ macro_rules! state_forms {
 state_forms!(S1);
 state_forms!(S1, S2);
 state_forms!(S1, S2, S3);
-state_forms!(S1, S2, S3, S4);
+// state_forms!(S1, S2, S3, S4);
 state_forms!(S1, S2, S3, S4, S5);
 state_forms!(S1, S2, S3, S4, S5, S6);
 state_forms!(S1, S2, S3, S4, S5, S6, S7);
@@ -323,3 +323,108 @@ state_forms!(
 state_forms!(
     S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12, S13, S14, S15, S16
 );
+
+
+// ==============================================
+// Recursive expansion of the state_forms! macro:
+// state_forms!(S1, S2, S3, S4);
+// ==============================================
+impl<F, Resp, S1, S2, S3, S4> Endpoint for RequestPartsFn<F, (S1, S2, S3, S4)>
+where
+    F: 'static + AsyncFn(Request, &S1, &S2, &S3, &S4) -> Resp,
+    Resp: IntoResponse,
+    S1: 'static,
+    S2: 'static,
+    S3: 'static,
+    S4: 'static,
+{
+    fn call<'a>(&'a self, states: &'a StateSet, req: Request) -> ResponseFuture<'a> {
+        Box::pin(async move {
+            (self.0)(
+                req,
+                states.expect::<S1>(),
+                states.expect::<S2>(),
+                states.expect::<S3>(),
+                states.expect::<S4>(),
+            )
+            .await
+            .into_response()
+        })
+    }
+    fn need(&self, out: &mut Vec<StateMetadata>) {
+        out.push(StateMetadata::of::<S1>());
+        out.push(StateMetadata::of::<S2>());
+        out.push(StateMetadata::of::<S3>());
+        out.push(StateMetadata::of::<S4>());
+    }
+    fn name(&self) -> &str {
+        type_name::<F>()
+    }
+}
+impl<F, Resp, S1, S2, S3, S4> IntoEndpoint<RequestParts<(S1, S2, S3, S4)>> for F
+where
+    F: 'static + AsyncFn(Request, &S1, &S2, &S3, &S4) -> Resp,
+    Resp: IntoResponse,
+    S1: 'static,
+    S2: 'static,
+    S3: 'static,
+    S4: 'static,
+{
+    type Endpoint = RequestPartsFn<F, (S1, S2, S3, S4)>;
+    fn into_endpoint(self) -> Self::Endpoint {
+        RequestPartsFn(self, PhantomData)
+    }
+}
+impl<F, Resp, S1, S2, S3, S4> Middleware for MiddlewarePartsFn<F, (S1, S2, S3, S4)>
+where
+    F: 'static + AsyncFn(Request, Chain<'_>, &S1, &S2, &S3, &S4) -> Resp,
+    Resp: IntoResponse,
+    S1: 'static,
+    S2: 'static,
+    S3: 'static,
+    S4: 'static,
+{
+    fn transform<'a>(
+        &'a self,
+        states: &'a StateSet,
+        req: Request,
+        chain: Chain<'a>,
+    ) -> ResponseFuture<'a> {
+        Box::pin(async move {
+            (self.0)(
+                req,
+                chain,
+                states.expect::<S1>(),
+                states.expect::<S2>(),
+                states.expect::<S3>(),
+                states.expect::<S4>(),
+            )
+            .await
+            .into_response()
+        })
+    }
+    fn need(&self, out: &mut Vec<StateMetadata>) {
+        out.push(StateMetadata::of::<S1>());
+        out.push(StateMetadata::of::<S2>());
+        out.push(StateMetadata::of::<S3>());
+        out.push(StateMetadata::of::<S4>());
+    }
+    fn name(&self) -> &str {
+        type_name::<F>()
+    }
+}
+impl<F, Resp, S1, S2, S3, S4> IntoMiddleware<MiddlewareParts<(S1, S2, S3, S4)>> for F
+where
+    F: 'static + AsyncFn(Request, Chain<'_>, &S1, &S2, &S3, &S4) -> Resp,
+    Resp: IntoResponse,
+    S1: 'static,
+    S2: 'static,
+    S3: 'static,
+    S4: 'static,
+{
+    type Middleware = MiddlewarePartsFn<F, (S1, S2, S3, S4)>;
+    fn into_middleware(self) -> Self::Middleware {
+        MiddlewarePartsFn(self, PhantomData)
+    }
+}
+
