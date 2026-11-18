@@ -292,15 +292,15 @@ pub(crate) fn poll_jobs<'a>(
 }
 
 /// A job that only one worker starts at startup: the first worker that takes it.
-pub(crate) type OneWorkerJob = Arc<Mutex<Option<Box<dyn FnOnce() -> PendingJob + Send>>>>;
+pub(crate) type StartupJob = Arc<Mutex<Option<Box<dyn FnOnce() -> PendingJob + Send>>>>;
 
-pub(crate) fn one_worker_job<M>(job: impl IntoJob<M> + Send) -> OneWorkerJob {
+pub(crate) fn one_worker_job<M>(job: impl IntoJob<M> + Send) -> StartupJob {
     Arc::new(Mutex::new(Some(Box::new(move || job.into_job()))))
 }
 
 /// Queue the startup jobs of the server on this worker. It runs while the worker's factory runs,
 /// before the states exist, so what the jobs need is checked when the factory returns.
-pub(crate) fn queue_startup_jobs(one_worker: &[OneWorkerJob]) {
+pub(crate) fn queue_startup_jobs(one_worker: &[StartupJob]) {
     for slot in one_worker {
         let make = slot.lock().unwrap_or_else(|e| e.into_inner()).take();
         if let Some(make) = make {

@@ -17,7 +17,7 @@ use tracing::trace;
 use crate::{
     Router,
     job::{
-        IntoJob, JobFut, OneWorkerJob, begin_factory, end_factory, one_worker_job, poll_jobs,
+        IntoJob, JobFut, StartupJob, begin_factory, end_factory, one_worker_job, poll_jobs,
         queue_startup_jobs, set_worker_states,
     },
     listener::{HyperStream, Listener, any_addrs},
@@ -150,7 +150,7 @@ pub struct Server<F, A = Unbound, M = SyncFactory> {
     factory: Arc<F>,
     socket_addrs: A,
     workers: usize,
-    one_worker: Vec<OneWorkerJob>,
+    startup_jobs: Vec<StartupJob>,
     _marker: PhantomData<fn() -> M>,
 }
 
@@ -163,7 +163,7 @@ where
             factory: Arc::new(factory),
             socket_addrs: Unbound,
             workers: 0,
-            one_worker: Vec::new(),
+            startup_jobs: Vec::new(),
             _marker: PhantomData,
         }
     }
@@ -182,7 +182,7 @@ where
             factory: self.factory,
             socket_addrs: addrs,
             workers: self.workers,
-            one_worker: self.one_worker,
+            startup_jobs: self.startup_jobs,
             _marker: PhantomData,
         }
     }
@@ -212,7 +212,7 @@ where
     ///     .run();
     /// ```
     pub fn spawn<J>(mut self, job: impl IntoJob<J> + Send) -> Self {
-        self.one_worker.push(one_worker_job(job));
+        self.startup_jobs.push(one_worker_job(job));
         self
     }
 
@@ -231,7 +231,7 @@ where
         }
 
         let factory = self.factory;
-        let one_worker = self.one_worker;
+        let one_worker = self.startup_jobs;
         let app_factory = async move || {
             let app = factory.build().await;
             // Still in the factory phase of this worker: the jobs are queued, and what they
