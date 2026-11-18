@@ -43,8 +43,7 @@ enum Event {
 /// | `(Router, StateSet)`   | an app with per-worker states  |
 /// | `(StateSet, Router)`   | the same, in the other order   |
 #[diagnostic::on_unimplemented(
-    message = "a server factory must return `Router`, `(Router, StateSet)` or `(StateSet, Router)`, \
-               not `{Self}`",
+    message = "a server factory must return `Router`, `(Router, StateSet)` or `(StateSet, Router)`",
     note = "build the states with `StateSet::new().add(a).add(b)` and return `(router, states)`"
 )]
 pub trait IntoApp: 'static {
@@ -95,7 +94,7 @@ pub struct AsyncFactory;
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
     message = "a server factory must be a closure returning `Router`, `(Router, StateSet)` or \
-               `(StateSet, Router)`, not `{Self}`",
+               `(StateSet, Router)`",
     note = "it may be a plain closure (`|| router`) or an async one (`async || (router, states)`)",
     note = "build the states with `StateSet::new().add(a).add(b)`"
 )]
