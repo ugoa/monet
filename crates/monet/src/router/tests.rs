@@ -99,7 +99,7 @@ mod states {
     use http_body_util::{BodyExt, Full};
 
     use crate::{
-        CatchPanic, Chain, Middleware, Request, Response, Router, StateSet,
+        CatchPanic, Chain, Middleware, Request, Response, Router, States,
         body::Body,
         get,
         request::{Extensions, Parts},
@@ -142,7 +142,7 @@ mod states {
     impl Middleware for AuditMw {
         fn transform<'a>(
             &'a self,
-            states: &'a StateSet,
+            states: &'a States,
             req: Request,
             chain: Chain<'a>,
         ) -> ResponseFuture<'a> {
@@ -176,8 +176,8 @@ mod states {
         }
     }
 
-    fn all_states() -> StateSet {
-        StateSet::new()
+    fn all_states() -> States {
+        States::new()
             .add(Auth(Cell::new(0)))
             .add(Visits(Cell::new(0)))
             .add(Config("hello"))
@@ -186,7 +186,7 @@ mod states {
 
     #[test]
     fn states_are_found_by_type() {
-        let states = StateSet::new().add(Auth(Cell::new(1))).add(Config("c"));
+        let states = States::new().add(Auth(Cell::new(1))).add(Config("c"));
 
         assert_eq!(states.len(), 2);
         assert!(states.contains::<Auth>() && states.contains::<Config>());
@@ -199,13 +199,13 @@ mod states {
     #[test]
     #[should_panic(expected = "was added twice")]
     fn the_same_state_type_can_not_be_added_twice() {
-        let _ = StateSet::new().add(Config("a")).add(Config("b"));
+        let _ = States::new().add(Config("a")).add(Config("b"));
     }
 
     #[test]
     #[should_panic(expected = "no state of type")]
     fn expect_panics_for_a_missing_state() {
-        StateSet::new().add(Config("a")).expect::<Visits>();
+        States::new().add(Config("a")).expect::<Visits>();
     }
 
     #[test]
@@ -270,7 +270,7 @@ mod states {
             .wrap_by(count_visits); // needs Visits
 
         // Only `Auth` is there.
-        let states = StateSet::new().add(Auth(Cell::new(0)));
+        let states = States::new().add(Auth(Cell::new(0)));
         let message = router.validate(&states).unwrap_err();
 
         for expected in [
@@ -337,7 +337,7 @@ mod states {
             .at("/backward", get(backward))
             .wrap_by(mw_forward)
             .wrap_by(mw_backward);
-        let states = StateSet::new().add(Auth(Cell::new(7))).add(Config("c"));
+        let states = States::new().add(Auth(Cell::new(7))).add(Config("c"));
         router.validate(&states).unwrap();
 
         compio::runtime::Runtime::new().unwrap().block_on(async {
@@ -359,8 +359,8 @@ mod states {
         P1, P2, P3, P4, P5, P6, P7, P8, P9, P10, P11, P12, P13, P14, P15, P16
     );
 
-    fn all_sixteen() -> StateSet {
-        StateSet::new()
+    fn all_sixteen() -> States {
+        States::new()
             .add(P1(1))
             .add(P2(2))
             .add(P3(3))
@@ -482,7 +482,7 @@ mod states {
     #[test]
     fn all_sixteen_missing_states_are_reported() {
         let router = Router::new().at("/sum", get(sum_of_sixteen));
-        let message = router.validate(&StateSet::new()).unwrap_err();
+        let message = router.validate(&States::new()).unwrap_err();
 
         for n in 1..=16 {
             assert!(

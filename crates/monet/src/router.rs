@@ -20,14 +20,14 @@ use crate::{
     request::Request,
     response::{Response, ResponseFuture},
     router::url::{NEST_TAIL_PARAM, insert_matched_params},
-    state::{StateMetadata, StateSet},
+    state::{StateMetadata, States},
 };
 
 type RouteId = usize;
 
 /// Routes requests to handlers.
 ///
-/// Handlers and middlewares get the states they ask for (`&T`) from the worker's [`StateSet`]. The
+/// Handlers and middlewares get the states they ask for (`&T`) from the worker's [`States`]. The
 /// router knows what each of them needs, so the server checks it all at startup, before it serves.
 /// [`Router::validate`] runs the same check on demand, for example in a test.
 #[derive(Debug, Default)]
@@ -68,10 +68,10 @@ pub struct SharedLayers {
 
 /// The remaining middlewares + handler of a request.
 ///
-/// It carries the worker's [`StateSet`], so `chain.next(req)` forwards them to the next layer.
+/// It carries the worker's [`States`], so `chain.next(req)` forwards them to the next layer.
 pub struct Chain<'a> {
     layers: Rc<RefCell<SharedLayers>>,
-    states: &'a StateSet,
+    states: &'a States,
     cursor: usize,
 }
 
@@ -137,7 +137,7 @@ impl Router {
         Default::default()
     }
 
-    pub fn dispatch<'a>(&'a self, states: &'a StateSet, mut req: Request) -> ResponseFuture<'a> {
+    pub fn dispatch<'a>(&'a self, states: &'a States, mut req: Request) -> ResponseFuture<'a> {
         let path = req.uri().path().to_string();
 
         let Ok(matched) = self.matcher.at(path.as_str()) else {
@@ -266,7 +266,7 @@ impl Router {
     /// The server runs the same check on each worker before it starts serving, so you don't need
     /// to call this yourself. It is useful to catch a missing state earlier, for example in a test.
     /// The error lists every missing state, with the name of everything that needs it.
-    pub fn validate(&self, states: &StateSet) -> Result<(), String> {
+    pub fn validate(&self, states: &States) -> Result<(), String> {
         let problems = self.missing(states);
         if problems.is_empty() {
             Ok(())
@@ -277,7 +277,7 @@ impl Router {
 
     /// Every state that a handler or middleware needs and `states` lacks, as (what needs it, the
     /// missing state).
-    pub(crate) fn missing(&self, states: &StateSet) -> Vec<(String, &'static str)> {
+    pub(crate) fn missing(&self, states: &States) -> Vec<(String, &'static str)> {
         // Without repeats: a middleware is shared by many routes.
         let mut problems: Vec<(String, &'static str)> = Vec::new();
 
@@ -345,7 +345,7 @@ impl Layers {
 }
 
 impl<'a> Chain<'a> {
-    pub(crate) fn new(layers: &Layers, states: &'a StateSet) -> Self {
+    pub(crate) fn new(layers: &Layers, states: &'a States) -> Self {
         Self {
             layers: Rc::clone(&layers.0),
             states,
@@ -482,7 +482,7 @@ fn concat_path(prefix: &str, rest: &str) -> String {
 /// Note every state in `needs` that `states` does not have.
 fn record(
     problems: &mut Vec<(String, &'static str)>,
-    states: &StateSet,
+    states: &States,
     kind: &str,
     name: &str,
     needs: Vec<StateMetadata>,
@@ -498,10 +498,7 @@ fn record(
 }
 
 /// The startup error for missing states: one line for each problem, then the states that exist.
-pub(crate) fn report_missing(
-    mut problems: Vec<(String, &'static str)>,
-    states: &StateSet,
-) -> String {
+pub(crate) fn report_missing(mut problems: Vec<(String, &'static str)>, states: &States) -> String {
     problems.sort();
     problems.dedup();
 
@@ -510,7 +507,7 @@ pub(crate) fn report_missing(
         message.push_str(&format!("  {who} needs the state `{state}`\n"));
     }
     message.push_str(&format!(
-        "the states of this worker are: [{}]\nadd the missing ones with `StateSet::new().add(..)`",
+        "the states of this worker are: [{}]\nadd the missing ones with `States::new().add(..)`",
         states.names().join(", ")
     ));
     message

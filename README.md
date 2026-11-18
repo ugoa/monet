@@ -26,7 +26,7 @@ fn main() {
 - **Thread-per-core / share-nothing** — each worker owns its own runtime, `Router` and application
   state, avoiding cross-core synchronization on the hot path.
 - **Application state without `Arc<Mutex<_>>`** — add independent states with
-  `StateSet::new().add(a).add(b)`, and handlers and middlewares borrow the ones they ask for as
+  `States::new().add(a).add(b)`, and handlers and middlewares borrow the ones they ask for as
   plain `&A`. No `Arc`, no `Mutex`, no root struct: mutate a state through `Cell`/`RefCell` fields.
   The server checks at startup that every state that a handler asks for was added.
 - **Structured concurrency** — in-flight requests, accepted connections, and background jobs are
@@ -92,7 +92,7 @@ order. See Middleware below.
 ### Application state
 
 A *state* is a value that your handlers share, such as a counter, a configuration or a connection
-pool. A `StateSet` is the collection of the states of one worker. It holds at most one state of
+pool. `States` is the collection of the states of one worker. It holds at most one state of
 each type. You build it in the server factory, and each worker builds its own:
 
 ```rust
@@ -102,7 +102,7 @@ monet::Server::new(|| {
         .nest("/api", api_router())
         .wrap_by(count_requests);
 
-    let states = StateSet::new()
+    let states = States::new()
         .add(Auth::default())
         .add(Counter::default())
         .add(Config::load());
@@ -121,8 +121,8 @@ Things worth knowing:
   `fn auth_router() -> Router`. Its handlers ask for `&AuthState`, and the app adds an `AuthState`
   to its states.
 - **A module can build its own states.** Next to `auth_router()`, a module can define
-  `fn auth_states() -> StateSet`, and the app combines the sets with `merge`, the same way it
-  merges the routers: `StateSet::new().add(Config::load()).merge(auth_states())`. Then the app
+  `fn auth_states() -> States`, and the app combines the sets with `merge`, the same way it
+  merges the routers: `States::new().add(Config::load()).merge(auth_states())`. Then the app
   doesn't need to know which state types each module uses. Merging two sets that both have a
   state of the same type panics, and the message lists each such type.
 - **A missing state stops the server at startup.** Before a worker serves, the server checks that
@@ -189,7 +189,7 @@ an `.await`.
   anywhere. (`spawn` can not be called in the server factory: see [Startup jobs](#startup-jobs).)
 - A job that panics is logged and dropped. It does not stop the worker.
 - A job cannot pass its `&T` to code that needs `'static`, such as `compio::runtime::spawn`. Put an
-  `Rc<T>` in the `StateSet`, and clone it inside the job.
+  `Rc<T>` in the `States`, and clone it inside the job.
 
 See the `background-job` and `background-job-with-state` examples.
 
@@ -202,7 +202,7 @@ depend on the states that the factory built:
 ```rust
 monet::Server::new(|| {
     let router = Router::new().at("/", get(home));
-    let states = StateSet::new().add(Db::default()).add(Cache::default());
+    let states = States::new().add(Db::default()).add(Cache::default());
     (router, states)
 })
 .bind("0.0.0.0:9527")
@@ -254,7 +254,7 @@ pub async fn count_visits(req: Request, chain: Chain<'_>, visits: &VisitState) -
 
 // 2. A type that implements `Middleware` and looks its state up itself:
 impl Middleware for Audit {
-    fn transform<'a>(&'a self, states: &'a StateSet, req: Request, chain: Chain<'a>) -> ResponseFuture<'a> {
+    fn transform<'a>(&'a self, states: &'a States, req: Request, chain: Chain<'a>) -> ResponseFuture<'a> {
         let audit = states.expect::<AuditState>();
         ..
     }
@@ -262,10 +262,10 @@ impl Middleware for Audit {
 }
 ```
 
-The app adds the plugin's state to its `StateSet` and calls `wrap_by`. Nothing else connects them:
+The app adds the plugin's state to its `States` and calls `wrap_by`. Nothing else connects them:
 
 ```rust
-let states = StateSet::new().add(VisitState::default()).add(AuditState::default());
+let states = States::new().add(VisitState::default()).add(AuditState::default());
 
 Router::new()
     .at("/", get(home))
@@ -344,7 +344,7 @@ The [`examples`](examples) folder has one workspace package per topic, each a si
 | --- | --- | --- |
 | Handlers | `define-handler` | `async fn`s with 0, 1 or more states, closures, and a type that implements `Handler` |
 | Middleware | `define-middleware` | The order of `wrap_by` layers, middlewares with states, a type that implements `Middleware`, and `CatchPanic` |
-| State | `manage-state` | One state built with `.await`, several independent states, data shared by all workers, and modules that bring their own `StateSet` |
+| State | `manage-state` | One state built with `.await`, several independent states, data shared by all workers, and modules that bring their own `States` |
 | Background jobs | `spawn-job` | Startup jobs with `Server::spawn`, and `monet::spawn` from a handler |
 | Router | `define-router` | `at`, per-method handlers, `any`, `nest`, `merge`, wildcards, `serve_dir`, and `catch` |
 | Request | `parse-request` | Path, query, headers, form, JSON and raw body extractors, and request extensions |
@@ -366,7 +366,7 @@ crates/
     src/
       server.rs     # Server builder, workers, core affinity, event loop, background jobs
       router.rs     # routing, nesting, merging, middleware chains
-      state.rs      # `StateSet`: the worker's states, found by type
+      state.rs      # `States`: the worker's states, found by type
       request.rs    # request parts, extractors, request extensions
       response.rs   # IntoResponse implementations
       handler.rs    # `Handler` trait, `async fn` handlers, `ServeDir`

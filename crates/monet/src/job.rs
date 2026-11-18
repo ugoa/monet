@@ -14,14 +14,14 @@ use std::{
 use futures_concurrency::future::FutureGroup;
 use futures_util::{FutureExt, Stream};
 
-use crate::state::{StateMetadata, StateSet};
+use crate::state::{StateMetadata, States};
 
 /// A running background job. It runs on the worker thread, and may borrow the worker's states.
 pub(crate) type JobFut<'a> = Pin<Box<dyn Future<Output = ()> + 'a>>;
 
 /// A queued background job. It is `'static`, so that a handler can queue it. The worker loop
 /// calls it later with the worker's states, which gives a future that borrows them.
-type Job = Box<dyn for<'a> FnOnce(&'a StateSet) -> JobFut<'a>>;
+type Job = Box<dyn for<'a> FnOnce(&'a States) -> JobFut<'a>>;
 
 thread_local! {
     /// Jobs that `spawn` queued, and the worker loop has not taken yet.
@@ -45,7 +45,7 @@ thread_local! {
 }
 
 /// The worker built its `states`: remember their types, so that `spawn` can check its callers.
-pub(crate) fn set_worker_states(states: &StateSet) {
+pub(crate) fn set_worker_states(states: &States) {
     WORKER_STATES.with(|worker| *worker.borrow_mut() = Some(states.provided()));
 }
 
@@ -57,7 +57,7 @@ pub(crate) fn begin_factory() {
 
 /// The factory returned `states`. Report the jobs that it spawned and that need a state that is
 /// not there, as (what needs it, the missing state).
-pub(crate) fn end_factory(states: &StateSet) -> Vec<(String, &'static str)> {
+pub(crate) fn end_factory(states: &States) -> Vec<(String, &'static str)> {
     IN_FACTORY.with(|flag| flag.set(false));
     STARTUP_NEEDS
         .with(|needs| std::mem::take(&mut *needs.borrow_mut()))
@@ -140,7 +140,7 @@ macro_rules! job_forms {
         {
             fn into_job(self) -> PendingJob {
                 PendingJob {
-                    run: Box::new(move |states: &StateSet| {
+                    run: Box::new(move |states: &States| {
                         Box::pin(async move { self($(states.expect::<$a>()),+).await })
                     }),
                     needs: vec![$(StateMetadata::of::<$a>()),+],
@@ -267,7 +267,7 @@ fn spawn_pending(job: PendingJob) {
 /// no job has finished (or no job is running).
 pub(crate) fn poll_jobs<'a>(
     cx: &mut Context<'_>,
-    states: &'a StateSet,
+    states: &'a States,
     jobs: &mut FutureGroup<JobFut<'a>>,
 ) -> Poll<()> {
     // Remember the waker first: a job that queues another job while it runs must wake the loop.
@@ -326,14 +326,14 @@ mod tests {
     struct Label(&'static str);
 
     // Each test runs on its own thread, so the thread-locals are not shared between tests.
-    fn become_worker(states: &StateSet) {
+    fn become_worker(states: &States) {
         WORKER_STATES.with(|worker| *worker.borrow_mut() = Some(states.provided()));
     }
 
     #[test]
     fn job_borrows_the_state_and_can_queue_another_job() {
         compio::runtime::Runtime::new().unwrap().block_on(async {
-            let states = StateSet::new().add(Counter(Cell::new(0)));
+            let states = States::new().add(Counter(Cell::new(0)));
             become_worker(&states);
             let who = String::from("alice");
 
@@ -355,9 +355,7 @@ mod tests {
     #[test]
     fn a_job_can_use_any_of_the_states() {
         compio::runtime::Runtime::new().unwrap().block_on(async {
-            let states = StateSet::new()
-                .add(Counter(Cell::new(0)))
-                .add(Label("monet"));
+            let states = States::new().add(Counter(Cell::new(0))).add(Label("monet"));
             become_worker(&states);
 
             // Two jobs, each for a different state of the same worker.
@@ -381,7 +379,7 @@ mod tests {
             }
         }
 
-        let states = StateSet::new().add(Counter(Cell::new(0)));
+        let states = States::new().add(Counter(Cell::new(0)));
         become_worker(&states);
         let wakes = Arc::new(CountWakes(AtomicUsize::new(0)));
         let waker = Waker::from(Arc::clone(&wakes));
@@ -399,7 +397,7 @@ mod tests {
     #[test]
     fn a_panicking_job_is_dropped_and_does_not_stop_the_loop() {
         compio::runtime::Runtime::new().unwrap().block_on(async {
-            let states = StateSet::new().add(Counter(Cell::new(0)));
+            let states = States::new().add(Counter(Cell::new(0)));
             become_worker(&states);
 
             spawn(async |_: &Counter| panic!("boom, on purpose"));
@@ -429,7 +427,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "has no state of type")]
     fn a_job_panics_for_a_missing_state() {
-        become_worker(&StateSet::new().add(Counter(Cell::new(0))));
+        become_worker(&States::new().add(Counter(Cell::new(0))));
         spawn(async |_: &Label| {});
     }
 
@@ -437,7 +435,7 @@ mod tests {
     fn the_panic_for_missing_states_lists_all_of_them() {
         struct First;
         struct Second;
-        become_worker(&StateSet::new().add(Counter(Cell::new(0))));
+        become_worker(&States::new().add(Counter(Cell::new(0))));
 
         let panic = std::panic::catch_unwind(|| {
             spawn(async |_: &Counter, _: &First, _: &Second| {});
@@ -472,7 +470,7 @@ mod tests {
     #[test]
     fn spawn_is_allowed_again_when_the_factory_returns() {
         begin_factory();
-        end_factory(&StateSet::new());
+        end_factory(&States::new());
         spawn(async {}); // no panic: the factory phase is over
     }
 
@@ -480,7 +478,7 @@ mod tests {
     #[should_panic(expected = "monet worker thread")]
     fn the_factory_phase_ends_when_the_factory_returns() {
         begin_factory();
-        end_factory(&StateSet::new());
+        end_factory(&States::new());
         // Not in the factory any more, and not a worker with states: this is an error again.
         spawn(async |_: &Counter| {});
     }
@@ -502,7 +500,7 @@ mod tests {
             for worker in 0..3 {
                 begin_factory();
                 queue_startup_jobs(&one_worker);
-                let states = StateSet::new().add(Counter(Cell::new(0)));
+                let states = States::new().add(Counter(Cell::new(0)));
                 assert!(end_factory(&states).is_empty());
                 become_worker(&states);
 
@@ -521,7 +519,7 @@ mod tests {
     fn a_server_job_with_a_missing_state_is_reported_when_the_factory_returns() {
         begin_factory();
         queue_startup_jobs(&[one_worker_job(async |_: &Counter, _: &Third| {})]);
-        let problems = end_factory(&StateSet::new().add(Counter(Cell::new(0))));
+        let problems = end_factory(&States::new().add(Counter(Cell::new(0))));
 
         assert_eq!(problems.len(), 1);
         assert!(problems.iter().any(|(_, state)| state.contains("Third")));
@@ -533,7 +531,7 @@ mod tests {
     #[test]
     fn jobs_take_none_to_four_states_and_overlap_on_the_same_state() {
         compio::runtime::Runtime::new().unwrap().block_on(async {
-            let states = StateSet::new()
+            let states = States::new()
                 .add(Counter(Cell::new(0)))
                 .add(Label("monet"))
                 .add(Third(Cell::new(0)))
@@ -585,7 +583,7 @@ mod tests {
     #[test]
     fn a_job_can_take_sixteen_states_in_any_order() {
         compio::runtime::Runtime::new().unwrap().block_on(async {
-            let states = StateSet::new()
+            let states = States::new()
                 .add(S1(Cell::new(0)))
                 .add(S2(Cell::new(0)))
                 .add(S3(Cell::new(0)))

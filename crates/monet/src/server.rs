@@ -23,7 +23,7 @@ use crate::{
     listener::{HyperStream, Listener, any_addrs},
     logging::try_enable_tracing,
     router::report_missing,
-    state::StateSet,
+    state::States,
 };
 
 const BACKLOG: i32 = 1024;
@@ -37,33 +37,33 @@ enum Event {
 /// What a server factory may return: the worker's router together with its states, in either
 /// order, or just a `Router` for an app without states.
 ///
-/// | factory returns        | meaning                        |
-/// |------------------------|--------------------------------|
-/// | `Router`               | an app without states          |
-/// | `(Router, StateSet)`   | an app with per-worker states  |
-/// | `(StateSet, Router)`   | the same, in the other order   |
+/// | factory returns      | meaning                        |
+/// |----------------------|--------------------------------|
+/// | `Router`             | an app without states          |
+/// | `(Router, States)`   | an app with per-worker states  |
+/// | `(States, Router)`   | the same, in the other order   |
 #[diagnostic::on_unimplemented(
-    message = "a server factory must return `Router`, `(Router, StateSet)` or `(StateSet, Router)`",
-    note = "build the states with `StateSet::new().add(a).add(b)` and return `(router, states)`"
+    message = "a server factory must return `Router`, `(Router, States)` or `(States, Router)`",
+    note = "build the states with `States::new().add(a).add(b)` and return `(router, states)`"
 )]
 pub trait IntoApp: 'static {
-    fn into_app(self) -> (Router, StateSet);
+    fn into_app(self) -> (Router, States);
 }
 
 impl IntoApp for Router {
-    fn into_app(self) -> (Router, StateSet) {
-        (self, StateSet::new())
+    fn into_app(self) -> (Router, States) {
+        (self, States::new())
     }
 }
 
-impl IntoApp for (Router, StateSet) {
-    fn into_app(self) -> (Router, StateSet) {
+impl IntoApp for (Router, States) {
+    fn into_app(self) -> (Router, States) {
         self
     }
 }
 
-impl IntoApp for (StateSet, Router) {
-    fn into_app(self) -> (Router, StateSet) {
+impl IntoApp for (States, Router) {
+    fn into_app(self) -> (Router, States) {
         let (states, router) = self;
         (router, states)
     }
@@ -93,10 +93,10 @@ pub struct AsyncFactory;
 /// for both forms so that users never name this trait or its marker `M`.
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
-    message = "a server factory must be a closure returning `Router`, `(Router, StateSet)` or \
-               `(StateSet, Router)`",
+    message = "a server factory must be a closure returning `Router`, `(Router, States)` or \
+               `(States, Router)`",
     note = "it may be a plain closure (`|| router`) or an async one (`async || (router, states)`)",
-    note = "build the states with `StateSet::new().add(a).add(b)`"
+    note = "build the states with `States::new().add(a).add(b)`"
 )]
 pub trait AppFactory<M>: Send + Sync + 'static {
     type App: IntoApp;
@@ -132,13 +132,13 @@ where
 ///
 /// ```ignore
 /// // no states, or states that need no setup: a plain closure
-/// monet::Server::new(|| (router, StateSet::new().add(Auth::default()).add(Config::load())))
+/// monet::Server::new(|| (router, States::new().add(Auth::default()).add(Config::load())))
 ///     .bind("0.0.0.0:9527")
 ///     .run();
 ///
 /// // states that need `.await` to set up: an async closure
 /// monet::Server::new(async || {
-///     let states = StateSet::new().add(Database::connect().await);
+///     let states = States::new().add(Database::connect().await);
 ///     (router, states)
 /// })
 /// .bind("0.0.0.0:9527")
@@ -146,7 +146,7 @@ where
 /// ```
 ///
 /// `factory` runs once **on each worker thread, inside that worker's runtime**, and returns the
-/// worker's router together with its [`StateSet`], in either order (or only a `Router` when there
+/// worker's router together with its [`States`], in either order (or only a `Router` when there
 /// are none; see [`IntoApp`]). Because it runs on the worker, a state may be `!Send` (`Cell`, `RefCell`,
 /// per-core connections, ...); only the factory itself must be `Send + Sync`.
 ///
@@ -215,7 +215,7 @@ where
     /// later, for example in a handler, use [`spawn`](crate::spawn).
     ///
     /// ```ignore
-    /// Server::new(|| (router, StateSet::new().add(Db::default())))
+    /// Server::new(|| (router, States::new().add(Db::default())))
     ///     .bind(addr)
     ///     .spawn(async |db: &Db| { /* run the migrations */ })
     ///     .run();
@@ -380,8 +380,8 @@ mod tests {
 
     struct Config(&'static str);
 
-    fn states() -> StateSet {
-        StateSet::new().add(Config("monet"))
+    fn states() -> States {
+        States::new().add(Config("monet"))
     }
 
     #[test]
@@ -401,7 +401,7 @@ mod tests {
 
     #[test]
     fn a_factory_may_return_either_order() {
-        fn build<M>(factory: impl AppFactory<M>) -> StateSet {
+        fn build<M>(factory: impl AppFactory<M>) -> States {
             let app = compio::runtime::Runtime::new()
                 .unwrap()
                 .block_on(factory.build());

@@ -21,7 +21,7 @@ pub use crate::{
     response::{IntoResponse, Response, ResponseFuture},
     router::{Chain, Router, get, post},
     server::{IntoApp, ListenAddr, Server, Unbound},
-    state::StateSet,
+    state::States,
     types::{Form, Json, Path},
 };
 

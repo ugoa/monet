@@ -2,14 +2,14 @@ use std::sync::Arc;
 
 use http::Uri;
 
-use crate::{Chain, Middleware, Request, ResponseFuture, state::StateSet};
+use crate::{Chain, Middleware, Request, ResponseFuture, state::States};
 
 pub struct StripPrefix(pub Arc<String>);
 
 impl Middleware for StripPrefix {
     fn transform<'a>(
         &'a self,
-        _states: &'a StateSet,
+        _states: &'a States,
         mut req: Request,
         chain: Chain<'a>,
     ) -> ResponseFuture<'a> {

@@ -9,7 +9,7 @@
 use std::{cell::Cell, thread, time::Duration};
 
 use compio::runtime::time::sleep;
-use monet::{Request, Router, StateSet, get};
+use monet::{Request, Router, States, get};
 
 #[derive(Default)]
 struct Db {
@@ -67,7 +67,7 @@ fn main() {
             .at("/fire", get(fire))
             .at("/refresh", get(refresh));
 
-        let states = StateSet::new()
+        let states = States::new()
             .add(Db::default())
             .add(Cache::default())
             .add(Jobs::default());

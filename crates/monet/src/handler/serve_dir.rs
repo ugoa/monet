@@ -12,7 +12,7 @@ use http::{
 use httpdate::HttpDate;
 use percent_encoding::percent_decode;
 
-use crate::{Handler, IntoResponse, Request, Response, ResponseFuture, state::StateSet};
+use crate::{Handler, IntoResponse, Request, Response, ResponseFuture, state::States};
 
 // default capacity 64KiB
 const DEFAULT_CAPACITY: usize = 65536;
@@ -44,7 +44,7 @@ impl ServeDir {
 }
 
 impl Handler for ServeDir {
-    fn call<'a>(&'a self, _states: &'a StateSet, req: Request) -> ResponseFuture<'a> {
+    fn call<'a>(&'a self, _states: &'a States, req: Request) -> ResponseFuture<'a> {
         Box::pin(async move {
             if req.method() != Method::GET && req.method() != Method::HEAD {
                 return StatusCode::METHOD_NOT_ALLOWED.into_response();

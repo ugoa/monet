@@ -11,8 +11,8 @@ use std::cell::{Cell, RefCell};
 
 use http::{HeaderValue, StatusCode};
 use monet::{
-    CatchPanic, Chain, IntoResponse, Middleware, Request, Response, ResponseFuture, Router,
-    StateSet, get, state::StateMetadata,
+    CatchPanic, Chain, IntoResponse, Middleware, Request, Response, ResponseFuture, Router, States,
+    get, state::StateMetadata,
 };
 
 async fn log(req: Request, chain: Chain<'_>) -> Response {
@@ -77,7 +77,7 @@ struct RequireToken;
 impl Middleware for RequireToken {
     fn transform<'a>(
         &'a self,
-        states: &'a StateSet,
+        states: &'a States,
         req: Request,
         chain: Chain<'a>,
     ) -> ResponseFuture<'a> {
@@ -131,7 +131,7 @@ fn main() {
             .merge(panic_router())
             .wrap_by(log);
 
-        let states = StateSet::new()
+        let states = States::new()
             .add(Hits::default())
             .add(AuditLog::default())
             .add(Tokens(vec!["secret"]));

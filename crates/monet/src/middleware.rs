@@ -9,7 +9,7 @@ use crate::{
     request::Request,
     response::{IntoResponse, ResponseFuture},
     router::Chain,
-    state::{StateMetadata, StateSet},
+    state::{StateMetadata, States},
 };
 
 /// A step in the request pipeline that may inspect/modify the request and the response.
@@ -20,12 +20,12 @@ pub trait Middleware: 'static {
     #[must_use]
     fn transform<'a>(
         &'a self,
-        states: &'a StateSet,
+        states: &'a States,
         request: Request,
         chain: Chain<'a>,
     ) -> ResponseFuture<'a>;
 
-    /// The states that this middleware looks up with [`StateSet::expect`] or [`StateSet::get`].
+    /// The states that this middleware looks up with [`States::expect`] or [`States::get`].
     ///
     /// The server checks them before it starts, so that a missing state is reported at startup
     /// and not when a request arrives. Middlewares that are `async fn`s report this
@@ -102,7 +102,7 @@ where
 {
     fn transform<'a>(
         &'a self,
-        _states: &'a StateSet,
+        _states: &'a States,
         req: Request,
         chain: Chain<'a>,
     ) -> ResponseFuture<'a> {
@@ -143,7 +143,7 @@ macro_rules! state_forms {
         {
             fn transform<'a>(
                 &'a self,
-                states: &'a StateSet,
+                states: &'a States,
                 req: Request,
                 chain: Chain<'a>,
             ) -> ResponseFuture<'a> {

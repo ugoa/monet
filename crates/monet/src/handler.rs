@@ -5,13 +5,13 @@ use std::{any::type_name, marker::PhantomData};
 use crate::{
     request::Request,
     response::{IntoResponse, ResponseFuture},
-    state::{StateMetadata, StateSet},
+    state::{StateMetadata, States},
 };
 
 pub trait Handler: 'static {
-    fn call<'a>(&'a self, states: &'a StateSet, req: Request) -> ResponseFuture<'a>;
+    fn call<'a>(&'a self, states: &'a States, req: Request) -> ResponseFuture<'a>;
 
-    /// The states that this handler looks up with [`StateSet::expect`] or [`StateSet::get`].
+    /// The states that this handler looks up with [`States::expect`] or [`States::get`].
     ///
     /// The server checks them before it starts, so that a missing state is reported at startup
     /// and not when a request arrives. Handlers that are `async fn`s report this automatically; a
@@ -39,7 +39,7 @@ impl std::fmt::Debug for dyn Handler {
 //     async fn b(req: Request, auth: &Auth) -> ..                      // one state
 //     async fn c(req: Request, cfg: &Config, visits: &Visits) -> ..    // several states
 //
-// A state is found by its type in the worker's `StateSet`, so the order of the states in a
+// A state is found by its type in the worker's `States`, so the order of the states in a
 // signature does not matter. The router knows which states each handler needs, so the server can
 // check them all at startup.
 //
@@ -92,7 +92,7 @@ where
     F: 'static + AsyncFn(Request) -> Resp,
     Resp: IntoResponse,
 {
-    fn call<'a>(&'a self, _states: &'a StateSet, req: Request) -> ResponseFuture<'a> {
+    fn call<'a>(&'a self, _states: &'a States, req: Request) -> ResponseFuture<'a> {
         Box::pin(async move { (self.0)(req).await.into_response() })
     }
 
@@ -128,7 +128,7 @@ macro_rules! state_forms {
             Resp: IntoResponse,
             $($s: 'static,)+
         {
-            fn call<'a>(&'a self, states: &'a StateSet, req: Request) -> ResponseFuture<'a> {
+            fn call<'a>(&'a self, states: &'a States, req: Request) -> ResponseFuture<'a> {
                 Box::pin(async move {
                     (self.0)(req, $(states.expect::<$s>()),+).await.into_response()
                 })

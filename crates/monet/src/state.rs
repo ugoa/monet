@@ -1,10 +1,10 @@
 //! The states of an application.
 //!
 //! A *state* is a value that handlers share, such as a counter, a configuration or a connection
-//! pool. A [`StateSet`] is the collection of the states of one worker: a flat collection of values
+//! pool. [`States`] is the collection of the states of one worker: a flat collection of values
 //! of different types, with at most one state of each type.
 //!
-//! Each worker builds its own [`StateSet`] in the server factory. A handler, middleware or
+//! Each worker builds its own [`States`] in the server factory. A handler, middleware or
 //! background job then asks for the states it needs by type, for example `async fn(&AuthState)`.
 //! The states are independent of each other: there is no root struct and no hierarchy.
 
@@ -45,7 +45,7 @@ struct Slot {
 /// The states of one worker, found by type.
 ///
 /// ```ignore
-/// let states = StateSet::new()
+/// let states = States::new()
 ///     .add(AuthState::default())
 ///     .add(VisitState::default())
 ///     .add(Config { greeting: "hello" });
@@ -57,11 +57,11 @@ struct Slot {
 ///
 /// A lookup costs about 2 ns: one hash probe and a type check.
 #[derive(Default)]
-pub struct StateSet {
+pub struct States {
     slots: HashMap<TypeId, Slot, BuildHasherDefault<IdHasher>>,
 }
 
-impl StateSet {
+impl States {
     pub fn new() -> Self {
         Self::default()
     }
@@ -89,11 +89,11 @@ impl StateSet {
     /// combine them:
     ///
     /// ```ignore
-    /// fn auth_states() -> StateSet {
-    ///     StateSet::new().add(AuthState::default()).add(Sessions::default())
+    /// fn auth_states() -> States {
+    ///     States::new().add(AuthState::default()).add(Sessions::default())
     /// }
     ///
-    /// let states = StateSet::new()
+    /// let states = States::new()
     ///     .add(Config::load())
     ///     .merge(auth_states())
     ///     .merge(blog_states());
@@ -103,7 +103,7 @@ impl StateSet {
     ///
     /// If both sets have a state of the same type, as [`add`](Self::add) does. The message lists
     /// every such type.
-    pub fn merge(mut self, other: StateSet) -> Self {
+    pub fn merge(mut self, other: States) -> Self {
         let mut twice: Vec<&str> = other
             .slots
             .iter()
@@ -178,7 +178,7 @@ impl StateSet {
     }
 }
 
-impl std::fmt::Debug for StateSet {
+impl std::fmt::Debug for States {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_list().entries(self.names()).finish()
     }
@@ -210,10 +210,10 @@ mod tests {
 
     #[test]
     fn merge_adds_all_the_states_of_the_other_set() {
-        let auth = StateSet::new().add(Auth(1));
-        let blog = StateSet::new().add(Blog(2));
+        let auth = States::new().add(Auth(1));
+        let blog = States::new().add(Blog(2));
 
-        let states = StateSet::new().add(Config("app")).merge(auth).merge(blog);
+        let states = States::new().add(Config("app")).merge(auth).merge(blog);
 
         assert_eq!(states.len(), 3);
         assert_eq!(states.expect::<Config>().0, "app");
@@ -223,17 +223,17 @@ mod tests {
 
     #[test]
     fn merge_with_an_empty_set_changes_nothing() {
-        let states = StateSet::new().add(Auth(1)).merge(StateSet::new());
+        let states = States::new().add(Auth(1)).merge(States::new());
         assert_eq!(states.len(), 1);
 
-        let states = StateSet::new().merge(StateSet::new().add(Auth(1)));
+        let states = States::new().merge(States::new().add(Auth(1)));
         assert_eq!(states.expect::<Auth>().0, 1);
     }
 
     #[test]
     fn merge_panics_and_lists_every_type_in_both_sets() {
-        let left = StateSet::new().add(Auth(1)).add(Blog(1)).add(Config("a"));
-        let right = StateSet::new().add(Blog(2)).add(Auth(2));
+        let left = States::new().add(Auth(1)).add(Blog(1)).add(Config("a"));
+        let right = States::new().add(Blog(2)).add(Auth(2));
 
         let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| left.merge(right)))
             .unwrap_err();
@@ -250,6 +250,6 @@ mod tests {
     #[test]
     #[should_panic(expected = "was added twice")]
     fn add_panics_for_a_type_added_twice() {
-        let _ = StateSet::new().add(Auth(1)).add(Auth(2));
+        let _ = States::new().add(Auth(1)).add(Auth(2));
     }
 }

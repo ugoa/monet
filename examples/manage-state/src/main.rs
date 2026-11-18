@@ -22,7 +22,7 @@ use std::{
 };
 
 use http::StatusCode;
-use monet::{Chain, Error, Path, Request, Response, Router, StateSet, get};
+use monet::{Chain, Error, Path, Request, Response, Router, States, get};
 use serde::Deserialize;
 
 // ---- one state built with `.await` ----
@@ -123,7 +123,7 @@ async fn stats(_req: Request, config: &Config, visits: &Visits, store: &Store) -
 mod auth {
     use std::cell::Cell;
 
-    use monet::{Request, Router, StateSet, get};
+    use monet::{Request, Router, States, get};
 
     #[derive(Default)]
     struct AuthState {
@@ -145,15 +145,15 @@ mod auth {
             .at("/stats", get(stats))
     }
 
-    pub fn states() -> StateSet {
-        StateSet::new().add(AuthState::default())
+    pub fn states() -> States {
+        States::new().add(AuthState::default())
     }
 }
 
 mod metrics {
     use std::cell::Cell;
 
-    use monet::{Request, Router, StateSet, get};
+    use monet::{Request, Router, States, get};
 
     #[derive(Default)]
     struct MetricsState {
@@ -169,8 +169,8 @@ mod metrics {
         Router::new().at("/metrics", get(report))
     }
 
-    pub fn states() -> StateSet {
-        StateSet::new().add(MetricsState::default())
+    pub fn states() -> States {
+        States::new().add(MetricsState::default())
     }
 }
 
@@ -194,7 +194,7 @@ fn main() {
             written_here: RefCell::default(),
         };
 
-        let states = StateSet::new()
+        let states = States::new()
             .add(Config::load().await)
             .add(Greeting("hello"))
             .add(Visits::default())
