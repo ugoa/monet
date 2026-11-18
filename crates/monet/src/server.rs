@@ -43,7 +43,7 @@ enum Event {
 /// | `(Router, StateSet)`     | an app with per-worker states      |
 #[diagnostic::on_unimplemented(
     message = "a server factory must return `Router` or `(Router, StateSet)`, not `{Self}`",
-    note = "build the states with `StateSet::new().with(a).with(b)` and return `(router, states)`"
+    note = "build the states with `StateSet::new().add(a).add(b)` and return `(router, states)`"
 )]
 pub trait IntoApp: 'static {
     fn into_app(self) -> (Router, StateSet);
@@ -87,7 +87,7 @@ pub struct AsyncFactory;
 #[diagnostic::on_unimplemented(
     message = "a server factory must be a closure returning `Router` or `(Router, StateSet)`, not `{Self}`",
     note = "it may be a plain closure (`|| router`) or an async one (`async || (router, states)`)",
-    note = "build the states with `StateSet::new().with(a).with(b)`"
+    note = "build the states with `StateSet::new().add(a).add(b)`"
 )]
 pub trait AppFactory<M>: Send + Sync + 'static {
     type App: IntoApp;
@@ -123,13 +123,13 @@ where
 ///
 /// ```ignore
 /// // no states, or states that need no setup: a plain closure
-/// monet::Server::new(|| (router, StateSet::new().with(Auth::default()).with(Config::load())))
+/// monet::Server::new(|| (router, StateSet::new().add(Auth::default()).add(Config::load())))
 ///     .bind("0.0.0.0:9527")
 ///     .run();
 ///
 /// // states that need `.await` to set up: an async closure
 /// monet::Server::new(async || {
-///     let states = StateSet::new().with(Database::connect().await);
+///     let states = StateSet::new().add(Database::connect().await);
 ///     (router, states)
 /// })
 /// .bind("0.0.0.0:9527")
@@ -206,7 +206,7 @@ where
     /// later, for example in a handler, use [`spawn`](crate::spawn).
     ///
     /// ```ignore
-    /// Server::new(|| (router, StateSet::new().with(Db::default())))
+    /// Server::new(|| (router, StateSet::new().add(Db::default())))
     ///     .bind(addr)
     ///     .spawn(async |db: &Db| { /* run the migrations */ })
     ///     .run();

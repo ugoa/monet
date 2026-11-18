@@ -26,7 +26,7 @@ fn main() {
 - **Thread-per-core / share-nothing** — each worker owns its own runtime, `Router` and application
   state, avoiding cross-core synchronization on the hot path.
 - **Application state without `Arc<Mutex<_>>`** — add independent states with
-  `StateSet::new().with(a).with(b)`, and handlers and middlewares borrow the ones they ask for as
+  `StateSet::new().add(a).add(b)`, and handlers and middlewares borrow the ones they ask for as
   plain `&A`. No `Arc`, no `Mutex`, no root struct: mutate a state through `Cell`/`RefCell` fields.
   The server checks at startup that every state that a handler asks for was added.
 - **Structured concurrency** — in-flight requests, accepted connections, and background jobs are
@@ -103,9 +103,9 @@ monet::Server::new(|| {
         .wrap_by(count_requests);
 
     let states = StateSet::new()
-        .with(Auth::default())
-        .with(Counter::default())
-        .with(Config::load());
+        .add(Auth::default())
+        .add(Counter::default())
+        .add(Config::load());
     (router, states)
 })
 .bind("0.0.0.0:9527")
@@ -120,6 +120,11 @@ Things worth knowing:
   be any type. A module is an ordinary function that returns a `Router`, such as
   `fn auth_router() -> Router`. Its handlers ask for `&AuthState`, and the app adds an `AuthState`
   to its states.
+- **A module can build its own states.** Next to `auth_router()`, a module can define
+  `fn auth_states() -> StateSet`, and the app combines the sets with `merge`, the same way it
+  merges the routers: `StateSet::new().add(Config::load()).merge(auth_states())`. Then the app
+  doesn't need to know which state types each module uses. Merging two sets that both have a
+  state of the same type panics, and the message lists each such type.
 - **A missing state stops the server at startup.** Before a worker serves, the server checks that
   every state that a handler or middleware asks for was added. If not, it panics with a list:
 
@@ -132,7 +137,7 @@ Things worth knowing:
 
   A middleware type that looks states up itself (`states.expect::<T>()`) should list them in
   `Middleware::need`, so that the check covers it. `spawn` can only check when it runs.
-- **One state for each type.** Adding the same type twice panics at startup. To hold two values of
+- **One state for each type.** Adding the same type twice, with `add` or `merge`, panics at startup. To hold two values of
   the same type, wrap each in its own newtype: `struct PrimaryDb(Db); struct ReplicaDb(Db);`.
 - **Mutation goes through `Cell`/`RefCell`.** Many requests are in flight on one thread at once
   (interleaved at every `.await`), so a handler only gets a shared `&T`, never `&mut T`.
@@ -196,7 +201,7 @@ depend on the states that the factory built:
 ```rust
 monet::Server::new(|| {
     let router = Router::new().at("/", get(home));
-    let states = StateSet::new().with(Db::default()).with(Cache::default());
+    let states = StateSet::new().add(Db::default()).add(Cache::default());
     (router, states)
 })
 .bind("0.0.0.0:9527")
@@ -259,7 +264,7 @@ impl Middleware for Audit {
 The app adds the plugin's state to its `StateSet` and calls `wrap_by`. Nothing else connects them:
 
 ```rust
-let states = StateSet::new().with(VisitState::default()).with(AuditState::default());
+let states = StateSet::new().add(VisitState::default()).add(AuditState::default());
 
 Router::new()
     .at("/", get(home))
@@ -343,7 +348,7 @@ The [`crates/monet/examples`](crates/monet/examples) directory contains runnable
 | `shared-state` | Read/write data shared by all workers (`Arc` + `RwLock`), mixed with worker-local data |
 | `plugin-state` | Middleware from plugins that keep data in their own state type, found by type |
 | `nested-route-with-state` | A module (a plain function) with its own state, mounted with `nest` |
-| `merge-route-with-state` | Modules with their own states, combined with `merge` |
+| `merge-route-with-state` | Modules with their own routers and states, combined with `Router::merge` and `StateSet::merge` |
 | `nested-route`, `nested-route-2` | Nesting routers and nested path params |
 | `merge-route` | Merging independent routers |
 | `wildcard-route` | Catch-all and matched-path reporting |

@@ -61,11 +61,11 @@ fn main() {
             .at("/status", get(status));
 
         let states = StateSet::new()
-            .with(JobStats::default())
-            .with(JobConfig {
+            .add(JobStats::default())
+            .add(JobConfig {
                 delay: Duration::from_secs(2),
             })
-            .with(Greeting("hello"));
+            .add(Greeting("hello"));
         (router, states)
     })
     .bind(addr)

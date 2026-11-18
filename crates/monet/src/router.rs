@@ -510,7 +510,7 @@ pub(crate) fn report_missing(
         message.push_str(&format!("  {who} needs the state `{state}`\n"));
     }
     message.push_str(&format!(
-        "the states of this worker are: [{}]\nadd the missing ones with `StateSet::new().with(..)`",
+        "the states of this worker are: [{}]\nadd the missing ones with `StateSet::new().add(..)`",
         states.names().join(", ")
     ));
     message

@@ -332,7 +332,7 @@ mod tests {
     #[test]
     fn job_borrows_the_state_and_can_queue_another_job() {
         compio::runtime::Runtime::new().unwrap().block_on(async {
-            let states = StateSet::new().with(Counter(Cell::new(0)));
+            let states = StateSet::new().add(Counter(Cell::new(0)));
             become_worker(&states);
             let who = String::from("alice");
 
@@ -355,8 +355,8 @@ mod tests {
     fn a_job_can_use_any_of_the_states() {
         compio::runtime::Runtime::new().unwrap().block_on(async {
             let states = StateSet::new()
-                .with(Counter(Cell::new(0)))
-                .with(Label("monet"));
+                .add(Counter(Cell::new(0)))
+                .add(Label("monet"));
             become_worker(&states);
 
             // Two jobs, each for a different state of the same worker.
@@ -380,7 +380,7 @@ mod tests {
             }
         }
 
-        let states = StateSet::new().with(Counter(Cell::new(0)));
+        let states = StateSet::new().add(Counter(Cell::new(0)));
         become_worker(&states);
         let wakes = Arc::new(CountWakes(AtomicUsize::new(0)));
         let waker = Waker::from(Arc::clone(&wakes));
@@ -398,7 +398,7 @@ mod tests {
     #[test]
     fn a_panicking_job_is_dropped_and_does_not_stop_the_loop() {
         compio::runtime::Runtime::new().unwrap().block_on(async {
-            let states = StateSet::new().with(Counter(Cell::new(0)));
+            let states = StateSet::new().add(Counter(Cell::new(0)));
             become_worker(&states);
 
             spawn(async |_: &Counter| panic!("boom, on purpose"));
@@ -428,7 +428,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "has no state of type")]
     fn a_job_panics_for_a_missing_state() {
-        become_worker(&StateSet::new().with(Counter(Cell::new(0))));
+        become_worker(&StateSet::new().add(Counter(Cell::new(0))));
         spawn(async |_: &Label| {});
     }
 
@@ -436,7 +436,7 @@ mod tests {
     fn the_panic_for_missing_states_lists_all_of_them() {
         struct First;
         struct Second;
-        become_worker(&StateSet::new().with(Counter(Cell::new(0))));
+        become_worker(&StateSet::new().add(Counter(Cell::new(0))));
 
         let panic = std::panic::catch_unwind(|| {
             spawn(async |_: &Counter, _: &First, _: &Second| {});
@@ -501,7 +501,7 @@ mod tests {
             for worker in 0..3 {
                 begin_factory();
                 queue_startup_jobs(&one_worker);
-                let states = StateSet::new().with(Counter(Cell::new(0)));
+                let states = StateSet::new().add(Counter(Cell::new(0)));
                 assert!(end_factory(&states).is_empty());
                 become_worker(&states);
 
@@ -520,7 +520,7 @@ mod tests {
     fn a_server_job_with_a_missing_state_is_reported_when_the_factory_returns() {
         begin_factory();
         queue_startup_jobs(&[one_worker_job(async |_: &Counter, _: &Third| {})]);
-        let problems = end_factory(&StateSet::new().with(Counter(Cell::new(0))));
+        let problems = end_factory(&StateSet::new().add(Counter(Cell::new(0))));
 
         assert_eq!(problems.len(), 1);
         assert!(problems.iter().any(|(_, state)| state.contains("Third")));
@@ -533,10 +533,10 @@ mod tests {
     fn jobs_take_none_to_four_states_and_overlap_on_the_same_state() {
         compio::runtime::Runtime::new().unwrap().block_on(async {
             let states = StateSet::new()
-                .with(Counter(Cell::new(0)))
-                .with(Label("monet"))
-                .with(Third(Cell::new(0)))
-                .with(Fourth(Cell::new(0)));
+                .add(Counter(Cell::new(0)))
+                .add(Label("monet"))
+                .add(Third(Cell::new(0)))
+                .add(Fourth(Cell::new(0)));
             become_worker(&states);
 
             spawn(async {}); // a plain future
@@ -585,22 +585,22 @@ mod tests {
     fn a_job_can_take_sixteen_states_in_any_order() {
         compio::runtime::Runtime::new().unwrap().block_on(async {
             let states = StateSet::new()
-                .with(S1(Cell::new(0)))
-                .with(S2(Cell::new(0)))
-                .with(S3(Cell::new(0)))
-                .with(S4(Cell::new(0)))
-                .with(S5(Cell::new(0)))
-                .with(S6(Cell::new(0)))
-                .with(S7(Cell::new(0)))
-                .with(S8(Cell::new(0)))
-                .with(S9(Cell::new(0)))
-                .with(S10(Cell::new(0)))
-                .with(S11(Cell::new(0)))
-                .with(S12(Cell::new(0)))
-                .with(S13(Cell::new(0)))
-                .with(S14(Cell::new(0)))
-                .with(S15(Cell::new(0)))
-                .with(S16(Cell::new(0)));
+                .add(S1(Cell::new(0)))
+                .add(S2(Cell::new(0)))
+                .add(S3(Cell::new(0)))
+                .add(S4(Cell::new(0)))
+                .add(S5(Cell::new(0)))
+                .add(S6(Cell::new(0)))
+                .add(S7(Cell::new(0)))
+                .add(S8(Cell::new(0)))
+                .add(S9(Cell::new(0)))
+                .add(S10(Cell::new(0)))
+                .add(S11(Cell::new(0)))
+                .add(S12(Cell::new(0)))
+                .add(S13(Cell::new(0)))
+                .add(S14(Cell::new(0)))
+                .add(S15(Cell::new(0)))
+                .add(S16(Cell::new(0)));
             become_worker(&states);
 
             // The states are listed from the last to the first.

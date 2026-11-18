@@ -67,8 +67,8 @@ fn main() {
 
         // The states are a flat list: the app's own, and the module's.
         let states = StateSet::new()
-            .with(HomeState::default())
-            .with(AuthState::default());
+            .add(HomeState::default())
+            .add(AuthState::default());
         (router, states)
     })
     .bind(addr)

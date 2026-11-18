@@ -122,8 +122,8 @@ fn main() {
             .wrap_by(Audit);
 
         let states = StateSet::new()
-            .with(VisitState::default())
-            .with(AuditState::default());
+            .add(VisitState::default())
+            .add(AuditState::default());
         (router, states)
     })
     .bind(addr)

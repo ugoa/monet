@@ -178,15 +178,15 @@ mod states {
 
     fn all_states() -> StateSet {
         StateSet::new()
-            .with(Auth(Cell::new(0)))
-            .with(Visits(Cell::new(0)))
-            .with(Config("hello"))
-            .with(Audit(Cell::new(0)))
+            .add(Auth(Cell::new(0)))
+            .add(Visits(Cell::new(0)))
+            .add(Config("hello"))
+            .add(Audit(Cell::new(0)))
     }
 
     #[test]
     fn states_are_found_by_type() {
-        let states = StateSet::new().with(Auth(Cell::new(1))).with(Config("c"));
+        let states = StateSet::new().add(Auth(Cell::new(1))).add(Config("c"));
 
         assert_eq!(states.len(), 2);
         assert!(states.contains::<Auth>() && states.contains::<Config>());
@@ -199,13 +199,13 @@ mod states {
     #[test]
     #[should_panic(expected = "was added twice")]
     fn the_same_state_type_can_not_be_added_twice() {
-        let _ = StateSet::new().with(Config("a")).with(Config("b"));
+        let _ = StateSet::new().add(Config("a")).add(Config("b"));
     }
 
     #[test]
     #[should_panic(expected = "no state of type")]
     fn expect_panics_for_a_missing_state() {
-        StateSet::new().with(Config("a")).expect::<Visits>();
+        StateSet::new().add(Config("a")).expect::<Visits>();
     }
 
     #[test]
@@ -270,7 +270,7 @@ mod states {
             .wrap_by(count_visits); // needs Visits
 
         // Only `Auth` is there.
-        let states = StateSet::new().with(Auth(Cell::new(0)));
+        let states = StateSet::new().add(Auth(Cell::new(0)));
         let message = router.validate(&states).unwrap_err();
 
         for expected in [
@@ -337,7 +337,7 @@ mod states {
             .at("/backward", get(backward))
             .wrap_by(mw_forward)
             .wrap_by(mw_backward);
-        let states = StateSet::new().with(Auth(Cell::new(7))).with(Config("c"));
+        let states = StateSet::new().add(Auth(Cell::new(7))).add(Config("c"));
         router.validate(&states).unwrap();
 
         compio::runtime::Runtime::new().unwrap().block_on(async {
@@ -361,22 +361,22 @@ mod states {
 
     fn all_sixteen() -> StateSet {
         StateSet::new()
-            .with(P1(1))
-            .with(P2(2))
-            .with(P3(3))
-            .with(P4(4))
-            .with(P5(5))
-            .with(P6(6))
-            .with(P7(7))
-            .with(P8(8))
-            .with(P9(9))
-            .with(P10(10))
-            .with(P11(11))
-            .with(P12(12))
-            .with(P13(13))
-            .with(P14(14))
-            .with(P15(15))
-            .with(P16(16))
+            .add(P1(1))
+            .add(P2(2))
+            .add(P3(3))
+            .add(P4(4))
+            .add(P5(5))
+            .add(P6(6))
+            .add(P7(7))
+            .add(P8(8))
+            .add(P9(9))
+            .add(P10(10))
+            .add(P11(11))
+            .add(P12(12))
+            .add(P13(13))
+            .add(P14(14))
+            .add(P15(15))
+            .add(P16(16))
     }
 
     // A handler with 16 states.

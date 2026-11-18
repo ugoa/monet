@@ -4,7 +4,7 @@
 //! thread get a shared reference to the one that they ask for. Mutation goes through
 //! `Cell`/`RefCell` fields.
 //!
-//! Here the whole app state is one struct, added to the worker's `StateSet` with one `.with(..)`.
+//! Here the whole app state is one struct, added to the worker's `StateSet` with one `.add(..)`.
 //! See `multiple-states` for several independent states.
 //!
 //! Note the state is *per worker* (per core), so the counters below are per core, not
@@ -75,7 +75,7 @@ fn main() {
             .at("/hi", get(greeting))
             .at("/other", get(greeting))
             .wrap_by(count);
-        (router, StateSet::new().with(AppState::init().await))
+        (router, StateSet::new().add(AppState::init().await))
     })
     .bind(addr)
     .run()

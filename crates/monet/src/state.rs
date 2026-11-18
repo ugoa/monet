@@ -46,9 +46,9 @@ struct Slot {
 ///
 /// ```ignore
 /// let states = StateSet::new()
-///     .with(AuthState::default())
-///     .with(VisitState::default())
-///     .with(Config { greeting: "hello" });
+///     .add(AuthState::default())
+///     .add(VisitState::default())
+///     .add(Config { greeting: "hello" });
 /// ```
 ///
 /// A type may be added only once. To hold two values of the same type, wrap each in its own
@@ -71,7 +71,7 @@ impl StateSet {
     /// # Panics
     ///
     /// If a state of the same type was added before. Give one of them its own newtype.
-    pub fn with<T: 'static>(mut self, value: T) -> Self {
+    pub fn add<T: 'static>(mut self, value: T) -> Self {
         let name = type_name::<T>();
         let slot = Slot {
             name,
@@ -80,6 +80,45 @@ impl StateSet {
         if self.slots.insert(TypeId::of::<T>(), slot).is_some() {
             panic!("the state `{name}` was added twice: give one of them its own newtype");
         }
+        self
+    }
+
+    /// Add all the states of `other`.
+    ///
+    /// This lets each part of an app build its own states where it is defined, and the app
+    /// combine them:
+    ///
+    /// ```ignore
+    /// fn auth_states() -> StateSet {
+    ///     StateSet::new().add(AuthState::default()).add(Sessions::default())
+    /// }
+    ///
+    /// let states = StateSet::new()
+    ///     .add(Config::load())
+    ///     .merge(auth_states())
+    ///     .merge(blog_states());
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// If both sets have a state of the same type, as [`add`](Self::add) does. The message lists
+    /// every such type.
+    pub fn merge(mut self, other: StateSet) -> Self {
+        let mut twice: Vec<&str> = other
+            .slots
+            .iter()
+            .filter(|(id, _)| self.slots.contains_key(id))
+            .map(|(_, slot)| slot.name)
+            .collect();
+        if !twice.is_empty() {
+            twice.sort_unstable();
+            panic!(
+                "cannot merge the states: both have a state of type {}; give one of them its own \
+                 newtype",
+                twice.join(", ")
+            );
+        }
+        self.slots.extend(other.slots);
         self
     }
 
@@ -158,5 +197,56 @@ impl StateMetadata {
             id: TypeId::of::<T>(),
             name: type_name::<T>(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Config(&'static str);
+    struct Auth(u32);
+    struct Blog(u32);
+
+    #[test]
+    fn merge_adds_all_the_states_of_the_other_set() {
+        let auth = StateSet::new().add(Auth(1));
+        let blog = StateSet::new().add(Blog(2));
+
+        let states = StateSet::new().add(Config("app")).merge(auth).merge(blog);
+
+        assert_eq!(states.len(), 3);
+        assert_eq!(states.expect::<Config>().0, "app");
+        assert_eq!(states.expect::<Auth>().0, 1);
+        assert_eq!(states.expect::<Blog>().0, 2);
+    }
+
+    #[test]
+    fn merge_with_an_empty_set_changes_nothing() {
+        let states = StateSet::new().add(Auth(1)).merge(StateSet::new());
+        assert_eq!(states.len(), 1);
+
+        let states = StateSet::new().merge(StateSet::new().add(Auth(1)));
+        assert_eq!(states.expect::<Auth>().0, 1);
+    }
+
+    #[test]
+    fn merge_panics_and_lists_every_type_in_both_sets() {
+        let left = StateSet::new().add(Auth(1)).add(Blog(1)).add(Config("a"));
+        let right = StateSet::new().add(Blog(2)).add(Auth(2));
+
+        let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| left.merge(right)))
+            .unwrap_err();
+        let message = panic.downcast_ref::<String>().cloned().unwrap_or_default();
+
+        assert!(message.contains("cannot merge"), "{message}");
+        assert!(message.contains("Auth") && message.contains("Blog"), "{message}");
+        assert!(!message.contains("Config"), "{message}");
+    }
+
+    #[test]
+    #[should_panic(expected = "was added twice")]
+    fn add_panics_for_a_type_added_twice() {
+        let _ = StateSet::new().add(Auth(1)).add(Auth(2));
     }
 }

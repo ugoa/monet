@@ -2,8 +2,11 @@
 //!
 //! Each module is an ordinary function that returns a `Router`, and its handlers ask for their own
 //! state by type: `&AuthState`, `&MetricsState`. A module cannot see the states of the others. The
-//! app merges them with a plain `.merge(..)`, which, unlike `nest`, adds no path prefix, and adds
-//! one state for each module to its `StateSet`.
+//! app merges them with a plain `.merge(..)`, which, unlike `nest`, adds no path prefix.
+//!
+//! Each module also builds its own `StateSet` next to its router, so the app does not need to know
+//! which state types a module uses. The app merges those sets with `StateSet::merge`, the same way
+//! it merges the routers.
 //!
 //! Try:
 //!   curl 0.0.0.0:9527/
@@ -29,6 +32,10 @@ async fn login(_req: Request, auth: &AuthState) -> String {
 
 fn auth_router() -> Router {
     Router::new().at("/login", get(login))
+}
+
+fn auth_states() -> StateSet {
+    StateSet::new().add(AuthState::default())
 }
 
 // ---- metrics module: only knows `MetricsState` ----
@@ -57,6 +64,10 @@ fn metrics_router() -> Router {
         .wrap_by(count_requests)
 }
 
+fn metrics_states() -> StateSet {
+    StateSet::new().add(MetricsState::default())
+}
+
 // ---- the app ----
 
 async fn home(_req: Request) -> &'static str {
@@ -73,9 +84,9 @@ fn main() {
             .merge(auth_router())
             .merge(metrics_router());
 
-        let states = StateSet::new()
-            .with(AuthState::default())
-            .with(MetricsState::default());
+        // Each module brings its own states. Two modules with a state of the same type would
+        // panic here, at startup.
+        let states = StateSet::new().merge(auth_states()).merge(metrics_states());
         (router, states)
     })
     .bind(addr)

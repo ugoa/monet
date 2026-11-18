@@ -1,6 +1,6 @@
 //! Several independent states, found by type.
 //!
-//! The factory returns the router and the worker's states: `StateSet::new().with(a).with(b)`. The
+//! The factory returns the router and the worker's states: `StateSet::new().add(a).add(b)`. The
 //! states are a flat list. There is no root struct, no hierarchy, and no derive. A handler or a
 //! middleware asks for what it needs by type: one state (`&Auth`), several at once, or none.
 //!
@@ -87,10 +87,10 @@ fn main() {
             .wrap_by(count_requests);
 
         let states = StateSet::new()
-            .with(Auth::default())
-            .with(Session { user: "alice" })
-            .with(Counter::default())
-            .with(Greeting("hello"));
+            .add(Auth::default())
+            .add(Session { user: "alice" })
+            .add(Counter::default())
+            .add(Greeting("hello"));
         (router, states)
     })
     .bind(addr)

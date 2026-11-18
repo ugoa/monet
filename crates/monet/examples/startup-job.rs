@@ -79,9 +79,9 @@ fn main() {
             .at("/status", get(status))
             .at("/refresh", get(refresh));
         let states = StateSet::new()
-            .with(Cache::default())
-            .with(Db::default())
-            .with(Stats::default());
+            .add(Cache::default())
+            .add(Db::default())
+            .add(Stats::default());
         (router, states)
     })
     .bind(addr)

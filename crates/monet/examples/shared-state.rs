@@ -130,7 +130,7 @@ fn main() {
             store: Arc::clone(&store),
             recent: RefCell::default(), // local: each worker makes its own
         };
-        (router, StateSet::new().with(state))
+        (router, StateSet::new().add(state))
     })
     .bind(addr)
     .run()
