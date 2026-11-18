@@ -137,7 +137,7 @@ mod states {
         resp
     }
 
-    // A middleware type: it looks its state up itself, and says so in `requires`.
+    // A middleware type: it looks its state up itself, and says so in `need`.
     struct AuditMw;
     impl Middleware for AuditMw {
         fn transform<'a>(
@@ -153,7 +153,7 @@ mod states {
             })
         }
 
-        fn requires(&self, out: &mut Vec<Need>) {
+        fn need(&self, out: &mut Vec<Need>) {
             out.push(Need::of::<Audit>());
         }
     }

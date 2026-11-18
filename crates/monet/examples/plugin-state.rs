@@ -11,7 +11,7 @@
 //! 1. an `async fn(Request, Chain, &PluginState)`: the router finds the state, and checks at
 //!    startup that it was added;
 //! 2. a type that implements `Middleware`, and looks its state up in the `StateSet` itself. It lists
-//!    what it needs in `requires`, so that the startup check covers it too.
+//!    what it needs in `need`, so that the startup check covers it too.
 //!
 //! Plugin state is per worker, like all state that the factory builds.
 //!
@@ -83,7 +83,7 @@ mod audit_log {
         }
 
         // The state that `transform` looks up. The server checks it before it starts.
-        fn requires(&self, out: &mut Vec<Need>) {
+        fn need(&self, out: &mut Vec<Need>) {
             out.push(Need::of::<AuditState>());
         }
     }

@@ -31,7 +31,7 @@ pub trait Middleware: 'static {
     /// The server checks them before it starts, so that a missing state is reported at startup
     /// and not when a request arrives. Middlewares that are `async fn`s report this
     /// automatically; a middleware type that looks up states itself should list them here.
-    fn requires(&self, _out: &mut Vec<Need>) {}
+    fn need(&self, _out: &mut Vec<Need>) {}
 
     fn name(&self) -> &str {
         type_name::<Self>()
@@ -48,8 +48,8 @@ impl std::fmt::Debug for dyn Middleware {
 pub trait Endpoint: 'static {
     fn call<'a>(&'a self, states: &'a StateSet, req: Request) -> ResponseFuture<'a>;
 
-    /// The states that this endpoint looks up. See [`Middleware::requires`].
-    fn requires(&self, _out: &mut Vec<Need>) {}
+    /// The states that this endpoint looks up. See [`Middleware::need`].
+    fn need(&self, _out: &mut Vec<Need>) {}
 
     fn name(&self) -> &str {
         type_name::<Self>()
@@ -240,7 +240,7 @@ macro_rules! state_forms {
                 })
             }
 
-            fn requires(&self, out: &mut Vec<Need>) {
+            fn need(&self, out: &mut Vec<Need>) {
                 $(out.push(Need::of::<$s>());)+
             }
 
@@ -279,7 +279,7 @@ macro_rules! state_forms {
                 })
             }
 
-            fn requires(&self, out: &mut Vec<Need>) {
+            fn need(&self, out: &mut Vec<Need>) {
                 $(out.push(Need::of::<$s>());)+
             }
 

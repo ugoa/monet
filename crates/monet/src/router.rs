@@ -31,23 +31,12 @@ type RouteId = usize;
 ///
 /// Handlers and middlewares get the states they ask for (`&T`) from the worker's [`StateSet`]. The
 /// router knows what each of them needs, so [`Router::validate`] can check it all at startup.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Router {
     matcher: matchit::Router<RouteId>,
     id_to_path: HashMap<RouteId, Rc<str>>,
     routes: Vec<Route>,
     fallback: Option<Rc<dyn Endpoint>>,
-}
-
-impl Default for Router {
-    fn default() -> Self {
-        Self {
-            matcher: Default::default(),
-            id_to_path: Default::default(),
-            routes: Default::default(),
-            fallback: None,
-        }
-    }
 }
 
 #[derive(Debug)]
@@ -56,19 +45,10 @@ pub enum Route {
     Service(Layers),
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct MethodRoute {
     pub map: HashMap<Method, Layers>,
     pub fallback: Option<Rc<dyn Endpoint>>,
-}
-
-impl Default for MethodRoute {
-    fn default() -> Self {
-        Self {
-            map: Default::default(),
-            fallback: None,
-        }
-    }
 }
 
 #[derive(Debug)]
@@ -304,7 +284,7 @@ impl Router {
         let check_endpoint = |problems: &mut Vec<(String, &'static str)>,
                               endpoint: &Rc<dyn Endpoint>| {
             let mut needs = Vec::new();
-            endpoint.requires(&mut needs);
+            endpoint.need(&mut needs);
             record(problems, states, "handler", endpoint.name(), needs);
         };
 
@@ -327,7 +307,7 @@ impl Router {
                 check_endpoint(&mut problems, &shared.endpoint);
                 for middleware in &shared.middlewares {
                     let mut needs = Vec::new();
-                    middleware.requires(&mut needs);
+                    middleware.need(&mut needs);
                     record(
                         &mut problems,
                         states,

@@ -131,7 +131,7 @@ Things worth knowing:
   ```
 
   A middleware type that looks states up itself (`states.expect::<T>()`) should list them in
-  `Middleware::requires`, so that the check covers it. `spawn` can only check when it runs.
+  `Middleware::need`, so that the check covers it. `spawn` can only check when it runs.
 - **One state for each type.** Adding the same type twice panics at startup. To hold two values of
   the same type, wrap each in its own newtype: `struct PrimaryDb(Db); struct ReplicaDb(Db);`.
 - **Mutation goes through `Cell`/`RefCell`.** Many requests are in flight on one thread at once
@@ -258,7 +258,7 @@ impl Middleware for Audit {
         let audit = states.expect::<AuditState>();
         ..
     }
-    fn requires(&self, out: &mut Vec<Need>) { out.push(Need::of::<AuditState>()); }   // checked at startup
+    fn need(&self, out: &mut Vec<Need>) { out.push(Need::of::<AuditState>()); }   // checked at startup
 }
 ```
 
