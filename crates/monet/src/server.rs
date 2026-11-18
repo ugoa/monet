@@ -34,15 +34,17 @@ enum Event {
     BackgroundJobCompleted,
 }
 
-/// What a server factory may return: the worker's router together with its states, or just a
-/// `Router` for an app without states.
+/// What a server factory may return: the worker's router together with its states, in either
+/// order, or just a `Router` for an app without states.
 ///
-/// | factory returns       | meaning                            |
-/// |-----------------------|------------------------------------|
-/// | `Router`              | an app without states              |
-/// | `(Router, StateSet)`     | an app with per-worker states      |
+/// | factory returns        | meaning                        |
+/// |------------------------|--------------------------------|
+/// | `Router`               | an app without states          |
+/// | `(Router, StateSet)`   | an app with per-worker states  |
+/// | `(StateSet, Router)`   | the same, in the other order   |
 #[diagnostic::on_unimplemented(
-    message = "a server factory must return `Router` or `(Router, StateSet)`, not `{Self}`",
+    message = "a server factory must return `Router`, `(Router, StateSet)` or `(StateSet, Router)`, \
+               not `{Self}`",
     note = "build the states with `StateSet::new().add(a).add(b)` and return `(router, states)`"
 )]
 pub trait IntoApp: 'static {
@@ -58,6 +60,13 @@ impl IntoApp for Router {
 impl IntoApp for (Router, StateSet) {
     fn into_app(self) -> (Router, StateSet) {
         self
+    }
+}
+
+impl IntoApp for (StateSet, Router) {
+    fn into_app(self) -> (Router, StateSet) {
+        let (states, router) = self;
+        (router, states)
     }
 }
 
@@ -85,8 +94,8 @@ pub struct AsyncFactory;
 /// for both forms so that users never name this trait or its marker `M`.
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
-    message = "a server factory must be a closure returning `Router` or `(Router, StateSet)`, \
-               not `{Self}`",
+    message = "a server factory must be a closure returning `Router`, `(Router, StateSet)` or \
+               `(StateSet, Router)`, not `{Self}`",
     note = "it may be a plain closure (`|| router`) or an async one (`async || (router, states)`)",
     note = "build the states with `StateSet::new().add(a).add(b)`"
 )]
@@ -138,8 +147,8 @@ where
 /// ```
 ///
 /// `factory` runs once **on each worker thread, inside that worker's runtime**, and returns the
-/// worker's router together with its [`StateSet`] (or only a `Router` when there are none; see
-/// [`IntoApp`]). Because it runs on the worker, a state may be `!Send` (`Cell`, `RefCell`,
+/// worker's router together with its [`StateSet`], in either order (or only a `Router` when there
+/// are none; see [`IntoApp`]). Because it runs on the worker, a state may be `!Send` (`Cell`, `RefCell`,
 /// per-core connections, ...); only the factory itself must be `Send + Sync`.
 ///
 /// Before a worker serves, the server checks that its states include everything that its
@@ -364,4 +373,44 @@ where
 
     let rt = compio::runtime::Runtime::new().expect("shall not fail to create runtime");
     rt.block_on(app);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Config(&'static str);
+
+    fn states() -> StateSet {
+        StateSet::new().add(Config("monet"))
+    }
+
+    #[test]
+    fn a_router_alone_is_an_app_without_states() {
+        let (_, states) = Router::new().into_app();
+        assert!(states.is_empty());
+    }
+
+    #[test]
+    fn router_and_states_are_an_app_in_either_order() {
+        let (_, router_first) = (Router::new(), states()).into_app();
+        let (_, states_first) = (states(), Router::new()).into_app();
+
+        assert_eq!(router_first.expect::<Config>().0, "monet");
+        assert_eq!(states_first.expect::<Config>().0, "monet");
+    }
+
+    #[test]
+    fn a_factory_may_return_either_order() {
+        fn build<M>(factory: impl AppFactory<M>) -> StateSet {
+            let app = compio::runtime::Runtime::new()
+                .unwrap()
+                .block_on(factory.build());
+            app.into_app().1
+        }
+
+        assert_eq!(build(|| (Router::new(), states())).len(), 1);
+        assert_eq!(build(|| (states(), Router::new())).len(), 1);
+        assert_eq!(build(async || (states(), Router::new())).len(), 1);
+    }
 }

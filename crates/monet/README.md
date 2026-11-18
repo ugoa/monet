@@ -45,7 +45,7 @@ fn main() {
   count. The factory runs on each worker thread, inside that worker's runtime. It may be a plain
   closure, or an `async ||` closure when setting up per-worker state needs `.await`.
 - Per-worker application state: return `(router, states)` from the factory instead of just a
-  router (see [Application state](#application-state)).
+  router, or `(states, router)`: either order works (see [Application state](#application-state)).
 - CPU core affinity per worker (best-effort; not supported on macOS).
 - `SO_REUSEPORT` so all workers can bind the same address and let the kernel load-balance.
 - `monet::spawn(job)` — fire-and-forget background jobs that run on the calling worker's runtime
@@ -153,6 +153,7 @@ Things worth knowing:
   `.await`. Only the factory closure itself must be `Send + Sync`.
 - **A lookup costs about 2 ns** for each state that a handler asks for (one hash probe). A handler,
   a middleware or a job may take up to 16 states.
+- **Either order.** The factory may return `(router, states)` or `(states, router)`.
 - **No states at all?** Return just the `Router` from the factory.
 
 See the `multiple-states` example, and `shared-state` for data shared by all workers.

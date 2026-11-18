@@ -202,6 +202,7 @@ fn main() {
             .merge(auth::states())
             .merge(metrics::states());
         (router, states)
+        // or (states, router)
     })
     .bind("0.0.0.0:9527")
     .run();
