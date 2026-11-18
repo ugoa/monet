@@ -14,7 +14,7 @@ use std::{
 use http::Method;
 
 use crate::{
-    NEVEL_FAIL, ServeDir,
+    NEVER_FAIL, ServeDir,
     handler::{
         Endpoint, IntoEndpoint, IntoMiddleware, Middleware, ResponseFuture,
         middleware::strip_prefix::StripPrefix,
@@ -30,7 +30,8 @@ type RouteId = usize;
 /// Routes requests to endpoints.
 ///
 /// Handlers and middlewares get the states they ask for (`&T`) from the worker's [`StateSet`]. The
-/// router knows what each of them needs, so [`Router::validate`] can check it all at startup.
+/// router knows what each of them needs, so the server checks it all at startup, before it serves.
+/// [`Router::validate`] runs the same check on demand, for example in a test.
 #[derive(Debug, Default)]
 pub struct Router {
     matcher: matchit::Router<RouteId>,
@@ -151,7 +152,7 @@ impl Router {
 
         insert_matched_params(&mut req, &matched.params);
 
-        let route = self.routes.get(route_id).expect(NEVEL_FAIL);
+        let route = self.routes.get(route_id).expect(NEVER_FAIL);
 
         let method = req.method();
 
@@ -205,7 +206,7 @@ impl Router {
         }
 
         for (id, route) in other.routes.into_iter().enumerate() {
-            let path = other.id_to_path.get(&id).expect(NEVEL_FAIL);
+            let path = other.id_to_path.get(&id).expect(NEVER_FAIL);
 
             self = self.at(path, route);
         }
@@ -224,7 +225,7 @@ impl Router {
         }
 
         for (id, route) in other.routes.into_iter().enumerate() {
-            let inner_path = other.id_to_path.get(&id).expect(NEVEL_FAIL);
+            let inner_path = other.id_to_path.get(&id).expect(NEVER_FAIL);
 
             let new_path = concat_path(prefix, inner_path);
             self = self.at(&new_path, route);
@@ -264,8 +265,9 @@ impl Router {
 
     /// Check that `states` has every state that a handler or middleware of this router needs.
     ///
-    /// The server calls this before it starts serving, so a missing state is reported at startup,
-    /// with the name of everything that needs it, and not when the first request arrives.
+    /// The server runs the same check on each worker before it starts serving, so you don't need
+    /// to call this yourself. It is useful to catch a missing state earlier, for example in a test.
+    /// The error lists every missing state, with the name of everything that needs it.
     pub fn validate(&self, states: &StateSet) -> Result<(), String> {
         let problems = self.missing(states);
         if problems.is_empty() {
@@ -325,7 +327,7 @@ impl Router {
     fn add_route(&mut self, path: &str, route: Route) {
         let new_route_id = self.routes.len();
 
-        self.matcher.insert(path, new_route_id).expect(NEVEL_FAIL);
+        self.matcher.insert(path, new_route_id).expect(NEVER_FAIL);
         self.routes.push(route);
         self.id_to_path.insert(new_route_id, path.into());
     }

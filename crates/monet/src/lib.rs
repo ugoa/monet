@@ -25,4 +25,4 @@ pub use crate::{
     types::{Form, Json, Path},
 };
 
-pub(crate) const NEVEL_FAIL: &str = "Should never fail. Please file a bug if it does";
+pub(crate) const NEVER_FAIL: &str = "Should never fail. Please file a bug if it does";
