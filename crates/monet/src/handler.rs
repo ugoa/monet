@@ -1,53 +1,62 @@
 pub mod endpoint;
 pub mod middleware;
 
-use std::{marker::PhantomData, pin::Pin};
+use std::{any::type_name, marker::PhantomData, pin::Pin};
 
 use crate::{
     request::Request,
     response::{IntoResponse, Response},
     router::Chain,
-    state::Has,
+    state::{Need, StateSet},
 };
 
-/// A boxed, non-`Send` response future borrowing from the handler and the worker state.
+/// A boxed, non-`Send` response future borrowing from the handler and the worker's states.
 pub type ResponseFuture<'a> = Pin<Box<dyn Future<Output = Response> + 'a>>;
 
 /// A step in the request pipeline that may inspect/modify the request and the response.
 ///
-/// `S` is the per-worker application state. It is borrowed (never cloned) for the
-/// duration of the request, so interior mutability (`Cell`/`RefCell`) is all a handler
-/// needs to mutate it.
-pub trait Middleware<S: 'static>: 'static {
+/// `states` are the worker's states. They are borrowed (never cloned) for the duration of the
+/// request, so interior mutability (`Cell`/`RefCell`) is all a middleware needs to mutate one.
+pub trait Middleware: 'static {
     #[must_use]
     fn transform<'a>(
         &'a self,
-        state: &'a S,
+        states: &'a StateSet,
         request: Request,
         chain: Chain<'a>,
     ) -> ResponseFuture<'a>;
 
+    /// The states that this middleware looks up with [`StateSet::expect`] or [`StateSet::get`].
+    ///
+    /// The server checks them before it starts, so that a missing state is reported at startup
+    /// and not when a request arrives. Middlewares that are `async fn`s report this
+    /// automatically; a middleware type that looks up states itself should list them here.
+    fn requires(&self, _out: &mut Vec<Need>) {}
+
     fn name(&self) -> &str {
-        std::any::type_name::<Self>()
+        type_name::<Self>()
     }
 }
 
-impl<S: 'static> std::fmt::Debug for dyn Middleware<S> {
+impl std::fmt::Debug for dyn Middleware {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(f, "Middleware: {{{}}}", self.name())
     }
 }
 
 /// The terminal handler of a route.
-pub trait Endpoint<S: 'static>: 'static {
-    fn call<'a>(&'a self, state: &'a S, req: Request) -> ResponseFuture<'a>;
+pub trait Endpoint: 'static {
+    fn call<'a>(&'a self, states: &'a StateSet, req: Request) -> ResponseFuture<'a>;
+
+    /// The states that this endpoint looks up. See [`Middleware::requires`].
+    fn requires(&self, _out: &mut Vec<Need>) {}
 
     fn name(&self) -> &str {
-        std::any::type_name::<Self>()
+        type_name::<Self>()
     }
 }
 
-impl<S: 'static> std::fmt::Debug for dyn Endpoint<S> {
+impl std::fmt::Debug for dyn Endpoint {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(f, "Endpoint: {{{}}}", self.name())
     }
@@ -56,54 +65,60 @@ impl<S: 'static> std::fmt::Debug for dyn Endpoint<S> {
 // ---------------------------------------------------------------------------------------
 // Closure / `async fn` support.
 //
-// Endpoints may take the request, the worker state, both (in that order), or neither:
+// Endpoints may take the request, any number of states (up to four, each as `&T`), both, or
+// neither. The request comes first, and then the states in the order that you like:
 //
-//     async fn a(req: Request) -> ..                     // request only
-//     async fn b(req: Request, app: &AppState) -> ..     // request and state
-//     async fn c(app: &AppState) -> ..                   // state only
-//     async fn d() -> ..                                 // nothing
+//     async fn a() -> ..                               // nothing
+//     async fn b(req: Request) -> ..                   // the request
+//     async fn c(auth: &Auth) -> ..                    // a state
+//     async fn d(cfg: &Config, visits: &Visits) -> ..  // two states
+//     async fn e(req: Request, auth: &Auth) -> ..      // the request and a state
 //
-// Middlewares always take the request (they need it for `chain.next(req)`), and optionally
-// the state: `(Request, Chain)` or `(Request, &S, Chain)`.
+// Middlewares always take the request (they need it for `chain.next(req)`) and the chain, with
+// the states between them: `(Request, Chain)` or `(Request, &A, .., Chain)`.
 //
-// The state parameter may also name just a PART of the state: `async fn(&T)`,
-// `async fn(Request, &T)`, `async fn(Request, &T, Chain)`. These work in any router whose state
-// `S` implements `Has<T>` (see `crate::state`), which `#[derive(monet::State)]` writes for each
-// field. They have their own markers (`ProjState`, `ProjReqState`, `ProjFn`).
+// A state is found by its type in the worker's `StateSet`. The router knows which states each
+// handler needs, so the server can check them all at startup.
 //
-// These can't all be blanket-implemented for `Endpoint<S>` directly (the impls would overlap), so
-// registration goes through `IntoEndpoint<S, M>` / `IntoMiddleware<S, M>`, where the marker `M`
-// disambiguates the impls. `M` is always inferred; users never name it, so all of this
+// These forms can't all be blanket-implemented for `Endpoint` directly (the impls would
+// overlap), so registration goes through `IntoEndpoint<M>` / `IntoMiddleware<M>`, where the
+// marker `M` tells the impls apart. `M` is always inferred; users never name it, so all of this
 // machinery is `#[doc(hidden)]` and not re-exported from the crate root.
 // ---------------------------------------------------------------------------------------
 
-/// Marker: `async fn(Request, &S)` / `async fn(Request, &S, Chain)`.
-#[doc(hidden)]
-pub struct WithState;
-/// Marker: `async fn(Request)` / `async fn(Request, Chain<S>)`.
-#[doc(hidden)]
-pub struct NoState;
-/// Marker: `async fn(&S)`, an endpoint that takes the state but not the request.
-#[doc(hidden)]
-pub struct StateOnly;
-/// Marker: `async fn()`, an endpoint that takes neither the request nor the state.
-#[doc(hidden)]
-pub struct NoArgs;
-/// Marker: a hand-written type that implements [`Endpoint`] / [`Middleware`] itself.
+/// Marker: a type that implements [`Endpoint`] / [`Middleware`] itself.
 #[doc(hidden)]
 pub struct Custom;
+/// Marker: `async fn()`.
+#[doc(hidden)]
+pub struct NoArgs;
+/// Marker: `async fn(Request)`.
+#[doc(hidden)]
+pub struct RequestOnly;
+/// Marker: `async fn(&A, ..)` with the states `T = (A, ..)`.
+#[doc(hidden)]
+pub struct Parts<T>(PhantomData<fn() -> T>);
+/// Marker: `async fn(Request, &A, ..)` with the states `T = (A, ..)`.
+#[doc(hidden)]
+pub struct RequestParts<T>(PhantomData<fn() -> T>);
+/// Marker: middleware `async fn(Request, Chain)`.
+#[doc(hidden)]
+pub struct Plain;
+/// Marker: middleware `async fn(Request, &A, .., Chain)` with the states `T = (A, ..)`.
+#[doc(hidden)]
+pub struct MiddlewareParts<T>(PhantomData<fn() -> T>);
 
 /// Anything that can be registered as a route's endpoint.
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
-    message = "`{Self}` can't be used as an endpoint for a router with state `{S}`",
-    label = "not an endpoint for state `{S}`",
-    note = "an endpoint is an `async fn` that takes the request, the state, both (in that order), or nothing: `()`, `(Request)`, `(&State)`, `(Request, &State)`",
-    note = "if it takes `&T` for a part `T` of the state, `{S}` needs a field of type `T`, and `#[derive(monet::State)]`",
-    note = "if it takes `&T` and `{S}` is the state of a different router, check that the state types match"
+    message = "`{Self}` can't be used as an endpoint",
+    label = "not an endpoint",
+    note = "an endpoint is an `async fn` that takes the request, up to four states (each as `&T`), both (the request first), or nothing",
+    note = "for example `()`, `(Request)`, `(&Auth)`, `(&Config, &Visits)`, `(Request, &Auth)`",
+    note = "a state is a plain `&T`: `&Request` is not a request, and `&mut T` is not allowed"
 )]
-pub trait IntoEndpoint<S: 'static, M>: 'static {
-    type Endpoint: Endpoint<S>;
+pub trait IntoEndpoint<M>: 'static {
+    type Endpoint: Endpoint;
 
     fn into_endpoint(self) -> Self::Endpoint;
 }
@@ -111,19 +126,18 @@ pub trait IntoEndpoint<S: 'static, M>: 'static {
 /// Anything that can be registered as a middleware.
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
-    message = "`{Self}` can't be used as a middleware for a router with state `{S}`",
-    label = "not a middleware for state `{S}`",
-    note = "a middleware is `async fn(Request, Chain)`, `async fn(Request, &State, Chain)`, or a type that implements `Middleware<State>`",
-    note = "if it takes `&T` for a part `T` of the state, `{S}` needs a field of type `T`, and `#[derive(monet::State)]`",
-    note = "a middleware type that needs a part `T` of the state should implement `Middleware<S>` for any `S: Has<T>`"
+    message = "`{Self}` can't be used as a middleware",
+    label = "not a middleware",
+    note = "a middleware is an `async fn(Request, Chain)` or `async fn(Request, &T, .., Chain)` with up to four states, or a type that implements `Middleware`",
+    note = "the request comes first and the chain last; write the chain as `Chain<'_>`"
 )]
-pub trait IntoMiddleware<S: 'static, M>: 'static {
-    type Middleware: Middleware<S>;
+pub trait IntoMiddleware<M>: 'static {
+    type Middleware: Middleware;
 
     fn into_middleware(self) -> Self::Middleware;
 }
 
-impl<S: 'static, E: Endpoint<S>> IntoEndpoint<S, Custom> for E {
+impl<E: Endpoint> IntoEndpoint<Custom> for E {
     type Endpoint = E;
 
     fn into_endpoint(self) -> E {
@@ -131,7 +145,7 @@ impl<S: 'static, E: Endpoint<S>> IntoEndpoint<S, Custom> for E {
     }
 }
 
-impl<S: 'static, M: Middleware<S>> IntoMiddleware<S, Custom> for M {
+impl<M: Middleware> IntoMiddleware<Custom> for M {
     type Middleware = M;
 
     fn into_middleware(self) -> M {
@@ -139,124 +153,26 @@ impl<S: 'static, M: Middleware<S>> IntoMiddleware<S, Custom> for M {
     }
 }
 
-/// Adapter for `AsyncFn(Request, &S)` endpoints.
-#[doc(hidden)]
-pub struct StatefulFn<F>(F);
-
-impl<S, F, Resp> Endpoint<S> for StatefulFn<F>
-where
-    S: 'static,
-    F: 'static + AsyncFn(Request, &S) -> Resp,
-    Resp: IntoResponse,
-{
-    fn call<'a>(&'a self, state: &'a S, req: Request) -> ResponseFuture<'a> {
-        Box::pin(async move { (self.0)(req, state).await.into_response() })
-    }
-
-    fn name(&self) -> &str {
-        std::any::type_name::<F>()
-    }
-}
-
-impl<S, F, Resp> IntoEndpoint<S, WithState> for F
-where
-    S: 'static,
-    F: 'static + AsyncFn(Request, &S) -> Resp,
-    Resp: IntoResponse,
-{
-    type Endpoint = StatefulFn<F>;
-
-    fn into_endpoint(self) -> StatefulFn<F> {
-        StatefulFn(self)
-    }
-}
-
-/// Adapter for `AsyncFn(Request)` endpoints.
-#[doc(hidden)]
-pub struct StatelessFn<F>(F);
-
-impl<S, F, Resp> Endpoint<S> for StatelessFn<F>
-where
-    S: 'static,
-    F: 'static + AsyncFn(Request) -> Resp,
-    Resp: IntoResponse,
-{
-    fn call<'a>(&'a self, _state: &'a S, req: Request) -> ResponseFuture<'a> {
-        Box::pin(async move { (self.0)(req).await.into_response() })
-    }
-
-    fn name(&self) -> &str {
-        std::any::type_name::<F>()
-    }
-}
-
-impl<S, F, Resp> IntoEndpoint<S, NoState> for F
-where
-    S: 'static,
-    F: 'static + AsyncFn(Request) -> Resp,
-    Resp: IntoResponse,
-{
-    type Endpoint = StatelessFn<F>;
-
-    fn into_endpoint(self) -> StatelessFn<F> {
-        StatelessFn(self)
-    }
-}
-
-/// Adapter for `AsyncFn(&S)` endpoints.
-#[doc(hidden)]
-pub struct StateOnlyFn<F>(F);
-
-impl<S, F, Resp> Endpoint<S> for StateOnlyFn<F>
-where
-    S: 'static,
-    F: 'static + AsyncFn(&S) -> Resp,
-    Resp: IntoResponse,
-{
-    fn call<'a>(&'a self, state: &'a S, _req: Request) -> ResponseFuture<'a> {
-        Box::pin(async move { (self.0)(state).await.into_response() })
-    }
-
-    fn name(&self) -> &str {
-        std::any::type_name::<F>()
-    }
-}
-
-impl<S, F, Resp> IntoEndpoint<S, StateOnly> for F
-where
-    S: 'static,
-    F: 'static + AsyncFn(&S) -> Resp,
-    Resp: IntoResponse,
-{
-    type Endpoint = StateOnlyFn<F>;
-
-    fn into_endpoint(self) -> StateOnlyFn<F> {
-        StateOnlyFn(self)
-    }
-}
-
 /// Adapter for `AsyncFn()` endpoints.
 #[doc(hidden)]
 pub struct NoArgsFn<F>(F);
 
-impl<S, F, Resp> Endpoint<S> for NoArgsFn<F>
+impl<F, Resp> Endpoint for NoArgsFn<F>
 where
-    S: 'static,
     F: 'static + AsyncFn() -> Resp,
     Resp: IntoResponse,
 {
-    fn call<'a>(&'a self, _state: &'a S, _req: Request) -> ResponseFuture<'a> {
+    fn call<'a>(&'a self, _states: &'a StateSet, _req: Request) -> ResponseFuture<'a> {
         Box::pin(async move { (self.0)().await.into_response() })
     }
 
     fn name(&self) -> &str {
-        std::any::type_name::<F>()
+        type_name::<F>()
     }
 }
 
-impl<S, F, Resp> IntoEndpoint<S, NoArgs> for F
+impl<F, Resp> IntoEndpoint<NoArgs> for F
 where
-    S: 'static,
     F: 'static + AsyncFn() -> Resp,
     Resp: IntoResponse,
 {
@@ -267,51 +183,48 @@ where
     }
 }
 
-/// Adapter for `AsyncFn(Request, &S, Chain)` middlewares.
+/// Adapter for `AsyncFn(Request)` endpoints.
 #[doc(hidden)]
-pub struct StatefulMiddlewareFn<F>(F);
+pub struct RequestOnlyFn<F>(F);
 
-impl<S, F, Resp> Middleware<S> for StatefulMiddlewareFn<F>
+impl<F, Resp> Endpoint for RequestOnlyFn<F>
 where
-    S: 'static,
-    F: 'static + AsyncFn(Request, &S, Chain<'_>) -> Resp,
+    F: 'static + AsyncFn(Request) -> Resp,
     Resp: IntoResponse,
 {
-    fn transform<'a>(&'a self, state: &'a S, req: Request, chain: Chain<'a>) -> ResponseFuture<'a> {
-        Box::pin(async move { (self.0)(req, state, chain).await.into_response() })
+    fn call<'a>(&'a self, _states: &'a StateSet, req: Request) -> ResponseFuture<'a> {
+        Box::pin(async move { (self.0)(req).await.into_response() })
     }
 
     fn name(&self) -> &str {
-        std::any::type_name::<F>()
+        type_name::<F>()
     }
 }
 
-impl<S, F, Resp> IntoMiddleware<S, WithState> for F
+impl<F, Resp> IntoEndpoint<RequestOnly> for F
 where
-    S: 'static,
-    F: 'static + AsyncFn(Request, &S, Chain<'_>) -> Resp,
+    F: 'static + AsyncFn(Request) -> Resp,
     Resp: IntoResponse,
 {
-    type Middleware = StatefulMiddlewareFn<F>;
+    type Endpoint = RequestOnlyFn<F>;
 
-    fn into_middleware(self) -> StatefulMiddlewareFn<F> {
-        StatefulMiddlewareFn(self)
+    fn into_endpoint(self) -> RequestOnlyFn<F> {
+        RequestOnlyFn(self)
     }
 }
 
 /// Adapter for `AsyncFn(Request, Chain)` middlewares.
 #[doc(hidden)]
-pub struct StatelessMiddlewareFn<F>(F);
+pub struct PlainMiddlewareFn<F>(F);
 
-impl<S, F, Resp> Middleware<S> for StatelessMiddlewareFn<F>
+impl<F, Resp> Middleware for PlainMiddlewareFn<F>
 where
-    S: 'static,
     F: 'static + AsyncFn(Request, Chain<'_>) -> Resp,
     Resp: IntoResponse,
 {
     fn transform<'a>(
         &'a self,
-        _state: &'a S,
+        _states: &'a StateSet,
         req: Request,
         chain: Chain<'a>,
     ) -> ResponseFuture<'a> {
@@ -319,149 +232,149 @@ where
     }
 
     fn name(&self) -> &str {
-        std::any::type_name::<F>()
+        type_name::<F>()
     }
 }
 
-impl<S, F, Resp> IntoMiddleware<S, NoState> for F
+impl<F, Resp> IntoMiddleware<Plain> for F
 where
-    S: 'static,
     F: 'static + AsyncFn(Request, Chain<'_>) -> Resp,
     Resp: IntoResponse,
 {
-    type Middleware = StatelessMiddlewareFn<F>;
+    type Middleware = PlainMiddlewareFn<F>;
 
-    fn into_middleware(self) -> StatelessMiddlewareFn<F> {
-        StatelessMiddlewareFn(self)
+    fn into_middleware(self) -> PlainMiddlewareFn<F> {
+        PlainMiddlewareFn(self)
     }
 }
 
-// ---------------------------------------------------------------------------------------
-// Handlers and middlewares written for a PART `T` of the state. `T` is found inside `S` by type,
-// through `S: Has<T>`, so the app writes no projection.
-//
-// There is deliberately no such marker for a *type* that implements `Middleware<T>`: a generic
-// middleware like `CatchPanic` implements `Middleware<T>` for every `T`, so the compiler could
-// not choose `T`. Such a type asks for its part itself: `impl<S: Has<T>> Middleware<S> for X`.
-// ---------------------------------------------------------------------------------------
+/// Writes the adapters for handlers and middlewares that take the states `A, ..`.
+///
+/// `$ep`, `$ep_req` and `$mw` are the names of the three adapter types of this arity.
+macro_rules! state_forms {
+    ($ep:ident, $ep_req:ident, $mw:ident; $($a:ident),+) => {
+        /// Adapter for `AsyncFn(&A, ..)` endpoints.
+        #[doc(hidden)]
+        pub struct $ep<F, T>(F, PhantomData<fn() -> T>);
 
-/// Marker: `async fn(&T)` where `S: Has<T>`.
-#[doc(hidden)]
-pub struct ProjState<T>(PhantomData<fn() -> T>);
-/// Marker: `async fn(Request, &T)` where `S: Has<T>`.
-#[doc(hidden)]
-pub struct ProjReqState<T>(PhantomData<fn() -> T>);
-/// Marker: middleware `async fn(Request, &T, Chain)` where `S: Has<T>`.
-#[doc(hidden)]
-pub struct ProjFn<T>(PhantomData<fn() -> T>);
+        impl<F, Resp, $($a),+> Endpoint for $ep<F, ($($a,)+)>
+        where
+            F: 'static + AsyncFn($(&$a),+) -> Resp,
+            Resp: IntoResponse,
+            $($a: 'static,)+
+        {
+            fn call<'a>(&'a self, states: &'a StateSet, _req: Request) -> ResponseFuture<'a> {
+                Box::pin(async move {
+                    (self.0)($(states.expect::<$a>()),+).await.into_response()
+                })
+            }
 
-/// Adapter for `AsyncFn(&T)` endpoints, with `T` found inside the state.
-#[doc(hidden)]
-pub struct ProjStateFn<F, T>(F, PhantomData<fn() -> T>);
+            fn requires(&self, out: &mut Vec<Need>) {
+                $(out.push(Need::of::<$a>());)+
+            }
 
-impl<S, T, F, Resp> Endpoint<S> for ProjStateFn<F, T>
-where
-    S: Has<T> + 'static,
-    T: 'static,
-    F: 'static + AsyncFn(&T) -> Resp,
-    Resp: IntoResponse,
-{
-    fn call<'a>(&'a self, state: &'a S, _req: Request) -> ResponseFuture<'a> {
-        Box::pin(async move { (self.0)(<S as Has<T>>::get(state)).await.into_response() })
-    }
+            fn name(&self) -> &str {
+                type_name::<F>()
+            }
+        }
 
-    fn name(&self) -> &str {
-        std::any::type_name::<F>()
-    }
+        impl<F, Resp, $($a),+> IntoEndpoint<Parts<($($a,)+)>> for F
+        where
+            F: 'static + AsyncFn($(&$a),+) -> Resp,
+            Resp: IntoResponse,
+            $($a: 'static,)+
+        {
+            type Endpoint = $ep<F, ($($a,)+)>;
+
+            fn into_endpoint(self) -> Self::Endpoint {
+                $ep(self, PhantomData)
+            }
+        }
+
+        /// Adapter for `AsyncFn(Request, &A, ..)` endpoints.
+        #[doc(hidden)]
+        pub struct $ep_req<F, T>(F, PhantomData<fn() -> T>);
+
+        impl<F, Resp, $($a),+> Endpoint for $ep_req<F, ($($a,)+)>
+        where
+            F: 'static + AsyncFn(Request, $(&$a),+) -> Resp,
+            Resp: IntoResponse,
+            $($a: 'static,)+
+        {
+            fn call<'a>(&'a self, states: &'a StateSet, req: Request) -> ResponseFuture<'a> {
+                Box::pin(async move {
+                    (self.0)(req, $(states.expect::<$a>()),+).await.into_response()
+                })
+            }
+
+            fn requires(&self, out: &mut Vec<Need>) {
+                $(out.push(Need::of::<$a>());)+
+            }
+
+            fn name(&self) -> &str {
+                type_name::<F>()
+            }
+        }
+
+        impl<F, Resp, $($a),+> IntoEndpoint<RequestParts<($($a,)+)>> for F
+        where
+            F: 'static + AsyncFn(Request, $(&$a),+) -> Resp,
+            Resp: IntoResponse,
+            $($a: 'static,)+
+        {
+            type Endpoint = $ep_req<F, ($($a,)+)>;
+
+            fn into_endpoint(self) -> Self::Endpoint {
+                $ep_req(self, PhantomData)
+            }
+        }
+
+        /// Adapter for `AsyncFn(Request, &A, .., Chain)` middlewares.
+        #[doc(hidden)]
+        pub struct $mw<F, T>(F, PhantomData<fn() -> T>);
+
+        impl<F, Resp, $($a),+> Middleware for $mw<F, ($($a,)+)>
+        where
+            F: 'static + AsyncFn(Request, $(&$a,)+ Chain<'_>) -> Resp,
+            Resp: IntoResponse,
+            $($a: 'static,)+
+        {
+            fn transform<'a>(
+                &'a self,
+                states: &'a StateSet,
+                req: Request,
+                chain: Chain<'a>,
+            ) -> ResponseFuture<'a> {
+                Box::pin(async move {
+                    (self.0)(req, $(states.expect::<$a>(),)+ chain).await.into_response()
+                })
+            }
+
+            fn requires(&self, out: &mut Vec<Need>) {
+                $(out.push(Need::of::<$a>());)+
+            }
+
+            fn name(&self) -> &str {
+                type_name::<F>()
+            }
+        }
+
+        impl<F, Resp, $($a),+> IntoMiddleware<MiddlewareParts<($($a,)+)>> for F
+        where
+            F: 'static + AsyncFn(Request, $(&$a,)+ Chain<'_>) -> Resp,
+            Resp: IntoResponse,
+            $($a: 'static,)+
+        {
+            type Middleware = $mw<F, ($($a,)+)>;
+
+            fn into_middleware(self) -> Self::Middleware {
+                $mw(self, PhantomData)
+            }
+        }
+    };
 }
 
-impl<S, T, F, Resp> IntoEndpoint<S, ProjState<T>> for F
-where
-    S: Has<T> + 'static,
-    T: 'static,
-    F: 'static + AsyncFn(&T) -> Resp,
-    Resp: IntoResponse,
-{
-    type Endpoint = ProjStateFn<F, T>;
-
-    fn into_endpoint(self) -> ProjStateFn<F, T> {
-        ProjStateFn(self, PhantomData)
-    }
-}
-
-/// Adapter for `AsyncFn(Request, &T)` endpoints, with `T` found inside the state.
-#[doc(hidden)]
-pub struct ProjReqStateFn<F, T>(F, PhantomData<fn() -> T>);
-
-impl<S, T, F, Resp> Endpoint<S> for ProjReqStateFn<F, T>
-where
-    S: Has<T> + 'static,
-    T: 'static,
-    F: 'static + AsyncFn(Request, &T) -> Resp,
-    Resp: IntoResponse,
-{
-    fn call<'a>(&'a self, state: &'a S, req: Request) -> ResponseFuture<'a> {
-        Box::pin(async move {
-            (self.0)(req, <S as Has<T>>::get(state))
-                .await
-                .into_response()
-        })
-    }
-
-    fn name(&self) -> &str {
-        std::any::type_name::<F>()
-    }
-}
-
-impl<S, T, F, Resp> IntoEndpoint<S, ProjReqState<T>> for F
-where
-    S: Has<T> + 'static,
-    T: 'static,
-    F: 'static + AsyncFn(Request, &T) -> Resp,
-    Resp: IntoResponse,
-{
-    type Endpoint = ProjReqStateFn<F, T>;
-
-    fn into_endpoint(self) -> ProjReqStateFn<F, T> {
-        ProjReqStateFn(self, PhantomData)
-    }
-}
-
-/// Adapter for `AsyncFn(Request, &T, Chain)` middlewares, with `T` found inside the state.
-#[doc(hidden)]
-pub struct ProjMiddlewareFn<F, T>(F, PhantomData<fn() -> T>);
-
-impl<S, T, F, Resp> Middleware<S> for ProjMiddlewareFn<F, T>
-where
-    S: Has<T> + 'static,
-    T: 'static,
-    F: 'static + AsyncFn(Request, &T, Chain<'_>) -> Resp,
-    Resp: IntoResponse,
-{
-    fn transform<'a>(&'a self, state: &'a S, req: Request, chain: Chain<'a>) -> ResponseFuture<'a> {
-        Box::pin(async move {
-            // `chain` is untouched: it still carries the whole `S`, for the layers after this one.
-            (self.0)(req, <S as Has<T>>::get(state), chain)
-                .await
-                .into_response()
-        })
-    }
-
-    fn name(&self) -> &str {
-        std::any::type_name::<F>()
-    }
-}
-
-impl<S, T, F, Resp> IntoMiddleware<S, ProjFn<T>> for F
-where
-    S: Has<T> + 'static,
-    T: 'static,
-    F: 'static + AsyncFn(Request, &T, Chain<'_>) -> Resp,
-    Resp: IntoResponse,
-{
-    type Middleware = ProjMiddlewareFn<F, T>;
-
-    fn into_middleware(self) -> ProjMiddlewareFn<F, T> {
-        ProjMiddlewareFn(self, PhantomData)
-    }
-}
+state_forms!(PartsFn1, RequestPartsFn1, MiddlewarePartsFn1; A);
+state_forms!(PartsFn2, RequestPartsFn2, MiddlewarePartsFn2; A, B);
+state_forms!(PartsFn3, RequestPartsFn3, MiddlewarePartsFn3; A, B, C);
+state_forms!(PartsFn4, RequestPartsFn4, MiddlewarePartsFn4; A, B, C, D);

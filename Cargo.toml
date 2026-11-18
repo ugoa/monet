@@ -2,7 +2,6 @@
 resolver = "3"
 members = [
   "crates/monet",
-  "crates/monet-derive",
   # "crates/monet-macros",
 ]
 
@@ -15,7 +14,6 @@ authors = [
 
 [workspace.dependencies]
 monet = { path = "crates/monet" }
-monet-derive = { path = "crates/monet-derive" }
 # monet-macros = { path = "crates/monet-macros" }
 
 [workspace.lints.clippy]

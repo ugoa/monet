@@ -3,15 +3,15 @@ use std::panic::AssertUnwindSafe;
 use futures_util::FutureExt;
 use http::StatusCode;
 
-use crate::{Chain, IntoResponse, Middleware, Request, handler::ResponseFuture};
+use crate::{Chain, IntoResponse, Middleware, Request, handler::ResponseFuture, state::StateSet};
 
 #[derive(Default, Debug, Clone)]
 pub struct CatchPanic;
 
-impl<S: 'static> Middleware<S> for CatchPanic {
+impl Middleware for CatchPanic {
     fn transform<'a>(
         &'a self,
-        _state: &'a S,
+        _states: &'a StateSet,
         req: Request,
         chain: Chain<'a>,
     ) -> ResponseFuture<'a> {

@@ -36,7 +36,7 @@ use std::{
 };
 
 use http::StatusCode;
-use monet::{Chain, Path, Request, Response, Router, get};
+use monet::{Chain, Path, Request, Response, Router, StateSet, get};
 use serde::Deserialize;
 
 struct AppState {
@@ -130,7 +130,7 @@ fn main() {
             store: Arc::clone(&store),
             recent: RefCell::default(), // local: each worker makes its own
         };
-        (router, state)
+        (router, StateSet::new().with(state))
     })
     .bind(addr)
     .run()

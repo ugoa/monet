@@ -1,16 +1,14 @@
 //! A module with its own state, nested under a path prefix.
 //!
-//! `auth_router()` knows only `AuthState`. It is generic over the root state `S`, and asks for its
-//! part with one bound: `S: Has<AuthState>`. Its handlers and its middleware take `&AuthState`, so
-//! the module cannot touch anything else in `AppState`, and it can be reused in any app.
-//!
-//! The app puts `#[derive(monet::State)]` on its state, and then a plain `.nest(..)` is enough.
+//! `auth_router()` is an ordinary function that returns a `Router`. Its handlers and its
+//! middleware ask for `&AuthState`, so the module needs nothing else, and it can be reused in any
+//! app that adds an `AuthState` to its states. The app nests it with a plain `.nest(..)`.
 //!
 //! Try: `curl 0.0.0.0:9527/ ; curl 0.0.0.0:9527/auth/login ; curl 0.0.0.0:9527/auth/stats`
 
 use std::cell::Cell;
 
-use monet::{Chain, Has, Request, Response, Router, get};
+use monet::{Chain, Request, Response, Router, StateSet, get};
 
 // ---- auth module: only knows `AuthState` ----
 
@@ -39,7 +37,7 @@ async fn count_auth_requests(req: Request, auth: &AuthState, chain: Chain<'_>) -
     chain.next(req).await
 }
 
-fn auth_router<S: Has<AuthState> + 'static>() -> Router<S> {
+fn auth_router() -> Router {
     Router::new()
         .at("/login", get(login))
         .at("/stats", get(stats))
@@ -48,15 +46,14 @@ fn auth_router<S: Has<AuthState> + 'static>() -> Router<S> {
 
 // ---- the app ----
 
-#[derive(Default, monet::State)]
-struct AppState {
-    home_hits: Cell<u64>,
-    auth: AuthState,
+#[derive(Default)]
+struct HomeState {
+    hits: Cell<u64>,
 }
 
-async fn home(app: &AppState) -> String {
-    app.home_hits.set(app.home_hits.get() + 1);
-    format!("home hit {} time(s)", app.home_hits.get())
+async fn home(home: &HomeState) -> String {
+    home.hits.set(home.hits.get() + 1);
+    format!("home hit {} time(s)", home.hits.get())
 }
 
 fn main() {
@@ -67,7 +64,12 @@ fn main() {
         let router = Router::new()
             .at("/", get(home))
             .nest("/auth", auth_router());
-        (router, AppState::default())
+
+        // The states are a flat list: the app's own, and the module's.
+        let states = StateSet::new()
+            .with(HomeState::default())
+            .with(AuthState::default());
+        (router, states)
     })
     .bind(addr)
     .workers(1)

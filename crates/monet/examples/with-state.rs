@@ -1,7 +1,11 @@
 //! Per-worker application state, borrowed as `&AppState` by handlers and middlewares.
 //!
-//! No `Rc`/`Arc`/`Mutex` needed: every worker thread builds its own `AppState` and requests
-//! on that thread get a shared reference. Mutation goes through `Cell`/`RefCell` fields.
+//! No `Rc`/`Arc`/`Mutex` needed: every worker thread builds its own states, and requests on that
+//! thread get a shared reference to the one that they ask for. Mutation goes through
+//! `Cell`/`RefCell` fields.
+//!
+//! Here the whole app state is one struct, added to the worker's `StateSet` with one `.with(..)`.
+//! See `multiple-states` for several independent states.
 //!
 //! Note the state is *per worker* (per core), so the counters below are per core, not
 //! global. Share data across cores by putting an `Arc<..>` field in the state.
@@ -14,7 +18,7 @@ use std::{
     thread,
 };
 
-use monet::{Chain, Request, Response, Router, get};
+use monet::{Chain, Request, Response, Router, StateSet, get};
 
 struct AppState {
     worker: thread::ThreadId,
@@ -71,7 +75,7 @@ fn main() {
             .at("/hi", get(greeting))
             .at("/other", get(greeting))
             .wrap_by(count);
-        (router, AppState::init().await)
+        (router, StateSet::new().with(AppState::init().await))
     })
     .bind(addr)
     .run()

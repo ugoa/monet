@@ -1,9 +1,11 @@
-//! Background jobs that use the worker's state.
+//! Background jobs that use the worker's states.
 //!
-//! A job is written like a handler: `monet::spawn_with` runs an async closure that borrows the
-//! worker's state as `&AppState`. The job runs later on this same worker, so plain
-//! `Cell`/`RefCell` fields are all you need. The job can also capture its own values with
-//! `async move`, and it can call `spawn_with` again.
+//! `monet::spawn` runs a job on the current worker. A job is written like a handler: an async
+//! closure that borrows the states that it needs, up to four, each as `&T`. The job below takes
+//! two states, `JobStats` and `JobConfig`, and does not touch any other state.
+//!
+//! The job runs later on this same worker, so plain `Cell`/`RefCell` fields are all you need. The
+//! job can also capture its own values with `async move`, and it can call `spawn` again.
 //!
 //! Try (a job takes 2 seconds):
 //!   curl 0.0.0.0:9527/enqueue
@@ -13,29 +15,40 @@
 use std::{cell::Cell, time::Duration};
 
 use compio::runtime::time::sleep;
-use monet::{Router, get};
+use monet::{Router, StateSet, get};
 
 #[derive(Default)]
-struct AppState {
+struct JobStats {
     queued: Cell<u64>,
     done: Cell<u64>,
 }
 
-async fn enqueue(app: &AppState) -> &'static str {
-    app.queued.set(app.queued.get() + 1);
+struct JobConfig {
+    delay: Duration,
+}
 
-    // The job borrows the state, like a handler does. It runs after this handler has returned.
-    monet::spawn_with(async |state: &AppState| {
-        sleep(Duration::from_secs(2)).await;
-        state.done.set(state.done.get() + 1);
-        println!("state updated");
+// A state that no job needs. Jobs ignore it.
+struct Greeting(&'static str);
+
+async fn enqueue(stats: &JobStats) -> &'static str {
+    stats.queued.set(stats.queued.get() + 1);
+
+    // The job borrows two states, like a handler would. It runs after this handler has returned.
+    monet::spawn(async |stats: &JobStats, config: &JobConfig| {
+        sleep(config.delay).await;
+        stats.done.set(stats.done.get() + 1);
     });
 
     "Job queued, response returned immediately"
 }
 
-async fn status(app: &AppState) -> String {
-    format!("{} queued, {} done", app.queued.get(), app.done.get())
+async fn status(stats: &JobStats, greeting: &Greeting) -> String {
+    format!(
+        "{} queued, {} done ({})",
+        stats.queued.get(),
+        stats.done.get(),
+        greeting.0
+    )
 }
 
 fn main() {
@@ -46,10 +59,17 @@ fn main() {
         let router = Router::new()
             .at("/enqueue", get(enqueue))
             .at("/status", get(status));
-        (router, AppState::default())
+
+        let states = StateSet::new()
+            .with(JobStats::default())
+            .with(JobConfig {
+                delay: Duration::from_secs(2),
+            })
+            .with(Greeting("hello"));
+        (router, states)
     })
     .bind(addr)
-    // One worker, so that all requests below hit the same worker's state.
+    // One worker, so that all requests below hit the same worker's states.
     .workers(1)
     .run()
 }

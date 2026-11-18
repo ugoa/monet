@@ -50,18 +50,13 @@ thiserror = "2.0.18"
 # Multithreading
 core_affinity = "0.8.3"
 
-# Derive macros (`#[derive(monet::State)]`)
-monet-derive = { workspace = true, optional = true }
-
 # Logging
 tracing = { version =  "0.1.44" }
 tracing-subscriber = { version =  "0.3.23", features = [ "env-filter" ] }
 smallvec = "1.15.2"
 
 [features]
-default = ["derive"]
-# `#[derive(monet::State)]`: derives `Has<T>` for each field of the application state.
-derive = ["dep:monet-derive"]
+default = []
 matched-path = []
 
 [lints]
@@ -69,19 +64,3 @@ workspace = true
 
 [dev-dependencies]
 jiff = "0.2.23"
-
-[[example]]
-name = "derive-state"
-required-features = ["derive"]
-
-[[example]]
-name = "nested-route-with-state"
-required-features = ["derive"]
-
-[[example]]
-name = "merge-route-with-state"
-required-features = ["derive"]
-
-[[example]]
-name = "plugin-state"
-required-features = ["derive"]

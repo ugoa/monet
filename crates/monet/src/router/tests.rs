@@ -5,24 +5,24 @@ use crate::{Chain, Request, Response, Router, get, post};
 #[test]
 #[should_panic(expected = "Overlapping route. Cannot add two endpoints that both handle `GET`")]
 fn merge_test1() {
-    let app5 = Router::<()>::new().at("/hi", get(hello));
-    let app6 = Router::<()>::new().at("/hi", get(hi));
+    let app5 = Router::new().at("/hi", get(hello));
+    let app6 = Router::new().at("/hi", get(hi));
     app5.merge(app6);
 }
 
 #[test]
 #[should_panic(expected = "Cannot merge two `Route`s of same path that both have a fallback")]
 fn merge_test2() {
-    let app3 = Router::<()>::new().at("/hello", get(hello).any(no_support));
-    let app4 = Router::<()>::new().at("/hello", post(hi).any(no_support));
+    let app3 = Router::new().at("/hello", get(hello).any(no_support));
+    let app4 = Router::new().at("/hello", post(hi).any(no_support));
     app3.merge(app4);
 }
 
 #[test]
 #[should_panic(expected = "Cannot merge two `Router`s that both have a fallback")]
 fn merge_test3() {
-    let app1 = Router::<()>::new().at("/hello", get(hello)).catch(notfound);
-    let app2 = Router::<()>::new().at("/hi", get(hi)).catch(notfound);
+    let app1 = Router::new().at("/hello", get(hello)).catch(notfound);
+    let app2 = Router::new().at("/hi", get(hi)).catch(notfound);
     app1.merge(app2);
 }
 
@@ -44,9 +44,7 @@ async fn no_support(_req: Request) -> String {
 
 #[test]
 fn wrap_by_middleware_ok() {
-    Router::<()>::new()
-        .at("/", get(hello))
-        .wrap_by(middleware_api);
+    Router::new().at("/", get(hello)).wrap_by(middleware_api);
 }
 
 async fn middleware_api(req: Request, chain: Chain<'_>) -> Response {
@@ -58,13 +56,14 @@ async fn middleware_api(req: Request, chain: Chain<'_>) -> Response {
 
 #[test]
 fn nest_route_ok() {
-    let app1 = Router::<()>::new().at("/world", get(hello)).catch(notfound);
-    Router::<()>::new().nest("/hello", app1);
+    let app1 = Router::new().at("/world", get(hello)).catch(notfound);
+    Router::new().nest("/hello", app1);
 }
 
 #[test]
 fn endpoint_forms_ok() {
-    struct App;
+    struct Auth;
+    struct Config;
 
     async fn nothing() -> &'static str {
         "nothing"
@@ -72,44 +71,52 @@ fn endpoint_forms_ok() {
     async fn request_only(_req: Request) -> &'static str {
         "request"
     }
-    async fn state_only(_app: &App) -> &'static str {
+    async fn one_state(_auth: &Auth) -> &'static str {
         "state"
     }
-    async fn request_and_state(_req: Request, _app: &App) -> &'static str {
-        "both"
+    async fn two_states(_cfg: &Config, _auth: &Auth) -> &'static str {
+        "two states"
+    }
+    async fn request_and_state(_req: Request, _auth: &Auth) -> &'static str {
+        "request and state"
+    }
+    async fn request_and_two_states(_req: Request, _auth: &Auth, _cfg: &Config) -> &'static str {
+        "request and two states"
     }
 
-    let _app: Router<App> = Router::new()
+    let _router = Router::new()
         .at("/nothing", get(nothing))
         .at("/request", get(request_only))
-        .at("/state", get(state_only))
+        .at("/state", get(one_state))
+        .at("/two", get(two_states))
         .at("/both", get(request_and_state))
+        .at("/both-two", get(request_and_two_states))
         .at("/closure", get(async || "closure"))
         .at(
             "/closure-state",
-            get(async |_app: &App| "closure with state"),
+            get(async |_auth: &Auth| "closure with a state"),
         );
 }
 
-#[cfg(feature = "derive")]
-#[test]
-fn state_parts_are_found_by_type_with_no_projection() {
+mod states {
     use std::cell::Cell;
 
     use bytes::Bytes;
-    use http::{HeaderMap, Method, Version};
+    use http::{HeaderMap, HeaderValue, Method, Version};
     use http_body_util::{BodyExt, Full};
 
     use crate::{
-        CatchPanic, Has, Middleware,
+        CatchPanic, Chain, Middleware, Request, Response, Router, StateSet,
         body::Body,
+        get,
         handler::ResponseFuture,
         request::{Extensions, Parts},
+        state::Need,
     };
 
-    // ---- a module (e.g. a plugin): it only knows its own parts of the state ----
     struct Auth(Cell<u32>);
     struct Visits(Cell<u32>);
+    struct Config(&'static str);
     struct Audit(Cell<u32>);
 
     async fn login(auth: &Auth) -> String {
@@ -119,117 +126,185 @@ fn state_parts_are_found_by_type_with_no_projection() {
     async fn who(_req: Request, auth: &Auth) -> String {
         format!("{} login(s)", auth.0.get())
     }
-    // The module is generic over the ROOT state, and asks for its part with one bound.
-    fn auth_router<S: Has<Auth> + 'static>() -> Router<S> {
-        Router::new().at("/login", get(login)).at("/who", get(who))
+    // Two states in one handler.
+    async fn banner(cfg: &Config, visits: &Visits) -> String {
+        format!("{} after {} visit(s)", cfg.0, visits.0.get())
     }
 
-    // A middleware written as an `async fn` for one part of the state.
+    // Middleware `async fn`s: one with a state, one with two.
     async fn count_visits(req: Request, visits: &Visits, chain: Chain<'_>) -> Response {
         visits.0.set(visits.0.get() + 1);
         chain.next(req).await
     }
+    async fn tag(req: Request, cfg: &Config, visits: &Visits, chain: Chain<'_>) -> Response {
+        let mut resp = chain.next(req).await;
+        let value = format!("{}-{}", cfg.0, visits.0.get());
+        resp.headers_mut()
+            .insert("x-tag", HeaderValue::from_str(&value).unwrap());
+        resp
+    }
 
-    // A middleware type: it asks for its part with a bound on its impl.
+    // A middleware type: it looks its state up itself, and says so in `requires`.
     struct AuditMw;
-    impl<S: Has<Audit> + 'static> Middleware<S> for AuditMw {
+    impl Middleware for AuditMw {
         fn transform<'a>(
             &'a self,
-            state: &'a S,
+            states: &'a StateSet,
             req: Request,
             chain: Chain<'a>,
         ) -> ResponseFuture<'a> {
             Box::pin(async move {
-                let audit = <S as Has<Audit>>::get(state);
+                let audit = states.expect::<Audit>();
                 audit.0.set(audit.0.get() + 10);
                 chain.next(req).await
             })
         }
+
+        fn requires(&self, out: &mut Vec<Need>) {
+            out.push(Need::of::<Audit>());
+        }
     }
 
-    // ---- the app: it derives `Has<T>` for its fields, and writes no projection ----
-    #[derive(crate::State)]
-    struct App {
-        auth: Auth,
-        visits: Visits,
-        audit: Audit,
-        #[state(skip)]
-        own: Cell<u32>,
+    // A module is an ordinary function that returns a `Router`.
+    fn auth_router() -> Router {
+        Router::new().at("/login", get(login)).at("/who", get(who))
     }
 
-    async fn home(app: &App) -> String {
-        app.own.set(app.own.get() + 1);
-        format!(
-            "home #{} | visits {} | audit {}",
-            app.own.get(),
-            app.visits.0.get(),
-            app.audit.0.get()
-        )
+    fn request(uri: &str) -> Request {
+        Request {
+            body: Body::new(Full::new(Bytes::new())),
+            head: Parts {
+                method: Method::GET,
+                uri: uri.parse().unwrap(),
+                version: Version::HTTP_11,
+                headers: HeaderMap::new(),
+            },
+            extensions: Extensions::default(),
+        }
     }
 
-    let router: Router<App> = Router::new()
-        .at("/", get(home))
-        .nest("/auth", auth_router())
-        .wrap_by(count_visits)
-        .wrap_by(AuditMw)
-        .wrap_by(CatchPanic); // a generic middleware must stay unambiguous
-    let app = App {
-        auth: Auth(Cell::new(0)),
-        visits: Visits(Cell::new(0)),
-        audit: Audit(Cell::new(0)),
-        own: Cell::new(0),
-    };
+    fn all_states() -> StateSet {
+        StateSet::new()
+            .with(Auth(Cell::new(0)))
+            .with(Visits(Cell::new(0)))
+            .with(Config("hello"))
+            .with(Audit(Cell::new(0)))
+    }
 
-    let request = |uri: &str| Request {
-        body: Body::new(Full::new(Bytes::new())),
-        head: Parts {
-            method: Method::GET,
-            uri: uri.parse().unwrap(),
-            version: Version::HTTP_11,
-            headers: HeaderMap::new(),
-        },
-        extensions: Extensions::default(),
-    };
+    #[test]
+    fn states_are_found_by_type() {
+        let states = StateSet::new().with(Auth(Cell::new(1))).with(Config("c"));
 
-    compio::runtime::Runtime::new().unwrap().block_on(async {
-        let mut bodies = Vec::new();
-        for uri in ["/", "/auth/login", "/auth/login", "/auth/who", "/"] {
-            let resp = router.dispatch(&app, request(uri)).await;
-            let body = resp.into_body().collect().await.unwrap().to_bytes();
-            bodies.push(String::from_utf8(body.to_vec()).unwrap());
+        assert_eq!(states.len(), 2);
+        assert!(states.contains::<Auth>() && states.contains::<Config>());
+        assert!(!states.contains::<Visits>());
+        assert_eq!(states.expect::<Auth>().0.get(), 1);
+        assert_eq!(states.expect::<Config>().0, "c");
+        assert!(states.get::<Visits>().is_none());
+    }
+
+    #[test]
+    #[should_panic(expected = "was added twice")]
+    fn the_same_state_type_can_not_be_added_twice() {
+        let _ = StateSet::new().with(Config("a")).with(Config("b"));
+    }
+
+    #[test]
+    #[should_panic(expected = "no state of type")]
+    fn expect_panics_for_a_missing_state() {
+        StateSet::new().with(Config("a")).expect::<Visits>();
+    }
+
+    #[test]
+    fn flat_states_work_through_a_router() {
+        let router = Router::new()
+            .at("/banner", get(banner))
+            .nest("/auth", auth_router())
+            .wrap_by(count_visits) // a middleware with one state
+            .wrap_by(tag) // a middleware with two states
+            .wrap_by(AuditMw) // a middleware type
+            .wrap_by(CatchPanic); // a built-in middleware, and no states at all
+        let states = all_states();
+        router.validate(&states).expect("all states are there");
+
+        compio::runtime::Runtime::new().unwrap().block_on(async {
+            let mut seen = Vec::new();
+            for uri in ["/banner", "/auth/login", "/auth/login", "/auth/who"] {
+                let resp = router.dispatch(&states, request(uri)).await;
+                let tag = resp
+                    .headers()
+                    .get("x-tag")
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+                    .to_owned();
+                let body = resp.into_body().collect().await.unwrap().to_bytes();
+                seen.push((String::from_utf8(body.to_vec()).unwrap(), tag));
+            }
+
+            // The handler of the first request already sees the visit that the middleware counted.
+            assert_eq!(
+                seen[0],
+                ("hello after 1 visit(s)".to_string(), "hello-1".to_string())
+            );
+            assert_eq!(seen[1], ("login #1".to_string(), "hello-2".to_string()));
+            assert_eq!(seen[2], ("login #2".to_string(), "hello-3".to_string()));
+            assert_eq!(seen[3], ("2 login(s)".to_string(), "hello-4".to_string()));
+            assert_eq!(states.expect::<Audit>().0.get(), 40);
+        });
+    }
+
+    #[test]
+    fn modules_can_be_merged_and_nested_without_any_state_type() {
+        let router = Router::new()
+            .merge(Router::new().at("/banner", get(banner)))
+            .nest("/a", auth_router())
+            .nest("/b", auth_router()); // the same module twice, under two prefixes
+        router.validate(&all_states()).unwrap();
+    }
+
+    #[test]
+    fn validate_reports_everything_that_is_missing() {
+        async fn fallback(_cfg: &Config) -> &'static str {
+            "not found"
         }
 
-        assert_eq!(bodies[0], "home #1 | visits 1 | audit 10");
-        assert_eq!(bodies[1], "login #1");
-        assert_eq!(bodies[2], "login #2");
-        assert_eq!(bodies[3], "2 login(s)");
-        assert_eq!(bodies[4], "home #2 | visits 5 | audit 50");
-    });
-}
+        let router = Router::new()
+            .at("/banner", get(banner)) // needs Config and Visits
+            .nest("/auth", auth_router()) // needs Auth, on two routes
+            .catch(fallback) // needs Config
+            .wrap_by(AuditMw) // needs Audit, shared by every route
+            .wrap_by(count_visits); // needs Visits
 
-#[cfg(feature = "derive")]
-#[test]
-fn derive_state_handles_tuple_structs_and_skipped_fields() {
-    use crate::Has;
+        // Only `Auth` is there.
+        let states = StateSet::new().with(Auth(Cell::new(0)));
+        let message = router.validate(&states).unwrap_err();
 
-    struct A;
-    struct B;
-    struct C;
+        for expected in [
+            "handler `",
+            "banner",
+            "fallback",
+            "needs the state `",
+            "Config",
+            "Visits",
+            "Audit",
+            "middleware `",
+            "AuditMw",
+            "count_visits",
+            "the states of this worker are: [",
+            "Auth]",
+        ] {
+            assert!(
+                message.contains(expected),
+                "`{expected}` is missing from:\n{message}"
+            );
+        }
+        // `Auth` is there, so no handler is reported for it.
+        assert!(!message.contains("`login` needs"), "{message}");
+        // A middleware that wraps many routes is reported once.
+        assert_eq!(message.matches("AuditMw").count(), 1, "{message}");
 
-    #[derive(crate::State)]
-    struct Pair(A, B);
-
-    #[derive(crate::State)]
-    struct Named {
-        a: A,
-        #[state(skip)]
-        _b: B,
-        c: C,
+        // With every state present there is nothing to report.
+        router.validate(&all_states()).unwrap();
     }
-
-    fn has<S: Has<T>, T>() {}
-    has::<Pair, A>();
-    has::<Pair, B>();
-    has::<Named, A>();
-    has::<Named, C>();
 }
