@@ -1313,7 +1313,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "spawn-background-job"
+name = "spawn-job"
 version = "0.0.0"
 dependencies = [
  "compio",
