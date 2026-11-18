@@ -3,7 +3,7 @@ use http::{HeaderValue, StatusCode};
 use crate::{Chain, Request, Response, Router, get, post};
 
 #[test]
-#[should_panic(expected = "Overlapping route. Cannot add two endpoints that both handle `GET`")]
+#[should_panic(expected = "Overlapping route. Cannot add two handlers that both handle `GET`")]
 fn merge_test1() {
     let app5 = Router::new().at("/hi", get(hello));
     let app6 = Router::new().at("/hi", get(hi));
@@ -61,7 +61,7 @@ fn nest_route_ok() {
 }
 
 #[test]
-fn endpoint_forms_ok() {
+fn handler_forms_ok() {
     struct Auth;
     struct Config;
 
@@ -102,7 +102,7 @@ mod states {
         CatchPanic, Chain, Middleware, Request, Response, Router, StateSet,
         body::Body,
         get,
-        handler::ResponseFuture,
+        response::ResponseFuture,
         request::{Extensions, Parts},
         state::StateMetadata,
     };

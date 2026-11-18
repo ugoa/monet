@@ -12,7 +12,7 @@ use http::{
 use httpdate::HttpDate;
 use percent_encoding::percent_decode;
 
-use crate::{Endpoint, IntoResponse, Request, Response, handler::ResponseFuture, state::StateSet};
+use crate::{Handler, IntoResponse, Request, Response, ResponseFuture, state::StateSet};
 
 // default capacity 64KiB
 const DEFAULT_CAPACITY: usize = 65536;
@@ -43,7 +43,7 @@ impl ServeDir {
     }
 }
 
-impl Endpoint for ServeDir {
+impl Handler for ServeDir {
     fn call<'a>(&'a self, _states: &'a StateSet, req: Request) -> ResponseFuture<'a> {
         Box::pin(async move {
             if req.method() != Method::GET && req.method() != Method::HEAD {

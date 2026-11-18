@@ -1,5 +1,5 @@
-//! curl -i 0.0.0.0:9527/order            # stdout: GET /order, outer >, inner >, endpoint, inner <, outer <
-//! curl -i 0.0.0.0:9527/order/skipped    # stdout: GET /order/skipped, endpoint
+//! curl -i 0.0.0.0:9527/order            # stdout: GET /order, outer >, inner >, handler, inner <, outer <
+//! curl -i 0.0.0.0:9527/order/skipped    # stdout: GET /order/skipped, handler
 //!
 //! curl 0.0.0.0:9527/private             # 401
 //! curl -H 'token: secret' 0.0.0.0:9527/private
@@ -11,8 +11,8 @@ use std::cell::{Cell, RefCell};
 
 use http::{HeaderValue, StatusCode};
 use monet::{
-    CatchPanic, Chain, IntoResponse, Middleware, Request, Response, Router, StateSet, get,
-    handler::ResponseFuture, state::StateMetadata,
+    CatchPanic, Chain, IntoResponse, Middleware, Request, Response, ResponseFuture, Router,
+    StateSet, get, state::StateMetadata,
 };
 
 async fn log(req: Request, chain: Chain<'_>) -> Response {
@@ -22,9 +22,9 @@ async fn log(req: Request, chain: Chain<'_>) -> Response {
 
 // ---- order ----
 
-async fn endpoint(_req: Request) -> &'static str {
-    println!("endpoint");
-    "endpoint"
+async fn handler(_req: Request) -> &'static str {
+    println!("handler");
+    "handler"
 }
 
 async fn inner(req: Request, chain: Chain<'_>) -> Response {
@@ -45,10 +45,10 @@ async fn outer(req: Request, chain: Chain<'_>) -> Response {
 
 fn order() -> Router {
     Router::new()
-        .at("/order", get(endpoint))
+        .at("/order", get(handler))
         .wrap_by(inner)
         .wrap_by(outer)
-        .at("/order/skipped", get(endpoint))
+        .at("/order/skipped", get(handler))
 }
 
 // ---- with states, and as a type ----

@@ -3,7 +3,7 @@ use std::panic::AssertUnwindSafe;
 use futures_util::FutureExt;
 use http::StatusCode;
 
-use crate::{Chain, IntoResponse, Middleware, Request, handler::ResponseFuture, state::StateSet};
+use crate::{Chain, IntoResponse, Middleware, Request, ResponseFuture, state::StateSet};
 
 #[derive(Default, Debug, Clone)]
 pub struct CatchPanic;

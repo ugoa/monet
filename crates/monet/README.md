@@ -62,7 +62,7 @@ fn main() {
 - Chain methods on a single route: `get(a).post(b).any(c)`.
 - `Router::nest(prefix, router)` — mount a sub-router under a prefix.
 - `Router::merge(other)` — merge two routers (panics on conflicting method handlers).
-- `Router::catch(endpoint)` — global fallback for unmatched paths. Without one, a request to an
+- `Router::catch(handler)` — global fallback for unmatched paths. Without one, a request to an
   unregistered path currently panics instead of returning a 404.
 - `Router::serve_dir(path, dir)` — static file serving (see below).
 - Path syntax supports named params, wildcards, and nesting:
@@ -234,7 +234,7 @@ bottom-up via `wrap_by`:
 
 ```rust
 Router::new()
-    .at("/", get(endpoint))
+    .at("/", get(handler))
     .wrap_by(inner)   // runs first
     .wrap_by(outer)   // wraps inner
     .wrap_by(outmost) // wraps outer
@@ -341,10 +341,10 @@ The [`examples`](https://github.com/ugoa/monet/tree/main/examples) folder has on
 
 | Topic | Package | What it shows |
 | --- | --- | --- |
-| Endpoints | `define-handler` | `async fn`s with 0, 1 or more states, closures, and a type that implements `Endpoint` |
+| Handlers | `define-handler` | `async fn`s with 0, 1 or more states, closures, and a type that implements `Handler` |
 | Middleware | `define-middleware` | The order of `wrap_by` layers, middlewares with states, a type that implements `Middleware`, and `CatchPanic` |
 | State | `manage-state` | One state built with `.await`, several independent states, data shared by all workers, and modules that bring their own `StateSet` |
-| Background jobs | `spawn-background-job` | Startup jobs with `Server::spawn`, and `monet::spawn` from a handler |
+| Background jobs | `spawn-job` | Startup jobs with `Server::spawn`, and `monet::spawn` from a handler |
 | Router | `define-router` | `at`, per-method handlers, `any`, `nest`, `merge`, wildcards, `serve_dir`, and `catch` |
 | Request | `parse-request` | Path, query, headers, form, JSON and raw body extractors, and request extensions |
 | Response | `return-response` | The built-in `IntoResponse` types, `Result`, and a hand-built `http::Response` |
@@ -361,19 +361,20 @@ Each example lists the `curl` commands to try at the top of its `src/main.rs`.
 
 ```
 crates/
-  monet/          # the framework
+  monet/            # the framework
     src/
-      server.rs   # Server builder, workers, core affinity, event loop, background jobs
-      router.rs   # routing, nesting, merging, middleware chains
-      state.rs    # `StateSet`: the worker's states, found by type
-      request.rs  # request parts, extractors, request extensions
-      response.rs # IntoResponse implementations
-      handler/    # Endpoint/Middleware traits + built-in impls
-      listener.rs # Listener trait and hyper stream adapter
-      error.rs    # error types and status-code mapping
-  monet-macros/   # experimental proc-macros (currently disabled)
+      server.rs     # Server builder, workers, core affinity, event loop, background jobs
+      router.rs     # routing, nesting, merging, middleware chains
+      state.rs      # `StateSet`: the worker's states, found by type
+      request.rs    # request parts, extractors, request extensions
+      response.rs   # IntoResponse implementations
+      handler.rs    # `Handler` trait, `async fn` handlers, `ServeDir`
+      middleware.rs # `Middleware` trait, `async fn` middlewares, `CatchPanic`, `StripPrefix`
+      listener.rs   # Listener trait and hyper stream adapter
+      error.rs      # error types and status-code mapping
+  monet-macros/     # experimental proc-macros (currently disabled)
 examples/
-  <topic>/        # one runnable package per topic: Cargo.toml + src/main.rs
+  <topic>/          # one runnable package per topic: Cargo.toml + src/main.rs
 ```
 
 ## Status

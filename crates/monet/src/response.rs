@@ -1,4 +1,4 @@
-use std::borrow::Cow;
+use std::{borrow::Cow, pin::Pin};
 
 use bytes::{BufMut, Bytes, BytesMut};
 use http::{HeaderMap, HeaderValue, Response as HttpResponse, StatusCode, header::CONTENT_TYPE};
@@ -7,6 +7,10 @@ use serde::Serialize;
 use crate::{BoxError, Form, Json, body::Body, types::Html};
 
 pub type Response<T = Body> = HttpResponse<T>;
+
+/// A boxed, non-`Send` response future that may borrow from the handler or middleware and the
+/// worker's states.
+pub type ResponseFuture<'a> = Pin<Box<dyn Future<Output = Response> + 'a>>;
 
 pub trait IntoResponse {
     #[must_use]

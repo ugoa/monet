@@ -15,19 +15,17 @@ use http::Method;
 
 use crate::{
     NEVER_FAIL, ServeDir,
-    handler::{
-        Endpoint, IntoEndpoint, IntoMiddleware, Middleware, ResponseFuture,
-        middleware::strip_prefix::StripPrefix,
-    },
+    handler::{Handler, IntoHandler},
+    middleware::{IntoMiddleware, Middleware, strip_prefix::StripPrefix},
     request::Request,
-    response::Response,
+    response::{Response, ResponseFuture},
     router::url::{NEST_TAIL_PARAM, insert_matched_params},
     state::{StateMetadata, StateSet},
 };
 
 type RouteId = usize;
 
-/// Routes requests to endpoints.
+/// Routes requests to handlers.
 ///
 /// Handlers and middlewares get the states they ask for (`&T`) from the worker's [`StateSet`]. The
 /// router knows what each of them needs, so the server checks it all at startup, before it serves.
@@ -37,7 +35,7 @@ pub struct Router {
     matcher: matchit::Router<RouteId>,
     id_to_path: HashMap<RouteId, Rc<str>>,
     routes: Vec<Route>,
-    fallback: Option<Rc<dyn Endpoint>>,
+    fallback: Option<Rc<dyn Handler>>,
 }
 
 #[derive(Debug)]
@@ -49,7 +47,7 @@ pub enum Route {
 #[derive(Debug, Default)]
 pub struct MethodRoute {
     pub map: HashMap<Method, Layers>,
-    pub fallback: Option<Rc<dyn Endpoint>>,
+    pub fallback: Option<Rc<dyn Handler>>,
 }
 
 #[derive(Debug)]
@@ -64,11 +62,11 @@ impl Clone for Layers {
 
 #[derive(Debug)]
 pub struct SharedLayers {
-    pub endpoint: Rc<dyn Endpoint>,
+    pub handler: Rc<dyn Handler>,
     pub middlewares: Vec<Rc<dyn Middleware>>,
 }
 
-/// The remaining middlewares + endpoint of a request.
+/// The remaining middlewares + handler of a request.
 ///
 /// It carries the worker's [`StateSet`], so `chain.next(req)` forwards them to the next layer.
 pub struct Chain<'a> {
@@ -85,51 +83,51 @@ impl std::fmt::Debug for Chain<'_> {
     }
 }
 
-pub fn get<M>(endpoint: impl IntoEndpoint<M>) -> Route {
-    on(endpoint, Method::GET)
+pub fn get<M>(handler: impl IntoHandler<M>) -> Route {
+    on(handler, Method::GET)
 }
 
-pub fn post<M>(endpoint: impl IntoEndpoint<M>) -> Route {
-    on(endpoint, Method::POST)
+pub fn post<M>(handler: impl IntoHandler<M>) -> Route {
+    on(handler, Method::POST)
 }
 
-pub fn connect<M>(endpoint: impl IntoEndpoint<M>) -> Route {
-    on(endpoint, Method::CONNECT)
+pub fn connect<M>(handler: impl IntoHandler<M>) -> Route {
+    on(handler, Method::CONNECT)
 }
 
-pub fn head<M>(endpoint: impl IntoEndpoint<M>) -> Route {
-    on(endpoint, Method::HEAD)
+pub fn head<M>(handler: impl IntoHandler<M>) -> Route {
+    on(handler, Method::HEAD)
 }
 
-pub fn put<M>(endpoint: impl IntoEndpoint<M>) -> Route {
-    on(endpoint, Method::PUT)
+pub fn put<M>(handler: impl IntoHandler<M>) -> Route {
+    on(handler, Method::PUT)
 }
 
-pub fn patch<M>(endpoint: impl IntoEndpoint<M>) -> Route {
-    on(endpoint, Method::PATCH)
+pub fn patch<M>(handler: impl IntoHandler<M>) -> Route {
+    on(handler, Method::PATCH)
 }
 
-pub fn delete<M>(endpoint: impl IntoEndpoint<M>) -> Route {
-    on(endpoint, Method::DELETE)
+pub fn delete<M>(handler: impl IntoHandler<M>) -> Route {
+    on(handler, Method::DELETE)
 }
 
-pub fn trace<M>(endpoint: impl IntoEndpoint<M>) -> Route {
-    on(endpoint, Method::TRACE)
+pub fn trace<M>(handler: impl IntoHandler<M>) -> Route {
+    on(handler, Method::TRACE)
 }
 
-pub fn options<M>(endpoint: impl IntoEndpoint<M>) -> Route {
-    on(endpoint, Method::OPTIONS)
+pub fn options<M>(handler: impl IntoHandler<M>) -> Route {
+    on(handler, Method::OPTIONS)
 }
 
-pub fn any<M>(endpoint: impl IntoEndpoint<M>) -> Route {
+pub fn any<M>(handler: impl IntoHandler<M>) -> Route {
     let mut mr = MethodRoute::new();
-    mr.fallback(endpoint);
+    mr.fallback(handler);
     Route::MethodRoute(mr)
 }
 
-fn on<M>(endpoint: impl IntoEndpoint<M>, method: Method) -> Route {
+fn on<M>(handler: impl IntoHandler<M>, method: Method) -> Route {
     let mut mr = MethodRoute::new();
-    mr.register(endpoint.into_endpoint(), method);
+    mr.register(handler.into_handler(), method);
 
     Route::MethodRoute(mr)
 }
@@ -258,8 +256,8 @@ impl Router {
         self
     }
 
-    pub fn catch<M>(mut self, endpoint: impl IntoEndpoint<M>) -> Self {
-        self.fallback = Some(Rc::new(endpoint.into_endpoint()));
+    pub fn catch<M>(mut self, handler: impl IntoHandler<M>) -> Self {
+        self.fallback = Some(Rc::new(handler.into_handler()));
         self
     }
 
@@ -283,15 +281,15 @@ impl Router {
         // Without repeats: a middleware is shared by many routes.
         let mut problems: Vec<(String, &'static str)> = Vec::new();
 
-        let check_endpoint = |problems: &mut Vec<(String, &'static str)>,
-                              endpoint: &Rc<dyn Endpoint>| {
+        let check_handler = |problems: &mut Vec<(String, &'static str)>,
+                              handler: &Rc<dyn Handler>| {
             let mut needs = Vec::new();
-            endpoint.need(&mut needs);
-            record(problems, states, "handler", endpoint.name(), needs);
+            handler.need(&mut needs);
+            record(problems, states, "handler", handler.name(), needs);
         };
 
         if let Some(fallback) = &self.fallback {
-            check_endpoint(&mut problems, fallback);
+            check_handler(&mut problems, fallback);
         }
         for route in &self.routes {
             let mut layers_of_route: Vec<&Layers> = Vec::new();
@@ -299,14 +297,14 @@ impl Router {
                 Route::Service(layers) => layers_of_route.push(layers),
                 Route::MethodRoute(mr) => {
                     if let Some(fallback) = &mr.fallback {
-                        check_endpoint(&mut problems, fallback);
+                        check_handler(&mut problems, fallback);
                     }
                     layers_of_route.extend(mr.map.values());
                 }
             }
             for layers in layers_of_route {
                 let shared = layers.0.borrow();
-                check_endpoint(&mut problems, &shared.endpoint);
+                check_handler(&mut problems, &shared.handler);
                 for middleware in &shared.middlewares {
                     let mut needs = Vec::new();
                     middleware.need(&mut needs);
@@ -334,9 +332,9 @@ impl Router {
 }
 
 impl Layers {
-    pub(crate) fn new(endpoint: impl Endpoint) -> Self {
+    pub(crate) fn new(handler: impl Handler) -> Self {
         Layers(Rc::new(RefCell::new(SharedLayers {
-            endpoint: Rc::new(endpoint),
+            handler: Rc::new(handler),
             middlewares: Default::default(),
         })))
     }
@@ -355,7 +353,7 @@ impl<'a> Chain<'a> {
         }
     }
 
-    /// Run the rest of the chain: the next middleware, or the endpoint if none are left.
+    /// Run the rest of the chain: the next middleware, or the handler if none are left.
     pub async fn next(mut self, req: Request) -> Response {
         let states = self.states;
 
@@ -364,47 +362,47 @@ impl<'a> Chain<'a> {
             let mw: Rc<dyn Middleware> = self.layers.borrow().middlewares[self.cursor].clone();
             mw.transform(states, req, self).await
         } else {
-            let endpoint: Rc<dyn Endpoint> = self.layers.borrow().endpoint.clone();
-            endpoint.call(states, req).await
+            let handler: Rc<dyn Handler> = self.layers.borrow().handler.clone();
+            handler.call(states, req).await
         }
     }
 }
 
 impl Route {
-    pub fn head<M>(self, endpoint: impl IntoEndpoint<M>) -> Self {
-        self.register(endpoint, Method::HEAD)
+    pub fn head<M>(self, handler: impl IntoHandler<M>) -> Self {
+        self.register(handler, Method::HEAD)
     }
 
-    pub fn get<M>(self, endpoint: impl IntoEndpoint<M>) -> Self {
-        self.register(endpoint, Method::GET)
+    pub fn get<M>(self, handler: impl IntoHandler<M>) -> Self {
+        self.register(handler, Method::GET)
     }
 
-    pub fn post<M>(self, endpoint: impl IntoEndpoint<M>) -> Self {
-        self.register(endpoint, Method::POST)
+    pub fn post<M>(self, handler: impl IntoHandler<M>) -> Self {
+        self.register(handler, Method::POST)
     }
 
-    pub fn put<M>(self, endpoint: impl IntoEndpoint<M>) -> Self {
-        self.register(endpoint, Method::PUT)
+    pub fn put<M>(self, handler: impl IntoHandler<M>) -> Self {
+        self.register(handler, Method::PUT)
     }
 
-    pub fn patch<M>(self, endpoint: impl IntoEndpoint<M>) -> Self {
-        self.register(endpoint, Method::PATCH)
+    pub fn patch<M>(self, handler: impl IntoHandler<M>) -> Self {
+        self.register(handler, Method::PATCH)
     }
 
-    pub fn delete<M>(self, endpoint: impl IntoEndpoint<M>) -> Self {
-        self.register(endpoint, Method::DELETE)
+    pub fn delete<M>(self, handler: impl IntoHandler<M>) -> Self {
+        self.register(handler, Method::DELETE)
     }
 
-    pub fn connect<M>(self, endpoint: impl IntoEndpoint<M>) -> Self {
-        self.register(endpoint, Method::CONNECT)
+    pub fn connect<M>(self, handler: impl IntoHandler<M>) -> Self {
+        self.register(handler, Method::CONNECT)
     }
 
-    pub fn options<M>(self, endpoint: impl IntoEndpoint<M>) -> Self {
-        self.register(endpoint, Method::OPTIONS)
+    pub fn options<M>(self, handler: impl IntoHandler<M>) -> Self {
+        self.register(handler, Method::OPTIONS)
     }
 
-    pub fn trace<M>(self, endpoint: impl IntoEndpoint<M>) -> Self {
-        self.register(endpoint, Method::TRACE)
+    pub fn trace<M>(self, handler: impl IntoHandler<M>) -> Self {
+        self.register(handler, Method::TRACE)
     }
 
     pub fn merge(&mut self, other: Route) {
@@ -422,23 +420,23 @@ impl Route {
                 match this.map.entry(method.clone()) {
                     Entry::Vacant(e) => e.insert(chain.clone()),
                     Entry::Occupied(_) => {
-                        panic!("Overlapping route. Cannot add two endpoints that both handle `{method}`")
+                        panic!("Overlapping route. Cannot add two handlers that both handle `{method}`")
                     }
                 };
             });
         }
     }
 
-    pub fn register<M>(mut self, endpoint: impl IntoEndpoint<M>, method: Method) -> Self {
+    pub fn register<M>(mut self, handler: impl IntoHandler<M>, method: Method) -> Self {
         if let Route::MethodRoute(ref mut mr) = self {
-            mr.register(endpoint.into_endpoint(), method);
+            mr.register(handler.into_handler(), method);
         }
         self
     }
 
-    pub fn any<M>(mut self, endpoint: impl IntoEndpoint<M>) -> Self {
+    pub fn any<M>(mut self, handler: impl IntoHandler<M>) -> Self {
         if let Route::MethodRoute(ref mut mr) = self {
-            mr.fallback = Some(Rc::new(endpoint.into_endpoint()));
+            mr.fallback = Some(Rc::new(handler.into_handler()));
         }
         self
     }
@@ -449,13 +447,13 @@ impl MethodRoute {
         Default::default()
     }
 
-    pub fn fallback<M>(&mut self, endpoint: impl IntoEndpoint<M>) {
-        self.fallback = Some(Rc::new(endpoint.into_endpoint()));
+    pub fn fallback<M>(&mut self, handler: impl IntoHandler<M>) {
+        self.fallback = Some(Rc::new(handler.into_handler()));
     }
 
-    fn register(&mut self, endpoint: impl Endpoint, method: Method) {
+    fn register(&mut self, handler: impl Handler, method: Method) {
         match self.map.entry(method.clone()) {
-            Entry::Vacant(e) => e.insert(Layers::new(endpoint)),
+            Entry::Vacant(e) => e.insert(Layers::new(handler)),
             Entry::Occupied(_) => {
                 panic!(
                     "Overlapping method route. Cannot add two methods that both handle `{method}`"

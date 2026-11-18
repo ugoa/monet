@@ -6,9 +6,7 @@
 //! curl 0.0.0.0:9527/closure-with-state
 //! curl 0.0.0.0:9527/custom
 
-use monet::{
-    Endpoint, IntoResponse, Request, Router, StateSet, get, handler::ResponseFuture,
-};
+use monet::{Handler, IntoResponse, Request, ResponseFuture, Router, StateSet, get};
 
 struct Config {
     name: &'static str,
@@ -34,7 +32,7 @@ async fn with_states(_req: Request, greeting: &Greeting, config: &Config) -> Str
 
 struct Version(&'static str);
 
-impl Endpoint for Version {
+impl Handler for Version {
     fn call<'a>(&'a self, _states: &'a StateSet, _req: Request) -> ResponseFuture<'a> {
         Box::pin(async move { format!("version {}", self.0).into_response() })
     }

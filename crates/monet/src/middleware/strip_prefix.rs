@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use http::Uri;
 
-use crate::{Chain, Middleware, Request, handler::ResponseFuture, state::StateSet};
+use crate::{Chain, Middleware, Request, ResponseFuture, state::StateSet};
 
 pub struct StripPrefix(pub Arc<String>);
 

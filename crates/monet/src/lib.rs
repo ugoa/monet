@@ -4,6 +4,7 @@ pub mod handler;
 pub mod job;
 pub mod listener;
 pub mod logging;
+pub mod middleware;
 pub mod request;
 pub mod response;
 pub mod router;
@@ -13,12 +14,11 @@ pub mod types;
 
 pub use crate::{
     error::{BodyError, BoxError, Error},
-    handler::{
-        Endpoint, Middleware, endpoint::serve_dir::ServeDir, middleware::catch_panic::CatchPanic,
-    },
+    handler::{Handler, serve_dir::ServeDir},
     job::spawn,
+    middleware::{Middleware, catch_panic::CatchPanic},
     request::Request,
-    response::{IntoResponse, Response},
+    response::{IntoResponse, Response, ResponseFuture},
     router::{Chain, Router, get, post},
     server::{IntoApp, ListenAddr, Server, Unbound},
     state::StateSet,
