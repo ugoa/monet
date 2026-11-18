@@ -61,6 +61,3 @@ matched-path = []
 
 [lints]
 workspace = true
-
-[dev-dependencies]
-jiff = "0.2.23"

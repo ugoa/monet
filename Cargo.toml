@@ -2,7 +2,7 @@
 resolver = "3"
 members = [
   "crates/monet",
-  # "crates/monet-macros",
+  "examples/*",
 ]
 
 [workspace.package]
@@ -15,6 +15,13 @@ authors = [
 [workspace.dependencies]
 monet = { path = "crates/monet" }
 # monet-macros = { path = "crates/monet-macros" }
+
+# Used by the examples
+bytes = "1.11.1"
+compio = { version = "0.19.1", features = ["time"] }
+http = "1.4.0"
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.149"
 
 [workspace.lints.clippy]
 macro_use_imports = "warn"

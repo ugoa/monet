@@ -1,0 +1,12 @@
+[package]
+name = "spawn-background-job"
+version = "0.0.0"
+edition = { workspace = true }
+publish = false
+
+[dependencies]
+monet = { workspace = true }
+compio = { workspace = true }
+
+[lints]
+workspace = true

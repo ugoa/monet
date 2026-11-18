@@ -337,36 +337,25 @@ filter and overridable through the `RUST_LOG` environment variable.
 
 ## Examples
 
-The [`crates/monet/examples`](crates/monet/examples) directory contains runnable examples:
+The [`examples`](https://github.com/ugoa/monet/tree/main/examples) folder has one workspace package per topic, each a single server:
 
-| Example | What it shows |
-| --- | --- |
-| `hello-world` | Minimal multi-core server |
-| `simple-middleware` | Before/after middleware and response mutation |
-| `with-state` | Per-worker application state: one struct, added to the `StateSet` and borrowed as `&AppState` |
-| `multiple-states` | Several independent states, found by type: a handler with three states, and a middleware |
-| `shared-state` | Read/write data shared by all workers (`Arc` + `RwLock`), mixed with worker-local data |
-| `plugin-state` | Middleware from plugins that keep data in their own state type, found by type |
-| `nested-route-with-state` | A module (a plain function) with its own state, mounted with `nest` |
-| `merge-route-with-state` | Modules with their own routers and states, combined with `Router::merge` and `StateSet::merge` |
-| `nested-route`, `nested-route-2` | Nesting routers and nested path params |
-| `merge-route` | Merging independent routers |
-| `wildcard-route` | Catch-all and matched-path reporting |
-| `fallback` | Per-method and global fallbacks |
-| `parse-path`, `parse-query`, `parse-form`, `parse-json` | Extractors |
-| `serve-html` | Returning HTML |
-| `serve-static` | Serving a directory |
-| `catch-panic` | Recovering from handler panics |
-| `background-job` | Offloading work with `monet::spawn` |
-| `background-job-with-state` | A background job that borrows two states, via `monet::spawn` |
-| `startup-job` | The whole picture: states, a router, a startup job on one worker (`Server::spawn`), and a job from a handler |
+| Topic | Package | What it shows |
+| --- | --- | --- |
+| Endpoints | `define-handler` | `async fn`s with 0, 1 or more states, closures, and a type that implements `Endpoint` |
+| Middleware | `define-middleware` | The order of `wrap_by` layers, middlewares with states, a type that implements `Middleware`, and `CatchPanic` |
+| State | `manage-state` | One state built with `.await`, several independent states, data shared by all workers, and modules that bring their own `StateSet` |
+| Background jobs | `spawn-background-job` | Startup jobs with `Server::spawn`, and `monet::spawn` from a handler |
+| Router | `define-router` | `at`, per-method handlers, `any`, `nest`, `merge`, wildcards, `serve_dir`, and `catch` |
+| Request | `parse-request` | Path, query, headers, form, JSON and raw body extractors, and request extensions |
+| Response | `return-response` | The built-in `IntoResponse` types, `Result`, and a hand-built `http::Response` |
 
 Run one with:
 
 ```sh
-cargo run --example hello-world
-cargo run --example serve-static   # run from the project root
+cargo run -p define-router
 ```
+
+Each example lists the `curl` commands to try at the top of its `src/main.rs`.
 
 ## Project layout
 
@@ -383,6 +372,8 @@ crates/
       listener.rs # Listener trait and hyper stream adapter
       error.rs    # error types and status-code mapping
   monet-macros/   # experimental proc-macros (currently disabled)
+examples/
+  <topic>/        # one runnable package per topic: Cargo.toml + src/main.rs
 ```
 
 ## Status
