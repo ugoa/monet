@@ -22,7 +22,7 @@ use crate::{
     request::Request,
     response::Response,
     router::url::{NEST_TAIL_PARAM, insert_matched_params},
-    state::{Need, StateSet},
+    state::{StateMetadata, StateSet},
 };
 
 type RouteId = usize;
@@ -483,7 +483,7 @@ fn record(
     states: &StateSet,
     kind: &str,
     name: &str,
-    needs: Vec<Need>,
+    needs: Vec<StateMetadata>,
 ) {
     for need in needs {
         if !states.contains_id(need.id) {

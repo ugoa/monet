@@ -27,7 +27,7 @@ use crate::{
     listener::{HyperStream, Listener, any_addrs},
     logging::try_enable_tracing,
     router::report_missing,
-    state::{Need, StateSet},
+    state::{StateMetadata, StateSet},
 };
 
 /// A running background job. It runs on the worker thread, and may borrow the worker's states.
@@ -55,7 +55,7 @@ thread_local! {
 
     /// The states needed by the startup jobs of the server, which are queued while the factory
     /// of the worker runs.
-    static STARTUP_NEEDS: RefCell<Vec<Need>> = const { RefCell::new(Vec::new()) };
+    static STARTUP_NEEDS: RefCell<Vec<StateMetadata>> = const { RefCell::new(Vec::new()) };
 }
 
 /// The worker is about to run its factory.
@@ -91,7 +91,7 @@ fn queue_job(job: Job) {
 #[doc(hidden)]
 pub struct PendingJob {
     run: Job,
-    needs: Vec<Need>,
+    needs: Vec<StateMetadata>,
 }
 
 /// Marker: a plain future, `async { .. }`.
@@ -153,7 +153,7 @@ macro_rules! job_forms {
                     run: Box::new(move |states: &StateSet| {
                         Box::pin(async move { self($(states.expect::<$a>()),+).await })
                     }),
-                    needs: vec![$(Need::of::<$a>()),+],
+                    needs: vec![$(StateMetadata::of::<$a>()),+],
                 }
             }
         }

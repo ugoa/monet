@@ -49,7 +49,9 @@ mod visit_counter {
 mod audit_log {
     use std::cell::RefCell;
 
-    use monet::{Chain, Middleware, Request, StateSet, handler::ResponseFuture, state::Need};
+    use monet::{
+        Chain, Middleware, Request, StateSet, handler::ResponseFuture, state::StateMetadata,
+    };
 
     #[derive(Default)]
     pub struct AuditState {
@@ -83,8 +85,8 @@ mod audit_log {
         }
 
         // The state that `transform` looks up. The server checks it before it starts.
-        fn need(&self, out: &mut Vec<Need>) {
-            out.push(Need::of::<AuditState>());
+        fn need(&self, out: &mut Vec<StateMetadata>) {
+            out.push(StateMetadata::of::<AuditState>());
         }
     }
 }

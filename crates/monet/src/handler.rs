@@ -7,7 +7,7 @@ use crate::{
     request::Request,
     response::{IntoResponse, Response},
     router::Chain,
-    state::{Need, StateSet},
+    state::{StateMetadata, StateSet},
 };
 
 /// A boxed, non-`Send` response future borrowing from the handler and the worker's states.
@@ -31,7 +31,7 @@ pub trait Middleware: 'static {
     /// The server checks them before it starts, so that a missing state is reported at startup
     /// and not when a request arrives. Middlewares that are `async fn`s report this
     /// automatically; a middleware type that looks up states itself should list them here.
-    fn need(&self, _out: &mut Vec<Need>) {}
+    fn need(&self, _out: &mut Vec<StateMetadata>) {}
 
     fn name(&self) -> &str {
         type_name::<Self>()
@@ -49,7 +49,7 @@ pub trait Endpoint: 'static {
     fn call<'a>(&'a self, states: &'a StateSet, req: Request) -> ResponseFuture<'a>;
 
     /// The states that this endpoint looks up. See [`Middleware::need`].
-    fn need(&self, _out: &mut Vec<Need>) {}
+    fn need(&self, _out: &mut Vec<StateMetadata>) {}
 
     fn name(&self) -> &str {
         type_name::<Self>()
@@ -240,8 +240,8 @@ macro_rules! state_forms {
                 })
             }
 
-            fn need(&self, out: &mut Vec<Need>) {
-                $(out.push(Need::of::<$s>());)+
+            fn need(&self, out: &mut Vec<StateMetadata>) {
+                $(out.push(StateMetadata::of::<$s>());)+
             }
 
             fn name(&self) -> &str {
@@ -279,8 +279,8 @@ macro_rules! state_forms {
                 })
             }
 
-            fn need(&self, out: &mut Vec<Need>) {
-                $(out.push(Need::of::<$s>());)+
+            fn need(&self, out: &mut Vec<StateMetadata>) {
+                $(out.push(StateMetadata::of::<$s>());)+
             }
 
             fn name(&self) -> &str {

@@ -147,12 +147,12 @@ impl std::fmt::Debug for StateSet {
 
 /// A state that a handler or middleware needs. The server checks all of them at startup.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Need {
+pub struct StateMetadata {
     pub(crate) id: TypeId,
     pub(crate) name: &'static str,
 }
 
-impl Need {
+impl StateMetadata {
     pub fn of<T: 'static>() -> Self {
         Self {
             id: TypeId::of::<T>(),

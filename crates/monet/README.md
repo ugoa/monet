@@ -258,7 +258,7 @@ impl Middleware for Audit {
         let audit = states.expect::<AuditState>();
         ..
     }
-    fn need(&self, out: &mut Vec<Need>) { out.push(Need::of::<AuditState>()); }   // checked at startup
+    fn need(&self, out: &mut Vec<StateMetadata>) { out.push(StateMetadata::of::<AuditState>()); }   // checked at startup
 }
 ```
 

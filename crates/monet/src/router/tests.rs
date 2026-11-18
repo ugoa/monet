@@ -104,7 +104,7 @@ mod states {
         get,
         handler::ResponseFuture,
         request::{Extensions, Parts},
-        state::Need,
+        state::StateMetadata,
     };
 
     struct Auth(Cell<u32>);
@@ -153,8 +153,8 @@ mod states {
             })
         }
 
-        fn need(&self, out: &mut Vec<Need>) {
-            out.push(Need::of::<Audit>());
+        fn need(&self, out: &mut Vec<StateMetadata>) {
+            out.push(StateMetadata::of::<Audit>());
         }
     }
 
