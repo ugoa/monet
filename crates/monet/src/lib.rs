@@ -1,6 +1,7 @@
 pub mod body;
 pub mod error;
 pub mod handler;
+pub mod job;
 pub mod listener;
 pub mod logging;
 pub mod request;
@@ -15,10 +16,11 @@ pub use crate::{
     handler::{
         Endpoint, Middleware, endpoint::serve_dir::ServeDir, middleware::catch_panic::CatchPanic,
     },
+    job::spawn,
     request::Request,
     response::{IntoResponse, Response},
     router::{Chain, Router, get, post},
-    server::{IntoApp, ListenAddr, Server, Unbound, spawn},
+    server::{IntoApp, ListenAddr, Server, Unbound},
     state::StateSet,
     types::{Form, Json, Path},
 };

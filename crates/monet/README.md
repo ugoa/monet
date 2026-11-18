@@ -51,8 +51,8 @@ fn main() {
 - `monet::spawn(job)` — fire-and-forget background jobs that run on the calling worker's runtime
   without blocking request handlers. A job is a future, or an async closure that borrows the states
   that it needs, like a handler does (see [Background jobs](#background-jobs)).
-- `Server::spawn_local(job)` / `Server::spawn(job)` — background jobs that start with the server, on
-  every worker or on one worker (see [Startup jobs](#startup-jobs)).
+- `Server::spawn(job)` — a background job that starts with the server, on one worker (see
+  [Startup jobs](#startup-jobs)).
 
 ### Routing
 
@@ -200,14 +200,10 @@ monet::Server::new(|| {
     (router, states)
 })
 .bind("0.0.0.0:9527")
-.spawn_local(async |db: &Db, cache: &Cache| { /* on every worker: keep this worker's cache fresh */ })
 .spawn(async |db: &Db| { /* once for the whole process: run the migrations */ })
 .run();
 ```
 
-- **`Server::spawn_local(job)` starts the job on every worker.** Each worker has its own states, so each
-  worker runs its own copy of the job with its own states. This suits a per-worker cache or
-  connection.
 - **`Server::spawn(job)` starts the job on one worker only:** the first worker that is ready.
   It runs once for the whole process, with the states of that worker.
 - **When they start.** A startup job starts as soon as the worker's factory returns, so the states
@@ -216,10 +212,8 @@ monet::Server::new(|| {
   serving: it runs in the background, like any other job.
 - **`monet::spawn` stays for jobs that start later,** for example in a handler. It is **not
   allowed in the factory**: it panics there, at startup, with a message that points to
-  `Server::spawn_local` and `Server::spawn`.
-- **The job must be `Clone + Send + Sync`** for `Server::spawn_local`, because the server hands a copy to
-  each worker thread. It can capture an `Arc`, but not an `Rc`. `Server::spawn` only needs
-  `Send`. To use a value that is not `Send` or not `Clone`, put it in a state: a state may be
+  `Server::spawn`.
+- **The job must be `Send`.** To use a value that is not `Send` or not `Clone`, put it in a state: a state may be
   `!Send`, and the job borrows it.
 - Work that must finish before any worker serves can run in `main`, before `Server::run`, or in
   the `async ||` factory itself, before it returns.
@@ -360,7 +354,7 @@ The [`crates/monet/examples`](crates/monet/examples) directory contains runnable
 | `catch-panic` | Recovering from handler panics |
 | `background-job` | Offloading work with `monet::spawn` |
 | `background-job-with-state` | A background job that borrows two states, via `monet::spawn` |
-| `startup-job` | The whole picture: states, a router, startup jobs on every worker (`Server::spawn_local`) and on one worker (`Server::spawn`), and a job from a handler |
+| `startup-job` | The whole picture: states, a router, a startup job on one worker (`Server::spawn`), and a job from a handler |
 
 Run one with:
 
