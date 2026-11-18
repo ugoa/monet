@@ -1,12 +1,12 @@
 use std::net::SocketAddr;
 
-use monet::{CatchPanic, Router, get};
+use monet::{CatchPanic, Request, Router, get};
 
-async fn would_throw() -> String {
+async fn would_throw(_req: Request) -> String {
     panic!("catch me! then continue to accept requests!")
 }
 
-async fn normal() -> String {
+async fn normal(_req: Request) -> String {
     "Normal as usual".to_string()
 }
 

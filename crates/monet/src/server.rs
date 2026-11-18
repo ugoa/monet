@@ -109,7 +109,7 @@ pub struct StatesJob<T>(PhantomData<fn() -> T>);
 #[diagnostic::on_unimplemented(
     message = "`{Self}` can't be used as a background job",
     label = "not a job",
-    note = "a job is a future (`async {{ .. }}`), or an async closure that takes up to four states, each as `&T`: `async |db: &Db, cfg: &Config| {{ .. }}`",
+    note = "a job is a future (`async {{ .. }}`), or an async closure that takes up to 16 states, each as `&T`, in any order: `async |db: &Db, cfg: &Config| {{ .. }}`",
     note = "a state parameter needs its type written out, like `|db: &Db|`"
 )]
 pub trait IntoJob<M>: 'static {
@@ -160,15 +160,32 @@ macro_rules! job_forms {
     };
 }
 
-job_forms!(A);
-job_forms!(A, B);
-job_forms!(A, B, C);
-job_forms!(A, B, C, D);
+job_forms!(S1);
+job_forms!(S1, S2);
+job_forms!(S1, S2, S3);
+job_forms!(S1, S2, S3, S4);
+job_forms!(S1, S2, S3, S4, S5);
+job_forms!(S1, S2, S3, S4, S5, S6);
+job_forms!(S1, S2, S3, S4, S5, S6, S7);
+job_forms!(S1, S2, S3, S4, S5, S6, S7, S8);
+job_forms!(S1, S2, S3, S4, S5, S6, S7, S8, S9);
+job_forms!(S1, S2, S3, S4, S5, S6, S7, S8, S9, S10);
+job_forms!(S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11);
+job_forms!(S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12);
+job_forms!(S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12, S13);
+job_forms!(S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12, S13, S14);
+job_forms!(
+    S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12, S13, S14, S15
+);
+job_forms!(
+    S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12, S13, S14, S15, S16
+);
 
 /// Run a background job on the current worker. It does not block the request handlers.
 ///
 /// A job is written like a handler. It can be a plain future, or an async closure that borrows
-/// the states that it needs, up to four, each as `&T`. Other states are not touched.
+/// the states that it needs, up to 16, each as `&T`, in any order. Other states are not
+/// touched.
 ///
 /// ```ignore
 /// monet::spawn(async { /* needs no state */ });
@@ -946,6 +963,67 @@ mod tests {
             assert_eq!(states.expect::<Counter>().0.get(), 106);
             assert_eq!(states.expect::<Third>().0.get(), 5);
             assert_eq!(states.expect::<Fourth>().0.get(), 12);
+        });
+    }
+
+    macro_rules! sixteen {
+        ($($name:ident),+) => { $(struct $name(Cell<u32>);)+ };
+    }
+    sixteen!(
+        S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12, S13, S14, S15, S16
+    );
+
+    #[test]
+    fn a_job_can_take_sixteen_states_in_any_order() {
+        compio::runtime::Runtime::new().unwrap().block_on(async {
+            let states = StateSet::new()
+                .with(S1(Cell::new(0)))
+                .with(S2(Cell::new(0)))
+                .with(S3(Cell::new(0)))
+                .with(S4(Cell::new(0)))
+                .with(S5(Cell::new(0)))
+                .with(S6(Cell::new(0)))
+                .with(S7(Cell::new(0)))
+                .with(S8(Cell::new(0)))
+                .with(S9(Cell::new(0)))
+                .with(S10(Cell::new(0)))
+                .with(S11(Cell::new(0)))
+                .with(S12(Cell::new(0)))
+                .with(S13(Cell::new(0)))
+                .with(S14(Cell::new(0)))
+                .with(S15(Cell::new(0)))
+                .with(S16(Cell::new(0)));
+            become_worker(&states);
+
+            // The states are listed from the last to the first.
+            spawn(
+                async |s16: &S16,
+                       s15: &S15,
+                       s14: &S14,
+                       s13: &S13,
+                       s12: &S12,
+                       s11: &S11,
+                       s10: &S10,
+                       s9: &S9,
+                       s8: &S8,
+                       s7: &S7,
+                       s6: &S6,
+                       s5: &S5,
+                       s4: &S4,
+                       s3: &S3,
+                       s2: &S2,
+                       s1: &S1| {
+                    s1.0.set(1);
+                    s16.0.set(16);
+                    let _ = (s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15);
+                },
+            );
+
+            let mut jobs = FutureGroup::new();
+            poll_fn(|cx| poll_jobs(cx, &states, &mut jobs)).await;
+
+            assert_eq!(states.expect::<S1>().0.get(), 1);
+            assert_eq!(states.expect::<S16>().0.get(), 16);
         });
     }
 }

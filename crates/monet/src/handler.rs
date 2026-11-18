@@ -65,20 +65,22 @@ impl std::fmt::Debug for dyn Endpoint {
 // ---------------------------------------------------------------------------------------
 // Closure / `async fn` support.
 //
-// Endpoints may take the request, any number of states (up to four, each as `&T`), both, or
-// neither. The request comes first, and then the states in the order that you like:
+// An endpoint takes the request first, and then any number of states (up to 16), each as
+// `&T`, in whatever order you like:
 //
-//     async fn a() -> ..                               // nothing
-//     async fn b(req: Request) -> ..                   // the request
-//     async fn c(auth: &Auth) -> ..                    // a state
-//     async fn d(cfg: &Config, visits: &Visits) -> ..  // two states
-//     async fn e(req: Request, auth: &Auth) -> ..      // the request and a state
+//     async fn a(req: Request) -> ..                                   // the request only
+//     async fn b(req: Request, auth: &Auth) -> ..                      // one state
+//     async fn c(req: Request, cfg: &Config, visits: &Visits) -> ..    // several states
 //
-// Middlewares always take the request (they need it for `chain.next(req)`) and the chain, with
-// the states between them: `(Request, Chain)` or `(Request, &A, .., Chain)`.
+// A middleware takes the request first, the chain second, and then any number of states (up to
+// 16), each as `&T`, in whatever order you like:
 //
-// A state is found by its type in the worker's `StateSet`. The router knows which states each
-// handler needs, so the server can check them all at startup.
+//     async fn m(req: Request, chain: Chain<'_>) -> ..
+//     async fn n(req: Request, chain: Chain<'_>, visits: &Visits) -> ..
+//
+// A state is found by its type in the worker's `StateSet`, so the order of the states in a
+// signature does not matter. The router knows which states each handler needs, so the server can
+// check them all at startup.
 //
 // These forms can't all be blanket-implemented for `Endpoint` directly (the impls would
 // overlap), so registration goes through `IntoEndpoint<M>` / `IntoMiddleware<M>`, where the
@@ -89,22 +91,16 @@ impl std::fmt::Debug for dyn Endpoint {
 /// Marker: a type that implements [`Endpoint`] / [`Middleware`] itself.
 #[doc(hidden)]
 pub struct Custom;
-/// Marker: `async fn()`.
-#[doc(hidden)]
-pub struct NoArgs;
 /// Marker: `async fn(Request)`.
 #[doc(hidden)]
 pub struct RequestOnly;
-/// Marker: `async fn(&A, ..)` with the states `T = (A, ..)`.
-#[doc(hidden)]
-pub struct Parts<T>(PhantomData<fn() -> T>);
 /// Marker: `async fn(Request, &A, ..)` with the states `T = (A, ..)`.
 #[doc(hidden)]
 pub struct RequestParts<T>(PhantomData<fn() -> T>);
 /// Marker: middleware `async fn(Request, Chain)`.
 #[doc(hidden)]
 pub struct Plain;
-/// Marker: middleware `async fn(Request, &A, .., Chain)` with the states `T = (A, ..)`.
+/// Marker: middleware `async fn(Request, Chain, &A, ..)` with the states `T = (A, ..)`.
 #[doc(hidden)]
 pub struct MiddlewareParts<T>(PhantomData<fn() -> T>);
 
@@ -113,8 +109,8 @@ pub struct MiddlewareParts<T>(PhantomData<fn() -> T>);
 #[diagnostic::on_unimplemented(
     message = "`{Self}` can't be used as an endpoint",
     label = "not an endpoint",
-    note = "an endpoint is an `async fn` that takes the request, up to four states (each as `&T`), both (the request first), or nothing",
-    note = "for example `()`, `(Request)`, `(&Auth)`, `(&Config, &Visits)`, `(Request, &Auth)`",
+    note = "an endpoint is an `async fn` whose first parameter is the `Request`, followed by up to 16 states, each as `&State`, in any order",
+    note = "for example `(Request)`, `(Request, &Auth)`, `(Request, &Config, &Auth)`",
     note = "a state is a plain `&T`: `&Request` is not a request, and `&mut T` is not allowed"
 )]
 pub trait IntoEndpoint<M>: 'static {
@@ -128,8 +124,8 @@ pub trait IntoEndpoint<M>: 'static {
 #[diagnostic::on_unimplemented(
     message = "`{Self}` can't be used as a middleware",
     label = "not a middleware",
-    note = "a middleware is an `async fn(Request, Chain)` or `async fn(Request, &T, .., Chain)` with up to four states, or a type that implements `Middleware`",
-    note = "the request comes first and the chain last; write the chain as `Chain<'_>`"
+    note = "a middleware is an `async fn` whose parameters are the `Request`, the `Chain<'_>`, and then up to 16 states, each as `&State`, in any order; or a type that implements `Middleware`",
+    note = "the request comes first and the chain second: `async fn(req: Request, chain: Chain<'_>, auth: &Auth)`"
 )]
 pub trait IntoMiddleware<M>: 'static {
     type Middleware: Middleware;
@@ -150,36 +146,6 @@ impl<M: Middleware> IntoMiddleware<Custom> for M {
 
     fn into_middleware(self) -> M {
         self
-    }
-}
-
-/// Adapter for `AsyncFn()` endpoints.
-#[doc(hidden)]
-pub struct NoArgsFn<F>(F);
-
-impl<F, Resp> Endpoint for NoArgsFn<F>
-where
-    F: 'static + AsyncFn() -> Resp,
-    Resp: IntoResponse,
-{
-    fn call<'a>(&'a self, _states: &'a StateSet, _req: Request) -> ResponseFuture<'a> {
-        Box::pin(async move { (self.0)().await.into_response() })
-    }
-
-    fn name(&self) -> &str {
-        type_name::<F>()
-    }
-}
-
-impl<F, Resp> IntoEndpoint<NoArgs> for F
-where
-    F: 'static + AsyncFn() -> Resp,
-    Resp: IntoResponse,
-{
-    type Endpoint = NoArgsFn<F>;
-
-    fn into_endpoint(self) -> NoArgsFn<F> {
-        NoArgsFn(self)
     }
 }
 
@@ -248,67 +214,34 @@ where
     }
 }
 
-/// Writes the adapters for handlers and middlewares that take the states `A, ..`.
+/// Adapter for `AsyncFn(Request, &A, ..)` endpoints, for any number of states.
+#[doc(hidden)]
+pub struct RequestPartsFn<F, T>(F, PhantomData<fn() -> T>);
+
+/// Adapter for `AsyncFn(Request, Chain, &A, ..)` middlewares, for any number of states.
+#[doc(hidden)]
+pub struct MiddlewarePartsFn<F, T>(F, PhantomData<fn() -> T>);
+
+/// Writes the endpoint and middleware forms that take the states `S1, ..`.
 ///
-/// `$ep`, `$ep_req` and `$mw` are the names of the three adapter types of this arity.
+/// The adapter types are shared by all sizes: the tuple of states in the type tells the impls
+/// apart.
 macro_rules! state_forms {
-    ($ep:ident, $ep_req:ident, $mw:ident; $($a:ident),+) => {
-        /// Adapter for `AsyncFn(&A, ..)` endpoints.
-        #[doc(hidden)]
-        pub struct $ep<F, T>(F, PhantomData<fn() -> T>);
-
-        impl<F, Resp, $($a),+> Endpoint for $ep<F, ($($a,)+)>
+    ($($s:ident),+) => {
+        impl<F, Resp, $($s),+> Endpoint for RequestPartsFn<F, ($($s,)+)>
         where
-            F: 'static + AsyncFn($(&$a),+) -> Resp,
+            F: 'static + AsyncFn(Request, $(&$s),+) -> Resp,
             Resp: IntoResponse,
-            $($a: 'static,)+
-        {
-            fn call<'a>(&'a self, states: &'a StateSet, _req: Request) -> ResponseFuture<'a> {
-                Box::pin(async move {
-                    (self.0)($(states.expect::<$a>()),+).await.into_response()
-                })
-            }
-
-            fn requires(&self, out: &mut Vec<Need>) {
-                $(out.push(Need::of::<$a>());)+
-            }
-
-            fn name(&self) -> &str {
-                type_name::<F>()
-            }
-        }
-
-        impl<F, Resp, $($a),+> IntoEndpoint<Parts<($($a,)+)>> for F
-        where
-            F: 'static + AsyncFn($(&$a),+) -> Resp,
-            Resp: IntoResponse,
-            $($a: 'static,)+
-        {
-            type Endpoint = $ep<F, ($($a,)+)>;
-
-            fn into_endpoint(self) -> Self::Endpoint {
-                $ep(self, PhantomData)
-            }
-        }
-
-        /// Adapter for `AsyncFn(Request, &A, ..)` endpoints.
-        #[doc(hidden)]
-        pub struct $ep_req<F, T>(F, PhantomData<fn() -> T>);
-
-        impl<F, Resp, $($a),+> Endpoint for $ep_req<F, ($($a,)+)>
-        where
-            F: 'static + AsyncFn(Request, $(&$a),+) -> Resp,
-            Resp: IntoResponse,
-            $($a: 'static,)+
+            $($s: 'static,)+
         {
             fn call<'a>(&'a self, states: &'a StateSet, req: Request) -> ResponseFuture<'a> {
                 Box::pin(async move {
-                    (self.0)(req, $(states.expect::<$a>()),+).await.into_response()
+                    (self.0)(req, $(states.expect::<$s>()),+).await.into_response()
                 })
             }
 
             fn requires(&self, out: &mut Vec<Need>) {
-                $(out.push(Need::of::<$a>());)+
+                $(out.push(Need::of::<$s>());)+
             }
 
             fn name(&self) -> &str {
@@ -316,28 +249,24 @@ macro_rules! state_forms {
             }
         }
 
-        impl<F, Resp, $($a),+> IntoEndpoint<RequestParts<($($a,)+)>> for F
+        impl<F, Resp, $($s),+> IntoEndpoint<RequestParts<($($s,)+)>> for F
         where
-            F: 'static + AsyncFn(Request, $(&$a),+) -> Resp,
+            F: 'static + AsyncFn(Request, $(&$s),+) -> Resp,
             Resp: IntoResponse,
-            $($a: 'static,)+
+            $($s: 'static,)+
         {
-            type Endpoint = $ep_req<F, ($($a,)+)>;
+            type Endpoint = RequestPartsFn<F, ($($s,)+)>;
 
             fn into_endpoint(self) -> Self::Endpoint {
-                $ep_req(self, PhantomData)
+                RequestPartsFn(self, PhantomData)
             }
         }
 
-        /// Adapter for `AsyncFn(Request, &A, .., Chain)` middlewares.
-        #[doc(hidden)]
-        pub struct $mw<F, T>(F, PhantomData<fn() -> T>);
-
-        impl<F, Resp, $($a),+> Middleware for $mw<F, ($($a,)+)>
+        impl<F, Resp, $($s),+> Middleware for MiddlewarePartsFn<F, ($($s,)+)>
         where
-            F: 'static + AsyncFn(Request, $(&$a,)+ Chain<'_>) -> Resp,
+            F: 'static + AsyncFn(Request, Chain<'_>, $(&$s),+) -> Resp,
             Resp: IntoResponse,
-            $($a: 'static,)+
+            $($s: 'static,)+
         {
             fn transform<'a>(
                 &'a self,
@@ -346,12 +275,12 @@ macro_rules! state_forms {
                 chain: Chain<'a>,
             ) -> ResponseFuture<'a> {
                 Box::pin(async move {
-                    (self.0)(req, $(states.expect::<$a>(),)+ chain).await.into_response()
+                    (self.0)(req, chain, $(states.expect::<$s>()),+).await.into_response()
                 })
             }
 
             fn requires(&self, out: &mut Vec<Need>) {
-                $(out.push(Need::of::<$a>());)+
+                $(out.push(Need::of::<$s>());)+
             }
 
             fn name(&self) -> &str {
@@ -359,22 +288,38 @@ macro_rules! state_forms {
             }
         }
 
-        impl<F, Resp, $($a),+> IntoMiddleware<MiddlewareParts<($($a,)+)>> for F
+        impl<F, Resp, $($s),+> IntoMiddleware<MiddlewareParts<($($s,)+)>> for F
         where
-            F: 'static + AsyncFn(Request, $(&$a,)+ Chain<'_>) -> Resp,
+            F: 'static + AsyncFn(Request, Chain<'_>, $(&$s),+) -> Resp,
             Resp: IntoResponse,
-            $($a: 'static,)+
+            $($s: 'static,)+
         {
-            type Middleware = $mw<F, ($($a,)+)>;
+            type Middleware = MiddlewarePartsFn<F, ($($s,)+)>;
 
             fn into_middleware(self) -> Self::Middleware {
-                $mw(self, PhantomData)
+                MiddlewarePartsFn(self, PhantomData)
             }
         }
     };
 }
 
-state_forms!(PartsFn1, RequestPartsFn1, MiddlewarePartsFn1; A);
-state_forms!(PartsFn2, RequestPartsFn2, MiddlewarePartsFn2; A, B);
-state_forms!(PartsFn3, RequestPartsFn3, MiddlewarePartsFn3; A, B, C);
-state_forms!(PartsFn4, RequestPartsFn4, MiddlewarePartsFn4; A, B, C, D);
+state_forms!(S1);
+state_forms!(S1, S2);
+state_forms!(S1, S2, S3);
+state_forms!(S1, S2, S3, S4);
+state_forms!(S1, S2, S3, S4, S5);
+state_forms!(S1, S2, S3, S4, S5, S6);
+state_forms!(S1, S2, S3, S4, S5, S6, S7);
+state_forms!(S1, S2, S3, S4, S5, S6, S7, S8);
+state_forms!(S1, S2, S3, S4, S5, S6, S7, S8, S9);
+state_forms!(S1, S2, S3, S4, S5, S6, S7, S8, S9, S10);
+state_forms!(S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11);
+state_forms!(S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12);
+state_forms!(S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12, S13);
+state_forms!(S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12, S13, S14);
+state_forms!(
+    S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12, S13, S14, S15
+);
+state_forms!(
+    S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12, S13, S14, S15, S16
+);

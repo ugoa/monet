@@ -65,36 +65,29 @@ fn endpoint_forms_ok() {
     struct Auth;
     struct Config;
 
-    async fn nothing() -> &'static str {
-        "nothing"
-    }
     async fn request_only(_req: Request) -> &'static str {
         "request"
     }
-    async fn one_state(_auth: &Auth) -> &'static str {
-        "state"
+    async fn one_state(_req: Request, _auth: &Auth) -> &'static str {
+        "one state"
     }
-    async fn two_states(_cfg: &Config, _auth: &Auth) -> &'static str {
+    async fn two_states(_req: Request, _auth: &Auth, _cfg: &Config) -> &'static str {
         "two states"
     }
-    async fn request_and_state(_req: Request, _auth: &Auth) -> &'static str {
-        "request and state"
-    }
-    async fn request_and_two_states(_req: Request, _auth: &Auth, _cfg: &Config) -> &'static str {
-        "request and two states"
+    // The same two states, in the other order.
+    async fn two_states_swapped(_req: Request, _cfg: &Config, _auth: &Auth) -> &'static str {
+        "two states, swapped"
     }
 
     let _router = Router::new()
-        .at("/nothing", get(nothing))
         .at("/request", get(request_only))
         .at("/state", get(one_state))
         .at("/two", get(two_states))
-        .at("/both", get(request_and_state))
-        .at("/both-two", get(request_and_two_states))
-        .at("/closure", get(async || "closure"))
+        .at("/two-swapped", get(two_states_swapped))
+        .at("/closure", get(async |_req: Request| "closure"))
         .at(
             "/closure-state",
-            get(async |_auth: &Auth| "closure with a state"),
+            get(async |_req: Request, _auth: &Auth| "closure with a state"),
         );
 }
 
@@ -119,7 +112,7 @@ mod states {
     struct Config(&'static str);
     struct Audit(Cell<u32>);
 
-    async fn login(auth: &Auth) -> String {
+    async fn login(_req: Request, auth: &Auth) -> String {
         auth.0.set(auth.0.get() + 1);
         format!("login #{}", auth.0.get())
     }
@@ -127,16 +120,16 @@ mod states {
         format!("{} login(s)", auth.0.get())
     }
     // Two states in one handler.
-    async fn banner(cfg: &Config, visits: &Visits) -> String {
+    async fn banner(_req: Request, cfg: &Config, visits: &Visits) -> String {
         format!("{} after {} visit(s)", cfg.0, visits.0.get())
     }
 
-    // Middleware `async fn`s: one with a state, one with two.
-    async fn count_visits(req: Request, visits: &Visits, chain: Chain<'_>) -> Response {
+    // Middleware `async fn`s: one with a state, one with two. The chain comes right after the request.
+    async fn count_visits(req: Request, chain: Chain<'_>, visits: &Visits) -> Response {
         visits.0.set(visits.0.get() + 1);
         chain.next(req).await
     }
-    async fn tag(req: Request, cfg: &Config, visits: &Visits, chain: Chain<'_>) -> Response {
+    async fn tag(req: Request, chain: Chain<'_>, cfg: &Config, visits: &Visits) -> Response {
         let mut resp = chain.next(req).await;
         let value = format!("{}-{}", cfg.0, visits.0.get());
         resp.headers_mut()
@@ -265,7 +258,7 @@ mod states {
 
     #[test]
     fn validate_reports_everything_that_is_missing() {
-        async fn fallback(_cfg: &Config) -> &'static str {
+        async fn fallback(_req: Request, _cfg: &Config) -> &'static str {
             "not found"
         }
 
@@ -306,5 +299,196 @@ mod states {
 
         // With every state present there is nothing to report.
         router.validate(&all_states()).unwrap();
+    }
+
+    #[test]
+    fn the_order_of_the_states_does_not_matter() {
+        // The same two states, listed in both orders, by a handler and by a middleware.
+        async fn forward(_req: Request, auth: &Auth, cfg: &Config) -> String {
+            format!("{}:{}", auth.0.get(), cfg.0)
+        }
+        async fn backward(_req: Request, cfg: &Config, auth: &Auth) -> String {
+            format!("{}:{}", auth.0.get(), cfg.0)
+        }
+        async fn mw_forward(req: Request, chain: Chain<'_>, auth: &Auth, cfg: &Config) -> Response {
+            let mut resp = chain.next(req).await;
+            resp.headers_mut().insert(
+                "x-forward",
+                HeaderValue::from_str(&format!("{}:{}", auth.0.get(), cfg.0)).unwrap(),
+            );
+            resp
+        }
+        async fn mw_backward(
+            req: Request,
+            chain: Chain<'_>,
+            cfg: &Config,
+            auth: &Auth,
+        ) -> Response {
+            let mut resp = chain.next(req).await;
+            resp.headers_mut().insert(
+                "x-backward",
+                HeaderValue::from_str(&format!("{}:{}", auth.0.get(), cfg.0)).unwrap(),
+            );
+            resp
+        }
+
+        let router = Router::new()
+            .at("/forward", get(forward))
+            .at("/backward", get(backward))
+            .wrap_by(mw_forward)
+            .wrap_by(mw_backward);
+        let states = StateSet::new().with(Auth(Cell::new(7))).with(Config("c"));
+        router.validate(&states).unwrap();
+
+        compio::runtime::Runtime::new().unwrap().block_on(async {
+            for uri in ["/forward", "/backward"] {
+                let resp = router.dispatch(&states, request(uri)).await;
+                assert_eq!(resp.headers().get("x-forward").unwrap(), "7:c");
+                assert_eq!(resp.headers().get("x-backward").unwrap(), "7:c");
+                let body = resp.into_body().collect().await.unwrap().to_bytes();
+                assert_eq!(body, "7:c".as_bytes());
+            }
+        });
+    }
+
+    // 16 different state types.
+    macro_rules! sixteen_states {
+        ($($name:ident),+) => { $(struct $name(u32);)+ };
+    }
+    sixteen_states!(
+        P1, P2, P3, P4, P5, P6, P7, P8, P9, P10, P11, P12, P13, P14, P15, P16
+    );
+
+    fn all_sixteen() -> StateSet {
+        StateSet::new()
+            .with(P1(1))
+            .with(P2(2))
+            .with(P3(3))
+            .with(P4(4))
+            .with(P5(5))
+            .with(P6(6))
+            .with(P7(7))
+            .with(P8(8))
+            .with(P9(9))
+            .with(P10(10))
+            .with(P11(11))
+            .with(P12(12))
+            .with(P13(13))
+            .with(P14(14))
+            .with(P15(15))
+            .with(P16(16))
+    }
+
+    // A handler with 16 states.
+    #[allow(clippy::too_many_arguments)]
+    async fn sum_of_sixteen(
+        _req: Request,
+        p1: &P1,
+        p2: &P2,
+        p3: &P3,
+        p4: &P4,
+        p5: &P5,
+        p6: &P6,
+        p7: &P7,
+        p8: &P8,
+        p9: &P9,
+        p10: &P10,
+        p11: &P11,
+        p12: &P12,
+        p13: &P13,
+        p14: &P14,
+        p15: &P15,
+        p16: &P16,
+    ) -> String {
+        let sum = p1.0
+            + p2.0
+            + p3.0
+            + p4.0
+            + p5.0
+            + p6.0
+            + p7.0
+            + p8.0
+            + p9.0
+            + p10.0
+            + p11.0
+            + p12.0
+            + p13.0
+            + p14.0
+            + p15.0
+            + p16.0;
+        sum.to_string()
+    }
+
+    // A middleware with 16 states, in the opposite order.
+    #[allow(clippy::too_many_arguments)]
+    async fn product_of_sixteen_sums(
+        req: Request,
+        chain: Chain<'_>,
+        p16: &P16,
+        p15: &P15,
+        p14: &P14,
+        p13: &P13,
+        p12: &P12,
+        p11: &P11,
+        p10: &P10,
+        p9: &P9,
+        p8: &P8,
+        p7: &P7,
+        p6: &P6,
+        p5: &P5,
+        p4: &P4,
+        p3: &P3,
+        p2: &P2,
+        p1: &P1,
+    ) -> Response {
+        let sum = p1.0
+            + p2.0
+            + p3.0
+            + p4.0
+            + p5.0
+            + p6.0
+            + p7.0
+            + p8.0
+            + p9.0
+            + p10.0
+            + p11.0
+            + p12.0
+            + p13.0
+            + p14.0
+            + p15.0
+            + p16.0;
+        let mut resp = chain.next(req).await;
+        resp.headers_mut()
+            .insert("x-sum", HeaderValue::from_str(&sum.to_string()).unwrap());
+        resp
+    }
+
+    #[test]
+    fn a_handler_and_a_middleware_can_take_sixteen_states() {
+        let router = Router::new()
+            .at("/sum", get(sum_of_sixteen))
+            .wrap_by(product_of_sixteen_sums);
+        let states = all_sixteen();
+        router.validate(&states).unwrap();
+
+        compio::runtime::Runtime::new().unwrap().block_on(async {
+            let resp = router.dispatch(&states, request("/sum")).await;
+            assert_eq!(resp.headers().get("x-sum").unwrap(), "136"); // 1 + 2 + .. + 16
+            let body = resp.into_body().collect().await.unwrap().to_bytes();
+            assert_eq!(body, "136".as_bytes());
+        });
+    }
+
+    #[test]
+    fn all_sixteen_missing_states_are_reported() {
+        let router = Router::new().at("/sum", get(sum_of_sixteen));
+        let message = router.validate(&StateSet::new()).unwrap_err();
+
+        for n in 1..=16 {
+            assert!(
+                message.contains(&format!("P{n}`")),
+                "P{n} is missing from:\n{message}"
+            );
+        }
     }
 }

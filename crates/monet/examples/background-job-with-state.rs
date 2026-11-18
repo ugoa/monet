@@ -1,7 +1,7 @@
 //! Background jobs that use the worker's states.
 //!
 //! `monet::spawn` runs a job on the current worker. A job is written like a handler: an async
-//! closure that borrows the states that it needs, up to four, each as `&T`. The job below takes
+//! closure that borrows the states that it needs, up to 16, in any order, each as `&T`. The job below takes
 //! two states, `JobStats` and `JobConfig`, and does not touch any other state.
 //!
 //! The job runs later on this same worker, so plain `Cell`/`RefCell` fields are all you need. The
@@ -15,7 +15,7 @@
 use std::{cell::Cell, time::Duration};
 
 use compio::runtime::time::sleep;
-use monet::{Router, StateSet, get};
+use monet::{Request, Router, StateSet, get};
 
 #[derive(Default)]
 struct JobStats {
@@ -30,7 +30,7 @@ struct JobConfig {
 // A state that no job needs. Jobs ignore it.
 struct Greeting(&'static str);
 
-async fn enqueue(stats: &JobStats) -> &'static str {
+async fn enqueue(_req: Request, stats: &JobStats) -> &'static str {
     stats.queued.set(stats.queued.get() + 1);
 
     // The job borrows two states, like a handler would. It runs after this handler has returned.
@@ -42,7 +42,7 @@ async fn enqueue(stats: &JobStats) -> &'static str {
     "Job queued, response returned immediately"
 }
 
-async fn status(stats: &JobStats, greeting: &Greeting) -> String {
+async fn status(_req: Request, stats: &JobStats, greeting: &Greeting) -> String {
     format!(
         "{} queued, {} done ({})",
         stats.queued.get(),

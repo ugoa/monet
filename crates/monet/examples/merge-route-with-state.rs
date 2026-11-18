@@ -22,7 +22,7 @@ struct AuthState {
     logins: Cell<u64>,
 }
 
-async fn login(auth: &AuthState) -> String {
+async fn login(_req: Request, auth: &AuthState) -> String {
     auth.logins.set(auth.logins.get() + 1);
     format!("logged in (login #{})", auth.logins.get())
 }
@@ -39,12 +39,12 @@ struct MetricsState {
 }
 
 // Middleware of the metrics module, it only applies to this module's routes.
-async fn count_requests(req: Request, metrics: &MetricsState, chain: Chain<'_>) -> Response {
+async fn count_requests(req: Request, chain: Chain<'_>, metrics: &MetricsState) -> Response {
     metrics.requests.set(metrics.requests.get() + 1);
     chain.next(req).await
 }
 
-async fn report(metrics: &MetricsState) -> String {
+async fn report(_req: Request, metrics: &MetricsState) -> String {
     format!(
         "{} request(s) to the metrics module",
         metrics.requests.get()
@@ -59,7 +59,7 @@ fn metrics_router() -> Router {
 
 // ---- the app ----
 
-async fn home() -> &'static str {
+async fn home(_req: Request) -> &'static str {
     "home"
 }
 

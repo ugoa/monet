@@ -8,7 +8,7 @@
 //! The two modules below play the role of two plugin crates. Each shows one way to write a
 //! middleware:
 //!
-//! 1. an `async fn(Request, &PluginState, Chain)`: the router finds the state, and checks at
+//! 1. an `async fn(Request, Chain, &PluginState)`: the router finds the state, and checks at
 //!    startup that it was added;
 //! 2. a type that implements `Middleware`, and looks its state up in the `StateSet` itself. It lists
 //!    what it needs in `requires`, so that the startup check covers it too.
@@ -20,7 +20,7 @@
 //!   curl 0.0.0.0:9527/page
 //!   curl 0.0.0.0:9527/stats
 
-use monet::{Router, StateSet, get};
+use monet::{Request, Router, StateSet, get};
 
 // ---- plugin 1: counts requests. The middleware is an `async fn` ----
 mod visit_counter {
@@ -39,7 +39,7 @@ mod visit_counter {
         }
     }
 
-    pub async fn count_visits(req: Request, visits: &VisitState, chain: Chain<'_>) -> Response {
+    pub async fn count_visits(req: Request, chain: Chain<'_>, visits: &VisitState) -> Response {
         visits.total.set(visits.total.get() + 1);
         chain.next(req).await
     }
@@ -93,12 +93,12 @@ mod audit_log {
 use audit_log::{Audit, AuditState};
 use visit_counter::{VisitState, count_visits};
 
-async fn page() -> &'static str {
+async fn page(_req: Request) -> &'static str {
     "a page"
 }
 
 // Takes both plugin states, and reads the data that the plugins wrote.
-async fn stats(visits: &VisitState, audit: &AuditState) -> String {
+async fn stats(_req: Request, visits: &VisitState, audit: &AuditState) -> String {
     format!(
         "{} visit(s) so far\naudit log: {:?}",
         visits.total(),

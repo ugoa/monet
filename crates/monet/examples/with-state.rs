@@ -37,13 +37,13 @@ impl AppState {
     }
 }
 
-// An endpoint that needs neither the request nor the state can take no arguments.
-async fn root() -> String {
+// An endpoint that does not need the state takes just the request.
+async fn root(_req: Request) -> String {
     "hello".to_string()
 }
 
 // An endpoint that needs only the state can take just `&AppState`.
-async fn greeting(state: &AppState) -> String {
+async fn greeting(_req: Request, state: &AppState) -> String {
     format!(
         "{:?} served {} request(s), paths so far: {:?}",
         state.worker,
@@ -54,7 +54,7 @@ async fn greeting(state: &AppState) -> String {
 
 // Middlewares get the same `&AppState`.
 // Keep `RefCell` borrows short: never hold one across an `.await`.
-async fn count(req: Request, state: &AppState, chain: Chain<'_>) -> Response {
+async fn count(req: Request, chain: Chain<'_>, state: &AppState) -> Response {
     state.hits.set(state.hits.get() + 1);
     *state
         .paths

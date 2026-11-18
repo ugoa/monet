@@ -15,7 +15,7 @@ async fn parse_json(req: Request) -> Result<Json<UserPayload>, Error> {
 }
 
 // Return a serde_json::Value using the json! macro
-async fn return_json() -> Json<Value> {
+async fn return_json(_req: Request) -> Json<Value> {
     let data = json!({
         "status": "success",
         "data": { "id": 1, "name": "example" }

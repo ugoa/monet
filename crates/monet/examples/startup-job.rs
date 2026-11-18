@@ -22,19 +22,19 @@
 use std::{cell::Cell, time::Duration};
 
 use compio::runtime::time::sleep;
-use monet::{Router, StateSet, get};
+use monet::{Request, Router, StateSet, get};
 
 #[derive(Default)]
 struct Cache {
     warmed: Cell<bool>,
 }
 
-async fn status(cache: &Cache) -> String {
+async fn status(_req: Request, cache: &Cache) -> String {
     format!("cache warmed: {}", cache.warmed.get())
 }
 
 // A job that starts when a request arrives, with `monet::spawn`.
-async fn refresh(cache: &Cache) -> &'static str {
+async fn refresh(_req: Request, cache: &Cache) -> &'static str {
     cache.warmed.set(false);
     monet::spawn(async |cache: &Cache| {
         sleep(Duration::from_millis(200)).await; // pretend to load some data

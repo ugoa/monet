@@ -37,13 +37,13 @@ struct Counter {
 struct Greeting(&'static str);
 
 // Takes one state.
-async fn login(auth: &Auth) -> String {
+async fn login(_req: Request, auth: &Auth) -> String {
     auth.logins.set(auth.logins.get() + 1);
     format!("login #{}", auth.logins.get())
 }
 
 // Takes another state. `Session` is not part of `Auth`: the two are independent.
-async fn whoami(session: &Session) -> String {
+async fn whoami(_req: Request, session: &Session) -> String {
     format!("logged in as {}", session.user)
 }
 
@@ -52,19 +52,19 @@ async fn greet(req: Request, greeting: &Greeting) -> String {
     format!("{} from {}", greeting.0, req.uri().path())
 }
 
-// A middleware takes states too: `(Request, &T, .., Chain)`. This one counts every request.
-async fn count_requests(req: Request, counter: &Counter, chain: Chain<'_>) -> Response {
+// A middleware takes states too: `(Request, Chain, &T, ..)`. This one counts every request.
+async fn count_requests(req: Request, chain: Chain<'_>, counter: &Counter) -> Response {
     counter.hits.set(counter.hits.get() + 1);
     chain.next(req).await
 }
 
 // Takes the state that the middleware wrote.
-async fn requests(counter: &Counter) -> String {
+async fn requests(_req: Request, counter: &Counter) -> String {
     format!("{} request(s) so far", counter.hits.get())
 }
 
 // Takes three states at once. Up to four are allowed.
-async fn summary(auth: &Auth, counter: &Counter, greeting: &Greeting) -> String {
+async fn summary(_req: Request, auth: &Auth, counter: &Counter, greeting: &Greeting) -> String {
     format!(
         "{} login(s), {} request(s), greeting: {}",
         auth.logins.get(),

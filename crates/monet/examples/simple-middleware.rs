@@ -3,7 +3,7 @@ use std::net::SocketAddr;
 use http::HeaderValue;
 use monet::{Chain, Request, Response, Router, get};
 
-async fn endpoint() -> &'static str {
+async fn endpoint(_req: Request) -> &'static str {
     println!("endpoint");
     "endpoint"
 }

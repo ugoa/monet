@@ -97,7 +97,7 @@ async fn write_key(req: Request, app: &AppState) -> Result<String, monet::Error>
     })
 }
 
-async fn stats(app: &AppState) -> String {
+async fn stats(_req: Request, app: &AppState) -> String {
     format!(
         "all workers: {} request(s), {} key(s)\nthis worker: last written keys {:?}",
         app.requests.load(Relaxed),
@@ -106,7 +106,7 @@ async fn stats(app: &AppState) -> String {
     )
 }
 
-async fn count(req: Request, app: &AppState, chain: Chain<'_>) -> Response {
+async fn count(req: Request, chain: Chain<'_>, app: &AppState) -> Response {
     app.requests.fetch_add(1, Relaxed);
     chain.next(req).await
 }

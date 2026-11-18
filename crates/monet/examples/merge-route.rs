@@ -1,12 +1,12 @@
 use std::net::SocketAddr;
 
-use monet::{Router, get, post};
+use monet::{Request, Router, get, post};
 
-async fn hello() -> &'static str {
+async fn hello(_req: Request) -> &'static str {
     "hello"
 }
 
-async fn hi() -> &'static str {
+async fn hi(_req: Request) -> &'static str {
     "hi"
 }
 

@@ -72,22 +72,22 @@ fn main() {
 
 ### Handlers
 
-A handler is an `async fn` returning anything that implements `IntoResponse`. It takes the request,
-up to four states, both, or nothing. The request comes first, and then the states, each as `&T`:
+A handler is an `async fn` returning anything that implements `IntoResponse`. Its first argument
+is always the `Request`. After it come 0 to 16 states, each as `&T`, in any order:
 
 ```rust
-async fn health() -> &'static str { .. }                              // nothing
-async fn hello(req: Request) -> String { .. }                         // the request
-async fn status(app: &AppState) -> String { .. }                      // a state
-async fn banner(cfg: &Config, visits: &Visits) -> String { .. }       // several states
-async fn counter(req: Request, auth: &Auth) -> String { .. }          // the request and a state
+async fn health(_req: Request) -> &'static str { .. }                           // only the request
+async fn hello(req: Request) -> String { .. }                                   // the request, used
+async fn status(_req: Request, app: &AppState) -> String { .. }                 // one state
+async fn banner(_req: Request, cfg: &Config, visits: &Visits) -> String { .. }  // several states
+async fn banner2(_req: Request, visits: &Visits, cfg: &Config) -> String { .. } // the same, other order
 ```
 
-Closures work too: `get(async || "ok")`, `get(async |req: Request| "hi")` or
-`get(async |auth: &Auth| ..)`. A closure with one unannotated parameter is read as the request, so
-annotate a state parameter.
+Closures work too: `get(async |_req: Request| "ok")` or `get(async |_req: Request, auth: &Auth| ..)`.
+Annotate every closure parameter.
 
-Middlewares always take the request, because they need it for `chain.next(req)`.
+A middleware takes the `Request` first, then the `Chain<'_>`, then 0 to 16 states in any
+order. See Middleware below.
 
 ### Application state
 
@@ -112,7 +112,7 @@ monet::Server::new(|| {
 .run();
 ```
 
-A handler or middleware asks for a state by its type: `async fn login(auth: &Auth)`.
+A handler or middleware asks for a state by its type: `async fn login(_req: Request, auth: &Auth)`.
 
 Things worth knowing:
 
@@ -146,8 +146,8 @@ Things worth knowing:
 - **A state may be `!Send`.** The factory runs on the worker thread, inside its runtime, so a state
   can hold `Rc`, `Cell` and per-core connections, and, with an `async ||` factory, can be built with
   `.await`. Only the factory closure itself must be `Send + Sync`.
-- **A lookup costs about 2 ns** for each state that a handler asks for (one hash probe). A handler
-  or middleware may take up to four states. For more, group some of them in a struct.
+- **A lookup costs about 2 ns** for each state that a handler asks for (one hash probe). A handler,
+  a middleware or a job may take up to 16 states.
 - **No states at all?** Return just the `Router` from the factory.
 
 See the `multiple-states` example, and `shared-state` for data shared by all workers.
@@ -156,7 +156,7 @@ See the `multiple-states` example, and `shared-state` for data shared by all wor
 
 `monet::spawn` runs a job on the current worker, without blocking request handlers. A job is a
 plain future, or an async closure that borrows the states that it needs, in the same way that a
-handler does. It takes up to four states, each as `&T`, and ignores all the other states:
+handler does. It takes up to 16 states, each as `&T`, in any order, and ignores all the other states:
 
 ```rust
 monet::spawn(async { /* needs no state */ });
@@ -229,8 +229,8 @@ See the `startup-job` example.
 ### Middleware
 
 Middlewares are just async functions `async fn(Request, Chain) -> Response`, so they can run code
-before and after `chain.next(req).await`. Like handlers, they can ask for states, between the
-request and the chain: `async fn(Request, &T, Chain<'_>)`, with up to four states. Applied
+before and after `chain.next(req).await`. Like handlers, they can ask for states, after the
+request and the chain: `async fn(Request, Chain<'_>, &T, ..)`, with up to 16 states in any order. Applied
 bottom-up via `wrap_by`:
 
 ```rust
@@ -250,7 +250,7 @@ There are two ways to write the middleware:
 
 ```rust
 // 1. An `async fn` that takes the plugin's state. The router finds it by type:
-pub async fn count_visits(req: Request, visits: &VisitState, chain: Chain<'_>) -> Response { .. }
+pub async fn count_visits(req: Request, chain: Chain<'_>, visits: &VisitState) -> Response { .. }
 
 // 2. A type that implements `Middleware` and looks its state up itself:
 impl Middleware for Audit {
@@ -391,8 +391,7 @@ crates/
 `monet` is an early-stage project (v0.3.0) and the API is still evolving. See the
 [git history](https://github.com/) for the change log. Known gaps include HTTP/2/3, TLS
 termination at the server level, range requests, a built-in 404 for unmatched paths without a
-`Router::catch` fallback, and a stable middleware extractor story. Handler and middleware
-parameters currently have a fixed order (request, then states, then chain), with up to four states.
+`Router::catch` fallback, and a stable middleware extractor story. A handler takes the request first and a middleware takes the request and then the chain; both take up to 16 states after that, in any order.
 A missing state is a startup error, not a compile error.
 
 ## License
