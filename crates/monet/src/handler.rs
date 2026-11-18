@@ -1,8 +1,5 @@
-//! Handlers: what a route runs at the end of its middleware chain.
-
 pub mod serve_dir;
 pub mod serve_file;
-
 use std::{any::type_name, marker::PhantomData};
 
 use crate::{
@@ -11,7 +8,6 @@ use crate::{
     state::{StateMetadata, StateSet},
 };
 
-/// The terminal handler of a route.
 pub trait Handler: 'static {
     fn call<'a>(&'a self, states: &'a StateSet, req: Request) -> ResponseFuture<'a>;
 
@@ -68,7 +64,8 @@ pub struct WithStates<T>(PhantomData<fn() -> T>);
 #[diagnostic::on_unimplemented(
     message = "`{Self}` can't be used as a handler",
     label = "not a handler",
-    note = "a handler is an `async fn` whose first parameter is the `Request`, followed by up to 16 states, each as `&State`, in any order; or a type that implements `Handler`",
+    note = "a handler is an `async fn` whose first parameter is the `Request`, followed by up to \
+            16 states, each as `&State`, in any order; or a type that implements `Handler`",
     note = "for example `(Request)`, `(Request, &Auth)`, `(Request, &Config, &Auth)`",
     note = "a state is a plain `&T`: `&Request` is not a request, and `&mut T` is not allowed"
 )]

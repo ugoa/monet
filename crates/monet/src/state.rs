@@ -240,7 +240,10 @@ mod tests {
         let message = panic.downcast_ref::<String>().cloned().unwrap_or_default();
 
         assert!(message.contains("cannot merge"), "{message}");
-        assert!(message.contains("Auth") && message.contains("Blog"), "{message}");
+        assert!(
+            message.contains("Auth") && message.contains("Blog"),
+            "{message}"
+        );
         assert!(!message.contains("Config"), "{message}");
     }
 

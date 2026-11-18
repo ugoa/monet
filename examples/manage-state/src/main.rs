@@ -56,7 +56,11 @@ async fn home(_req: Request, greeting: &Greeting, config: &Config) -> String {
 }
 
 async fn visits(_req: Request, visits: &Visits) -> String {
-    format!("{} visit(s): {:?}", visits.total.get(), visits.paths.borrow())
+    format!(
+        "{} visit(s): {:?}",
+        visits.total.get(),
+        visits.paths.borrow()
+    )
 }
 
 async fn track(req: Request, chain: Chain<'_>, visits: &Visits, store: &Store) -> Response {

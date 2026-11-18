@@ -71,8 +71,11 @@ pub struct WithStates<T>(PhantomData<fn() -> T>);
 #[diagnostic::on_unimplemented(
     message = "`{Self}` can't be used as a middleware",
     label = "not a middleware",
-    note = "a middleware is an `async fn` whose parameters are the `Request`, the `Chain<'_>`, and then up to 16 states, each as `&State`, in any order; or a type that implements `Middleware`",
-    note = "the request comes first and the chain second: `async fn(req: Request, chain: Chain<'_>, auth: &Auth)`"
+    note = "a middleware is an `async fn` whose parameters are the `Request`, the `Chain<'_>`, and \
+            then up to 16 states, each as `&State`, in any order; or a type that implements \
+            `Middleware`",
+    note = "the request comes first and the chain second: \
+            `async fn(req: Request, chain: Chain<'_>, auth: &Auth)`"
 )]
 pub trait IntoMiddleware<M>: 'static {
     type Middleware: Middleware;

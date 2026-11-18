@@ -85,7 +85,8 @@ pub struct AsyncFactory;
 /// for both forms so that users never name this trait or its marker `M`.
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
-    message = "a server factory must be a closure returning `Router` or `(Router, StateSet)`, not `{Self}`",
+    message = "a server factory must be a closure returning `Router` or `(Router, StateSet)`, \
+               not `{Self}`",
     note = "it may be a plain closure (`|| router`) or an async one (`async || (router, states)`)",
     note = "build the states with `StateSet::new().add(a).add(b)`"
 )]

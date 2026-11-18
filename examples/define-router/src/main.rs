@@ -129,7 +129,10 @@ fn main() {
         Router::new()
             .at(
                 "/item",
-                get(read).post(create).delete(remove).any(method_not_allowed),
+                get(read)
+                    .post(create)
+                    .delete(remove)
+                    .any(method_not_allowed),
             )
             .at("/item", patch(update))
             .at("/anything", any(anything))
@@ -138,7 +141,10 @@ fn main() {
             .merge(users())
             .merge(admin())
             .at("/files/{*path}", get(file))
-            .nest("/api/{version}", Router::new().at("/proxy/{*rest}", get(proxy)))
+            .nest(
+                "/api/{version}",
+                Router::new().at("/proxy/{*rest}", get(proxy)),
+            )
             .serve_dir("/assets", assets)
             .catch(not_found)
     })

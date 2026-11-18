@@ -98,7 +98,8 @@ pub struct StatesJob<T>(PhantomData<fn() -> T>);
 #[diagnostic::on_unimplemented(
     message = "`{Self}` can't be used as a background job",
     label = "not a job",
-    note = "a job is a future (`async {{ .. }}`), or an async closure that takes up to 16 states, each as `&T`, in any order: `async |db: &Db, cfg: &Config| {{ .. }}`",
+    note = "a job is a future (`async {{ .. }}`), or an async closure that takes up to 16 states, \
+            each as `&T`, in any order: `async |db: &Db, cfg: &Config| {{ .. }}`",
     note = "a state parameter needs its type written out, like `|db: &Db|`"
 )]
 pub trait IntoJob<M>: 'static {

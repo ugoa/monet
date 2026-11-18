@@ -102,8 +102,8 @@ mod states {
         CatchPanic, Chain, Middleware, Request, Response, Router, StateSet,
         body::Body,
         get,
-        response::ResponseFuture,
         request::{Extensions, Parts},
+        response::ResponseFuture,
         state::StateMetadata,
     };
 

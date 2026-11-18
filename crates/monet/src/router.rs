@@ -282,7 +282,7 @@ impl Router {
         let mut problems: Vec<(String, &'static str)> = Vec::new();
 
         let check_handler = |problems: &mut Vec<(String, &'static str)>,
-                              handler: &Rc<dyn Handler>| {
+                             handler: &Rc<dyn Handler>| {
             let mut needs = Vec::new();
             handler.need(&mut needs);
             record(problems, states, "handler", handler.name(), needs);
@@ -420,7 +420,9 @@ impl Route {
                 match this.map.entry(method.clone()) {
                     Entry::Vacant(e) => e.insert(chain.clone()),
                     Entry::Occupied(_) => {
-                        panic!("Overlapping route. Cannot add two handlers that both handle `{method}`")
+                        panic!(
+                            "Overlapping route. Cannot add two handlers that both handle `{method}`"
+                        )
                     }
                 };
             });
