@@ -8,8 +8,7 @@
 
 use std::{cell::Cell, thread, time::Duration};
 
-use compio::runtime::time::sleep;
-use monet::{Request, Router, States, get};
+use monet::{Request, Router, States, get, rt::time::sleep};
 
 #[derive(Default)]
 struct Db {

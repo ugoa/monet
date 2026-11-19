@@ -220,7 +220,7 @@ mod states {
         let states = all_states();
         router.validate(&states).expect("all states are there");
 
-        compio::runtime::Runtime::new().unwrap().block_on(async {
+        crate::runtime::block_on(async {
             let mut seen = Vec::new();
             for uri in ["/banner", "/auth/login", "/auth/login", "/auth/who"] {
                 let resp = router.dispatch(&states, request(uri)).await;
@@ -340,7 +340,7 @@ mod states {
         let states = States::new().add(Auth(Cell::new(7))).add(Config("c"));
         router.validate(&states).unwrap();
 
-        compio::runtime::Runtime::new().unwrap().block_on(async {
+        crate::runtime::block_on(async {
             for uri in ["/forward", "/backward"] {
                 let resp = router.dispatch(&states, request(uri)).await;
                 assert_eq!(resp.headers().get("x-forward").unwrap(), "7:c");
@@ -471,7 +471,7 @@ mod states {
         let states = all_sixteen();
         router.validate(&states).unwrap();
 
-        compio::runtime::Runtime::new().unwrap().block_on(async {
+        crate::runtime::block_on(async {
             let resp = router.dispatch(&states, request("/sum")).await;
             assert_eq!(resp.headers().get("x-sum").unwrap(), "136"); // 1 + 2 + .. + 16
             let body = resp.into_body().collect().await.unwrap().to_bytes();

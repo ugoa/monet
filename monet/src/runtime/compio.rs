@@ -1,5 +1,4 @@
 use std::{
-    borrow::Cow,
     future::Future,
     io,
     mem::MaybeUninit,
@@ -10,87 +9,70 @@ use std::{
 
 use compio::{
     io::{AsyncRead, AsyncWrite, util::Splittable},
-    net::{TcpListener, TcpStream, UnixListener, UnixStream},
-    tls::{MaybeTlsStream, TlsStream},
+    net::{TcpListener, TcpStream},
+    tls::MaybeTlsStream,
 };
-use compio_net::ToSocketAddrsAsync;
 use send_wrapper::SendWrapper;
 use tracing::error;
 
-/// Types that can listen for connections.
-pub trait Listener: 'static {
-    /// The listener's IO type.
-    // type Io: AsyncRead + AsyncWrite + Unpin + 'static;
-    type Io: Splittable + 'static;
-
-    /// The listener's address type.
-    type Addr;
-
-    /// Accept a new incoming connection to this listener.
-    ///
-    /// If the underlying accept call can return an error, this function must
-    /// take care of logging and retrying.
-    fn accept(&mut self) -> impl Future<Output = (Self::Io, Self::Addr)>;
-
-    /// Returns the local address that this listener is bound to.
-    fn local_addr(&self) -> std::io::Result<Self::Addr>;
+pub fn block_on<F: Future>(future: F) -> F::Output {
+    compio::runtime::Runtime::new()
+        .expect("should create a compio runtime")
+        .block_on(future)
 }
 
-impl Listener for TcpListener {
-    type Addr = SocketAddr;
-    type Io = TcpStream;
+pub struct Listener(TcpListener);
 
-    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
+impl Listener {
+    pub fn from_std(listener: std::net::TcpListener) -> io::Result<Self> {
+        TcpListener::from_std(listener).map(Self)
+    }
+
+    /// The next connection, ready for hyper. Errors are logged and the accept is retried.
+    pub async fn accept(&self) -> HyperStream<TcpStream> {
         loop {
-            match Self::accept(self).await {
-                Ok(tup) => return tup,
+            match self.0.accept().await {
+                Ok((stream, _)) => return HyperStream::new_plain(stream),
                 Err(e) => error!("accept error: {e}"),
             }
         }
     }
 
-    fn local_addr(&self) -> std::io::Result<Self::Addr> {
-        Self::local_addr(self)
+    pub fn local_addr(&self) -> io::Result<SocketAddr> {
+        self.0.local_addr()
     }
 }
 
-#[cfg(unix)]
-impl Listener for UnixListener {
-    type Addr = socket2::SockAddr;
-    type Io = UnixStream;
+pub mod fs {
+    use std::{io, path::Path};
 
-    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
-        loop {
-            match Self::accept(self).await {
-                Ok(tup) => return tup,
-                Err(e) => error!("accept error: {e}"),
-            }
+    pub use compio::fs::Metadata;
+    use compio::io::AsyncReadAtExt;
+
+    pub struct File(compio::fs::File);
+
+    impl File {
+        pub async fn open(path: &Path) -> io::Result<Self> {
+            compio::fs::File::open(path).await.map(Self)
+        }
+
+        pub async fn metadata(&self) -> io::Result<Metadata> {
+            self.0.metadata().await
+        }
+
+        pub async fn read_to_end(self, capacity: usize) -> io::Result<Vec<u8>> {
+            let (result, buffer) = self
+                .0
+                .read_to_end_at(Vec::with_capacity(capacity), 0)
+                .await
+                .into();
+            result.map(|_| buffer)
         }
     }
 
-    fn local_addr(&self) -> std::io::Result<Self::Addr> {
-        Self::local_addr(self)
+    pub async fn metadata(path: &Path) -> io::Result<Metadata> {
+        compio::fs::metadata(path).await
     }
-}
-
-pub async fn any_addrs<T, F: Future<Output = io::Result<T>>>(
-    addrs: impl ToSocketAddrsAsync,
-    f: impl Fn(SocketAddr) -> F,
-) -> io::Result<T> {
-    let addrs = addrs.to_socket_addrs_async().await?;
-    let mut last_err = None;
-    for addr in addrs {
-        match f(addr).await {
-            Ok(l) => return Ok(l),
-            Err(e) => last_err = Some(e),
-        }
-    }
-    Err(last_err.unwrap_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "could not resolve to any addresses",
-        )
-    }))
 }
 
 /// A stream wrapper for hyper.
@@ -101,27 +83,6 @@ impl<S: Splittable> HyperStream<S> {
     /// Create a new [`HyperStream`] from a plain stream.
     pub fn new_plain(s: S) -> Self {
         Self(SendWrapper::new(MaybeTlsStream::new_plain(s)))
-    }
-
-    /// Create a new [`HyperStream`] from a TLS stream.
-    pub fn new_tls(s: TlsStream<S>) -> Self {
-        Self(SendWrapper::new(MaybeTlsStream::new_tls(s)))
-    }
-
-    /// Whether the stream is TLS-encrypted.
-    pub fn is_tls(&self) -> bool {
-        self.0.is_tls()
-    }
-}
-
-impl<S: Splittable + 'static> HyperStream<S>
-where
-    S::ReadHalf: AsyncRead + Unpin,
-    S::WriteHalf: AsyncWrite + Unpin,
-{
-    /// Returns the negotiated ALPN protocol.
-    pub fn negotiated_alpn(&self) -> Option<Cow<'_, [u8]>> {
-        self.0.negotiated_alpn()
     }
 }
 

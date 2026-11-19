@@ -332,7 +332,7 @@ mod tests {
 
     #[test]
     fn job_borrows_the_state_and_can_queue_another_job() {
-        compio::runtime::Runtime::new().unwrap().block_on(async {
+        crate::runtime::block_on(async {
             let states = States::new().add(Counter(Cell::new(0)));
             become_worker(&states);
             let who = String::from("alice");
@@ -354,7 +354,7 @@ mod tests {
 
     #[test]
     fn a_job_can_use_any_of_the_states() {
-        compio::runtime::Runtime::new().unwrap().block_on(async {
+        crate::runtime::block_on(async {
             let states = States::new().add(Counter(Cell::new(0))).add(Label("monet"));
             become_worker(&states);
 
@@ -396,7 +396,7 @@ mod tests {
 
     #[test]
     fn a_panicking_job_is_dropped_and_does_not_stop_the_loop() {
-        compio::runtime::Runtime::new().unwrap().block_on(async {
+        crate::runtime::block_on(async {
             let states = States::new().add(Counter(Cell::new(0)));
             become_worker(&states);
 
@@ -495,7 +495,7 @@ mod tests {
             }
         })];
 
-        compio::runtime::Runtime::new().unwrap().block_on(async {
+        crate::runtime::block_on(async {
             // Three "workers", one after the other, on this thread. Each runs its factory phase.
             for worker in 0..3 {
                 begin_factory();
@@ -530,7 +530,7 @@ mod tests {
 
     #[test]
     fn jobs_take_none_to_four_states_and_overlap_on_the_same_state() {
-        compio::runtime::Runtime::new().unwrap().block_on(async {
+        crate::runtime::block_on(async {
             let states = States::new()
                 .add(Counter(Cell::new(0)))
                 .add(Label("monet"))
@@ -543,11 +543,11 @@ mod tests {
             spawn(async |c: &Counter| c.0.set(c.0.get() + 1)); // one state
             // Two jobs that both wait while they hold `Label`, so they overlap on it.
             spawn(async |c: &Counter, l: &Label| {
-                compio::runtime::time::sleep(std::time::Duration::from_millis(2)).await;
+                crate::rt::time::sleep(std::time::Duration::from_millis(2)).await;
                 c.0.set(c.0.get() + l.0.len() as u32);
             });
             spawn(async |l: &Label, t: &Third| {
-                compio::runtime::time::sleep(std::time::Duration::from_millis(2)).await;
+                crate::rt::time::sleep(std::time::Duration::from_millis(2)).await;
                 t.0.set(l.0.len() as u32);
             });
             // Three and four states. Each job writes to its own place, so the order does not matter.
@@ -582,7 +582,7 @@ mod tests {
 
     #[test]
     fn a_job_can_take_sixteen_states_in_any_order() {
-        compio::runtime::Runtime::new().unwrap().block_on(async {
+        crate::runtime::block_on(async {
             let states = States::new()
                 .add(S1(Cell::new(0)))
                 .add(S2(Cell::new(0)))

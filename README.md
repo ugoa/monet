@@ -1,10 +1,10 @@
 # monet
 
-`monet` is an [io-uring](https://en.wikipedia.org/wiki/Io_uring) based, share-nothing (aka. thread-per-core) web framework with structured concurrency.
+`monet` is a share-nothing (aka. thread-per-core) web framework with structured concurrency.
 
-It is built on top of [compio](https://github.com/compio-rs/compio) for the runtime and
-[hyper](https://github.com/hyperium/hyper) for HTTP/1, and exposes an ergonomic,
-`axum`-flavored routing and extractor API.
+It runs on [tokio](https://tokio.rs) by default, or on [compio](https://github.com/compio-rs/compio)
+for [io-uring](https://en.wikipedia.org/wiki/Io_uring), uses [hyper](https://github.com/hyperium/hyper)
+for HTTP/1, and exposes an ergonomic, `axum`-flavored routing and extractor API.
 
 ```rust
 use monet::{Request, Router, get};
@@ -22,7 +22,8 @@ fn main() {
 
 ## Highlights
 
-- **io-uring first** — I/O is driven by `compio`, so on Linux it uses io-uring instead of epoll.
+- **Your choice of runtime** — tokio by default, for its ecosystem, or compio, which uses io-uring
+  on Linux. See [Runtimes](#runtimes).
 - **Thread-per-core / share-nothing** — each worker owns its own runtime, `Router` and application
   state, avoiding cross-core synchronization on the hot path.
 - **Application state without `Arc<Mutex<_>>`** — add independent states with
@@ -188,10 +189,10 @@ an `.await`.
   type and the types that the worker has. A plain future needs no state and can be spawned
   anywhere. (`spawn` can not be called in the server factory: see [Startup jobs](#startup-jobs).)
 - A job that panics is logged and dropped. It does not stop the worker.
-- A job cannot pass its `&T` to code that needs `'static`, such as `compio::runtime::spawn`. Put an
+- A job cannot pass its `&T` to code that needs `'static`, such as `tokio::spawn`. Put an
   `Rc<T>` in the `States`, and clone it inside the job.
 
-See the `background-job` and `background-job-with-state` examples.
+See the `spawn-job` example.
 
 #### Startup jobs
 
@@ -336,6 +337,44 @@ This is separate from the application states above, which handlers ask for as `&
 Tracing is initialized automatically with `tracing-subscriber`, defaulting to the `monet=trace`
 filter and overridable through the `RUST_LOG` environment variable.
 
+## Runtimes
+
+Each worker thread runs its own single-threaded runtime. A Cargo feature picks which one:
+
+| feature              | runtime                    | I/O                               |
+|----------------------|----------------------------|-----------------------------------|
+| `tokio-rt` (default) | tokio, current-thread      | epoll / kqueue                    |
+| `compio-rt`          | compio                     | io-uring on Linux, kqueue, IOCP   |
+
+```toml
+monet = { version = "0.3", default-features = false, features = ["compio-rt"] }
+```
+
+Your handlers' code is the same on both. Use tokio to reach crates that need it, such as `sqlx` or
+`reqwest`. Use compio for io-uring, including async file reads in `ServeDir`, which tokio sends to a
+thread pool. If both features are enabled, tokio is used, so turn the default off to get compio.
+
+`monet::rt` is the runtime crate itself, tokio or compio, at the exact version that the workers run
+on. Use anything it offers, such as `rt::time::sleep`, without adding the crate yourself. Its API is
+the runtime's own, so code that uses it is written for that runtime. To run async code in `main`
+before `Server::run`, such as database migrations, start a runtime of your own:
+
+```rust
+let rt = monet::rt::runtime::Builder::new_current_thread().enable_all().build()?;  // tokio
+let rt = monet::rt::runtime::Runtime::new()?;                                      // compio
+rt.block_on(async { /* join as many futures as you like */ });
+```
+
+`monet::fc` is [futures-concurrency](https://docs.rs/futures-concurrency), the version that the
+worker loop uses. It works the same on both runtimes, so code that uses only `fc` doesn't need to
+change if you switch runtimes:
+
+```rust
+use monet::fc::prelude::*;  // .join(), .try_join(), .race(), .merge()
+
+let (config, geo) = (load_config(), load_geo_db()).try_join().await?;
+```
+
 ## Examples
 
 The [`examples`](examples) folder has one workspace package per topic, each a single server:
@@ -371,7 +410,7 @@ monet/                # the framework crate
     job.rs            # background jobs: `spawn` and startup jobs
     request.rs        # request parts, extractors, request extensions
     response.rs       # `IntoResponse` implementations
-    listener.rs       # Listener trait and hyper stream adapter
+    runtime.rs        # the tokio and compio backends: worker runtime, sockets, file reads
     error.rs          # error types and status-code mapping
 examples/
   <topic>/            # one runnable package per topic: Cargo.toml + src/main.rs

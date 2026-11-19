@@ -1,9 +1,13 @@
 use std::{
-    convert::Infallible, future::Future, marker::PhantomData, panic::AssertUnwindSafe, sync::Arc,
+    convert::Infallible,
+    future::Future,
+    marker::PhantomData,
+    net::{SocketAddr, ToSocketAddrs},
+    panic::AssertUnwindSafe,
+    sync::Arc,
     thread,
 };
 
-use compio::net::{TcpListener, TcpSocket, TcpStream, ToSocketAddrsAsync};
 use futures::{
     future::{pending, poll_fn},
     stream::StreamExt,
@@ -11,7 +15,6 @@ use futures::{
 use futures_concurrency::future::{FutureGroup, Race};
 use futures_util::FutureExt;
 use hyper::{server::conn::http1, service::service_fn};
-use socket2::{Domain, SockAddr};
 use tracing::trace;
 
 use crate::{
@@ -20,16 +23,16 @@ use crate::{
         IntoJob, JobFut, StartupJob, begin_factory, end_factory, one_worker_job, poll_jobs,
         queue_startup_jobs, set_worker_states,
     },
-    listener::{HyperStream, Listener, any_addrs},
     logging::try_enable_tracing,
     router::report_missing,
+    runtime,
     state::States,
 };
 
 const BACKLOG: i32 = 1024;
 
-enum Event {
-    NewConnection { io: TcpStream },
+enum Event<Io> {
+    NewConnection { io: Io },
     RequestProcessed,
     BackgroundJobCompleted,
 }
@@ -77,9 +80,9 @@ pub struct Unbound;
     message = "this server has no address to listen on, or `{Self}` is not a usable address",
     label = "call `.bind(addr)` before `.run()`"
 )]
-pub trait ListenAddr: Send + Clone + 'static + ToSocketAddrsAsync {}
+pub trait ListenAddr: ToSocketAddrs {}
 
-impl<A: Send + Clone + 'static + ToSocketAddrsAsync> ListenAddr for A {}
+impl<A: ToSocketAddrs> ListenAddr for A {}
 
 /// Marker: the factory is a plain closure, `|| router` or `|| (router, states)`.
 #[doc(hidden)]
@@ -249,19 +252,23 @@ where
             app
         };
 
-        spawn_workers(core_ids, &self.socket_addrs, &Arc::new(app_factory));
+        // Resolved once, here, so a bad address fails before any worker starts.
+        let addrs: Vec<SocketAddr> = self
+            .socket_addrs
+            .to_socket_addrs()
+            .expect("should resolve the address passed to `bind`")
+            .collect();
+        spawn_workers(core_ids, &addrs, &Arc::new(app_factory));
     }
 }
 
-fn spawn_workers<R, A, F>(core_ids: Vec<core_affinity::CoreId>, addrs: &A, factory: &Arc<F>)
+fn spawn_workers<R, F>(core_ids: Vec<core_affinity::CoreId>, addrs: &[SocketAddr], factory: &Arc<F>)
 where
     R: IntoApp,
-    A: Send + Clone + 'static + ToSocketAddrsAsync,
     F: Send + Sync + 'static + AsyncFn() -> R,
 {
     thread::scope(|scope| {
         core_ids.into_iter().for_each(|core_id| {
-            let addrs = addrs.clone();
             let factory = Arc::clone(factory);
 
             scope.spawn(move || {
@@ -277,10 +284,9 @@ where
     });
 }
 
-fn build_service<R, A>(addrs: A, init: impl Future<Output = R>, reuse_port: bool)
+fn build_service<R>(addrs: &[SocketAddr], init: impl Future<Output = R>, reuse_port: bool)
 where
     R: IntoApp,
-    A: Send + Clone + 'static + ToSocketAddrsAsync,
 {
     let app = async {
         // Runs inside the worker's runtime so per-core resources can be created here.
@@ -303,33 +309,11 @@ where
         let mut jobs: FutureGroup<JobFut<'_>> = FutureGroup::new();
         let mut inflight_requests = FutureGroup::new();
 
-        let socket: TcpSocket = any_addrs(addrs, |addr| async move {
-            let sa = SockAddr::from(addr);
-            let socket: TcpSocket = match sa.domain() {
-                Domain::IPV4 => TcpSocket::new_v4().await,
-                Domain::IPV6 => TcpSocket::new_v6().await,
-                _ => panic!("Unsupported Domain"),
-            }
-            .expect("should create TcpSocket successfully");
-            socket.set_reuseport(reuse_port).expect("should not fail");
-            socket.bind(addr).await.expect("should not fail");
-            Ok(socket)
-        })
-        .await
-        .unwrap();
-
-        trace!(
-            "Starting HTTP server at {:?}",
-            &socket
-                .local_addr()
-                .expect("should be resolved as valid address")
-        );
-
-        let mut listener: TcpListener = socket.listen(BACKLOG).await.unwrap();
+        let listener = bind_any(addrs, reuse_port);
+        trace!("Starting HTTP server at {:?}", listener.local_addr());
 
         loop {
-            let accept_fut = <TcpListener as Listener>::accept(&mut listener)
-                .map(|(io, _)| Event::NewConnection { io });
+            let accept_fut = listener.accept().map(|io| Event::NewConnection { io });
 
             let requests_fut = async {
                 if !inflight_requests.is_empty() {
@@ -351,7 +335,7 @@ where
                         http1::Builder::new()
                             .keep_alive(true)
                             .serve_connection(
-                                HyperStream::new_plain(io),
+                                io,
                                 service_fn(async |req| {
                                     router
                                         .dispatch(&states, req.into())
@@ -370,8 +354,22 @@ where
         }
     };
 
-    let rt = compio::runtime::Runtime::new().expect("shall not fail to create runtime");
-    rt.block_on(app);
+    runtime::block_on(app);
+}
+
+/// Binds the first address that works, like `TcpListener::bind` does.
+fn bind_any(addrs: &[SocketAddr], reuse_port: bool) -> runtime::Listener {
+    let mut last_err = None;
+    for &addr in addrs {
+        match runtime::bind(addr, reuse_port, BACKLOG) {
+            Ok(listener) => return listener,
+            Err(e) => last_err = Some(e),
+        }
+    }
+    match last_err {
+        Some(e) => panic!("cannot listen on {addrs:?}: {e}"),
+        None => panic!("the address passed to `bind` resolved to no addresses"),
+    }
 }
 
 #[cfg(test)]
@@ -402,9 +400,7 @@ mod tests {
     #[test]
     fn a_factory_may_return_either_order() {
         fn build<M>(factory: impl AppFactory<M>) -> States {
-            let app = compio::runtime::Runtime::new()
-                .unwrap()
-                .block_on(factory.build());
+            let app = runtime::block_on(factory.build());
             app.into_app().1
         }
 

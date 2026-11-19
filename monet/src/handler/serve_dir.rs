@@ -4,7 +4,6 @@ use std::{
 };
 
 use bytes::Bytes;
-use compio::{fs::File, io::AsyncReadAtExt};
 use http::{
     HeaderValue, Method, StatusCode, Uri,
     header::{self},
@@ -12,7 +11,11 @@ use http::{
 use httpdate::HttpDate;
 use percent_encoding::percent_decode;
 
-use crate::{Handler, IntoResponse, Request, Response, ResponseFuture, state::States};
+use crate::{
+    Handler, IntoResponse, Request, Response, ResponseFuture,
+    runtime::fs::{self, File},
+    state::States,
+};
 
 // default capacity 64KiB
 const DEFAULT_CAPACITY: usize = 65536;
@@ -69,10 +72,7 @@ impl Handler for ServeDir {
 async fn build_response(output: FileOpened) -> Response {
     // Load file all at once into buffer, not good for big files. Room for improve to use stream
     let mut resp = if let Some(file) = output.file {
-        let (_, buffer) = file
-            .read_to_end_at(Vec::with_capacity(output.buf_size), 0)
-            .await
-            .unwrap();
+        let buffer = file.read_to_end(output.buf_size).await.unwrap();
 
         let bytes: Bytes = buffer.into();
         bytes.into_response()
@@ -118,7 +118,7 @@ pub(super) async fn open_file(
         .unwrap_or_else(|| HeaderValue::from_static(mime::APPLICATION_OCTET_STREAM.as_ref()));
 
     let (maybe_file, metadata) = if req.method() == Method::HEAD {
-        (None, compio::fs::metadata(&file_path).await?)
+        (None, fs::metadata(&file_path).await?)
     } else {
         let file = match File::open(&file_path).await {
             Ok(file) => file,
@@ -167,7 +167,7 @@ pub(super) async fn open_file(
 
 async fn maybe_append(path: &mut PathBuf, uri: &Uri, append_index: bool) -> Option<OpenFileOutput> {
     // Check if the path exists and is a Dir, return if false
-    if !compio::fs::metadata(&path).await.is_ok_and(|m| m.is_dir()) {
+    if !fs::metadata(path).await.is_ok_and(|m| m.is_dir()) {
         return None;
     }
 
