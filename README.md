@@ -361,30 +361,27 @@ Each example lists the `curl` commands to try at the top of its `src/main.rs`.
 ## Project layout
 
 ```
-crates/
-  monet/            # the framework
-    src/
-      server.rs     # Server builder, workers, core affinity, event loop, background jobs
-      router.rs     # routing, nesting, merging, middleware chains
-      state.rs      # `States`: the worker's states, found by type
-      request.rs    # request parts, extractors, request extensions
-      response.rs   # IntoResponse implementations
-      handler.rs    # `Handler` trait, `async fn` handlers, `ServeDir`
-      middleware.rs # `Middleware` trait, `async fn` middlewares, `CatchPanic`, `StripPrefix`
-      listener.rs   # Listener trait and hyper stream adapter
-      error.rs      # error types and status-code mapping
-  monet-macros/     # experimental proc-macros (currently disabled)
+monet/                # the framework crate
+  src/
+    server.rs         # Server builder, workers, core affinity, event loop
+    router.rs         # routing, nesting, merging, middleware chains
+    handler.rs        # `Handler` trait, `async fn` handlers, `ServeDir`
+    middleware.rs     # `Middleware` trait, `async fn` middlewares, `CatchPanic`, `StripPrefix`
+    state.rs          # `States`: the worker's states, found by type
+    job.rs            # background jobs: `spawn` and startup jobs
+    request.rs        # request parts, extractors, request extensions
+    response.rs       # `IntoResponse` implementations
+    listener.rs       # Listener trait and hyper stream adapter
+    error.rs          # error types and status-code mapping
 examples/
-  <topic>/          # one runnable package per topic: Cargo.toml + src/main.rs
+  <topic>/            # one runnable package per topic: Cargo.toml + src/main.rs
 ```
 
 ## Status
 
-`monet` is an early-stage project (v0.3.0) and the API is still evolving. See the
-[git history](https://github.com/) for the change log. Known gaps include HTTP/2/3, TLS
+`monet` is an early-stage project and the API is still evolving. Known gaps include HTTP/2/3, TLS
 termination at the server level, range requests, a built-in 404 for unmatched paths without a
-`Router::catch` fallback, and a stable middleware extractor story. A handler takes the request first and a middleware takes the request and then the chain; both take up to 16 states after that, in any order.
-A missing state is a startup error, not a compile error.
+`Router::catch` fallback, and a stable middleware extractor story.
 
 ## License
 
