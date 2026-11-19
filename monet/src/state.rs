@@ -1,12 +1,7 @@
-//! The states of an application.
+//! Per-worker application state.
 //!
-//! A *state* is a value that handlers share, such as a counter, a configuration or a connection
-//! pool. [`States`] is the collection of the states of one worker: a flat collection of values
-//! of different types, with at most one state of each type.
-//!
-//! Each worker builds its own [`States`] in the server factory. A handler, middleware or
-//! background job then asks for the states it needs by type, for example `async fn(&AuthState)`.
-//! The states are independent of each other: there is no root struct and no hierarchy.
+//! [`States`] holds at most one value per type. Each worker builds its own in the server factory,
+//! and handlers, middlewares and jobs borrow the ones they need by type, e.g. `async fn(&Config)`.
 
 use std::{
     any::{Any, TypeId, type_name},
@@ -14,7 +9,7 @@ use std::{
     hash::{BuildHasherDefault, Hasher},
 };
 
-/// A hasher for `TypeId` keys. A `TypeId` is already a hash, so it is used as it is.
+/// Hasher for `TypeId` keys, which are already hashes.
 #[derive(Default)]
 struct IdHasher(u64);
 
@@ -42,20 +37,14 @@ struct Slot {
     value: Box<dyn Any>,
 }
 
-/// The states of one worker, found by type.
+/// A worker's states, keyed by type.
 ///
 /// ```ignore
-/// let states = States::new()
-///     .add(AuthState::default())
-///     .add(VisitState::default())
-///     .add(Config { greeting: "hello" });
+/// let states = States::new().add(Config::load()).add(Visits::default());
 /// ```
 ///
-/// A type may be added only once. To hold two values of the same type, wrap each in its own
-/// newtype. A state may be `!Send`: the value is built on the worker that uses it. Mutate a state
-/// through `Cell`/`RefCell` fields, because a handler only gets `&T`.
-///
-/// A lookup costs about 2 ns: one hash probe and a type check.
+/// Each type may be added once; use newtypes for several values of one type. States may be `!Send`.
+/// Handlers get `&T`, so mutate through `Cell` or `RefCell`.
 #[derive(Default)]
 pub struct States {
     slots: HashMap<TypeId, Slot, BuildHasherDefault<IdHasher>>,
@@ -66,11 +55,11 @@ impl States {
         Self::default()
     }
 
-    /// Add a state.
+    /// Adds a state.
     ///
     /// # Panics
     ///
-    /// If a state of the same type was added before. Give one of them its own newtype.
+    /// If a state of the same type was already added.
     pub fn add<T: 'static>(mut self, value: T) -> Self {
         let name = type_name::<T>();
         let slot = Slot {
@@ -83,26 +72,15 @@ impl States {
         self
     }
 
-    /// Add all the states of `other`.
-    ///
-    /// This lets each part of an app build its own states where it is defined, and the app
-    /// combine them:
+    /// Adds all states of `other`, so each part of an app can define its own.
     ///
     /// ```ignore
-    /// fn auth_states() -> States {
-    ///     States::new().add(AuthState::default()).add(Sessions::default())
-    /// }
-    ///
-    /// let states = States::new()
-    ///     .add(Config::load())
-    ///     .merge(auth_states())
-    ///     .merge(blog_states());
+    /// let states = States::new().add(Config::load()).merge(auth::states());
     /// ```
     ///
     /// # Panics
     ///
-    /// If both sets have a state of the same type, as [`add`](Self::add) does. The message lists
-    /// every such type.
+    /// If both have a state of the same type. The message lists every such type.
     pub fn merge(mut self, other: States) -> Self {
         let mut twice: Vec<&str> = other
             .slots
@@ -122,20 +100,19 @@ impl States {
         self
     }
 
-    /// The state of type `T`, if there is one.
+    /// Returns the state of type `T`, if any.
     pub fn get<T: 'static>(&self) -> Option<&T> {
         self.slots
             .get(&TypeId::of::<T>())
             .and_then(|slot| slot.value.downcast_ref())
     }
 
-    /// The state of type `T`.
+    /// Returns the state of type `T`.
     ///
     /// # Panics
     ///
-    /// If there is no state of type `T`. The server checks the needs of all handlers and
-    /// middlewares before it starts, so this can only happen for a state that code asks for at
-    /// run time, for example a middleware type that calls `get` itself.
+    /// If there is none. Startup checks cover the states that handlers and middlewares declare, so
+    /// this only happens for undeclared lookups.
     pub fn expect<T: 'static>(&self) -> &T {
         self.get::<T>().unwrap_or_else(|| {
             panic!(
@@ -162,14 +139,14 @@ impl States {
         self.slots.contains_key(&id)
     }
 
-    /// The type names of all states, sorted, for messages.
+    /// State type names, sorted.
     pub(crate) fn names(&self) -> Vec<&'static str> {
         let mut names: Vec<_> = self.slots.values().map(|slot| slot.name).collect();
         names.sort_unstable();
         names
     }
 
-    /// The type ids and names of all states.
+    /// State type ids and names.
     pub(crate) fn provided(&self) -> Vec<(TypeId, &'static str)> {
         self.slots
             .iter()
@@ -184,7 +161,7 @@ impl std::fmt::Debug for States {
     }
 }
 
-/// A state that a handler or middleware needs. The server checks all of them at startup.
+/// A state that a handler or middleware needs, checked at startup.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct StateMetadata {
     pub(crate) id: TypeId,

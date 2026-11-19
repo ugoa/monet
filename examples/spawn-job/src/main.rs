@@ -1,4 +1,5 @@
-//! Startup jobs run once for the whole process, on one of the 3 workers: see stdout.
+//! `monet::block_on` migrates the db before the server starts. Startup jobs run once, on one of the
+//! 3 workers. See stdout.
 //!
 //! curl 0.0.0.0:9527/status
 //! curl 0.0.0.0:9527/fire              # stdout after 1s: plain job done
@@ -8,11 +9,10 @@
 
 use std::{cell::Cell, thread, time::Duration};
 
-use monet::{Request, Router, States, get, rt::time::sleep};
+use monet::{Request, Router, States, fc::prelude::*, get, rt::time::sleep};
 
-#[derive(Default)]
 struct Db {
-    migrated: Cell<bool>,
+    schema: u32,
 }
 
 #[derive(Default)]
@@ -28,9 +28,9 @@ struct Jobs {
 
 async fn status(_req: Request, db: &Db, cache: &Cache, jobs: &Jobs) -> String {
     format!(
-        "{:?}: db migrated: {}, cache warmed: {}, {} queued, {} done\n",
+        "{:?}: db schema v{}, cache warmed: {}, {} queued, {} done\n",
         thread::current().id(),
-        db.migrated.get(),
+        db.schema,
         cache.warmed.get(),
         jobs.queued.get(),
         jobs.done.get(),
@@ -57,31 +57,39 @@ async fn refresh(_req: Request, cache: &Cache, jobs: &Jobs) -> &'static str {
     "refreshing\n"
 }
 
-fn main() {
-    let version = String::from("v1.2.3");
+async fn migrate() -> u32 {
+    sleep(Duration::from_millis(2000)).await;
+    println!("[{:?}] migrated the db", thread::current().id());
+    7
+}
 
-    monet::Server::new(|| {
+async fn load_version() -> String {
+    sleep(Duration::from_millis(1000)).await;
+    String::from("v1.2.3")
+}
+
+fn main() {
+    // Finishes before the server starts. Both tasks run concurrently.
+    let (schema, version) = monet::block_on((migrate(), load_version()).join());
+
+    monet::Server::new(move || {
         let router = Router::new()
             .at("/status", get(status))
             .at("/fire", get(fire))
             .at("/refresh", get(refresh));
 
         let states = States::new()
-            .add(Db::default())
+            .add(Db { schema })
             .add(Cache::default())
             .add(Jobs::default());
         (router, states)
     })
     .bind("0.0.0.0:9527")
     .workers(3)
-    .spawn(async |db: &Db, cache: &Cache| {
-        sleep(Duration::from_millis(100)).await;
-        db.migrated.set(true);
-        println!("[{:?}] migrated the db", thread::current().id());
-
+    .spawn(async |cache: &Cache| {
         sleep(Duration::from_millis(200)).await;
         cache.warmed.set(true);
-        println!("[{:?}] then warmed the cache", thread::current().id());
+        println!("[{:?}] warmed the cache", thread::current().id());
     })
     .spawn(async |jobs: &Jobs| {
         loop {

@@ -1,4 +1,4 @@
-//! Background jobs: `spawn`, and the machinery that the worker loop and the server use.
+//! Background jobs.
 
 use std::{
     any::TypeId,
@@ -16,47 +16,41 @@ use futures_util::{FutureExt, Stream};
 
 use crate::state::{StateMetadata, States};
 
-/// A running background job. It runs on the worker thread, and may borrow the worker's states.
+/// A running job. It may borrow the worker's states.
 pub(crate) type JobFut<'a> = Pin<Box<dyn Future<Output = ()> + 'a>>;
 
-/// A queued background job. It is `'static`, so that a handler can queue it. The worker loop
-/// calls it later with the worker's states, which gives a future that borrows them.
+/// A queued job. The worker loop calls it with the worker's states.
 type Job = Box<dyn for<'a> FnOnce(&'a States) -> JobFut<'a>>;
 
 thread_local! {
-    /// Jobs that `spawn` queued, and the worker loop has not taken yet.
+    /// Jobs queued by `spawn`, not yet taken by the worker loop.
     static JOB_QUEUE: RefCell<Vec<Job>> = const { RefCell::new(Vec::new()) };
 
-    /// The waker of the worker loop, so that queueing a job wakes the loop.
+    /// Wakes the worker loop when a job is queued.
     static JOB_WAKER: RefCell<Option<Waker>> = const { RefCell::new(None) };
 
-    /// The state types of the current worker (`None` off a worker thread). `spawn` checks them in
-    /// the caller.
+    /// State types of the current worker; `None` off a worker thread.
     static WORKER_STATES: RefCell<Option<Vec<(TypeId, &'static str)>>> = const { RefCell::new(None) };
 
-    /// `true` while the server factory of this worker runs. The worker has no states yet, so the
-    /// startup jobs of the server can only be queued: the server checks them when the factory
-    /// returns. The public `spawn` is not allowed in this phase.
+    /// Whether this worker's factory is running. `spawn` is not allowed then.
     static IN_FACTORY: Cell<bool> = const { Cell::new(false) };
 
-    /// The states needed by the startup jobs of the server, which are queued while the factory
-    /// of the worker runs.
+    /// States needed by the startup jobs queued during the factory.
     static STARTUP_NEEDS: RefCell<Vec<StateMetadata>> = const { RefCell::new(Vec::new()) };
 }
 
-/// The worker built its `states`: remember their types, so that `spawn` can check its callers.
+/// Records the worker's state types, which `spawn` checks.
 pub(crate) fn set_worker_states(states: &States) {
     WORKER_STATES.with(|worker| *worker.borrow_mut() = Some(states.provided()));
 }
 
-/// The worker is about to run its factory.
+/// Marks the start of the worker's factory.
 pub(crate) fn begin_factory() {
     IN_FACTORY.with(|flag| flag.set(true));
     STARTUP_NEEDS.with(|needs| needs.borrow_mut().clear());
 }
 
-/// The factory returned `states`. Report the jobs that it spawned and that need a state that is
-/// not there, as (what needs it, the missing state).
+/// Marks the end of the factory. Returns the startup jobs' missing states as (job, state).
 pub(crate) fn end_factory(states: &States) -> Vec<(String, &'static str)> {
     IN_FACTORY.with(|flag| flag.set(false));
     STARTUP_NEEDS
@@ -76,20 +70,20 @@ fn queue_job(job: Job) {
     }
 }
 
-/// A job that is queued, with the states that it needs.
+/// A queued job and the states it needs.
 #[doc(hidden)]
 pub struct PendingJob {
     run: Job,
     needs: Vec<StateMetadata>,
 }
 
-/// Marker: a plain future, `async { .. }`.
+/// Marker: `async { .. }`.
 #[doc(hidden)]
 pub struct FutureJob;
-/// Marker: an async closure with no states, `async || { .. }`.
+/// Marker: `async || { .. }`.
 #[doc(hidden)]
 pub struct NoStatesJob;
-/// Marker: an async closure that borrows the states `T = (A, ..)`, `async |a: &A, ..| { .. }`.
+/// Marker: `async |a: &A, ..| { .. }` with the states `T = (A, ..)`.
 #[doc(hidden)]
 pub struct StatesJob<T>(PhantomData<fn() -> T>);
 
@@ -130,7 +124,7 @@ where
     }
 }
 
-/// Writes the job form for an async closure that takes the states `A, ..`.
+/// Implements [`IntoJob`] for async closures that take the states `A, ..`.
 macro_rules! job_forms {
     ($($a:ident),+) => {
         impl<F, $($a),+> IntoJob<StatesJob<($($a,)+)>> for F
@@ -171,46 +165,22 @@ job_forms!(
     S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12, S13, S14, S15, S16
 );
 
-/// Run a background job on the current worker. It does not block the request handlers.
+/// Runs a background job on the current worker.
 ///
-/// A job is written like a handler. It can be a plain future, or an async closure that borrows
-/// the states that it needs, up to 16, each as `&T`, in any order. Other states are not
-/// touched.
+/// A job is a future, or an async closure that borrows up to 16 of the worker's states.
 ///
 /// ```ignore
-/// monet::spawn(async { /* needs no state */ });
-///
-/// monet::spawn(async |stats: &JobStats| {
-///     stats.done.set(stats.done.get() + 1);
-/// });
-///
-/// monet::spawn(async |db: &Db, cfg: &Config| {
-///     db.save(&cfg.table).await;
-/// });
+/// monet::spawn(async { /* no states */ });
+/// monet::spawn(async |db: &Db, cfg: &Config| db.save(&cfg.table).await);
 /// ```
 ///
-/// The job runs later on this same worker, so `Cell` and `RefCell` states are fine. It can capture
-/// its own values with `async move`, and it can call `spawn` again. It can use any state of the
-/// worker, from any code that runs on the worker. Write the type of each state parameter, as in
-/// `|db: &Db|`.
-///
-/// Never hold a `RefCell` borrow across an `.await` in a job. A job that panics is logged and
-/// dropped. It does not stop the worker.
-///
-/// # Startup jobs
-///
-/// Do not call this function in the server factory. To start a job when the server starts, declare
-/// it on the server with [`Server::spawn`](crate::Server::spawn) (on one worker). It starts the
-/// job when the worker's factory has returned, and checks what the job needs before the server
-/// serves.
+/// The job runs on the same thread, so it needn't be `Send`. A job that panics is logged and
+/// dropped. To start a job when the server starts, use [`Server::spawn`](crate::Server::spawn).
 ///
 /// # Panics
 ///
-/// In the server factory, always.
-///
-/// A job that needs states panics here, in the caller, if it is not called on a worker thread, or
-/// if the worker has no state of one of the types. The message lists all missing types. A plain
-/// future needs no state and can be spawned anywhere else.
+/// - In the server factory.
+/// - If the job takes states and this is not a worker thread, or the worker lacks one of them.
 pub fn spawn<M>(job: impl IntoJob<M>) {
     if IN_FACTORY.with(Cell::get) {
         panic!(
@@ -221,7 +191,7 @@ pub fn spawn<M>(job: impl IntoJob<M>) {
     spawn_pending(job.into_job());
 }
 
-/// Queue a job that was already converted. The part of [`spawn`] that does the work.
+/// Queues a converted job.
 fn spawn_pending(job: PendingJob) {
     let PendingJob { run, needs } = job;
 
@@ -262,9 +232,8 @@ fn spawn_pending(job: PendingJob) {
     queue_job(run);
 }
 
-/// One step of the job part of the worker loop: take the queued jobs, remember the loop's
-/// waker, and poll the running jobs. It is `Ready` when one job has finished, and `Pending` when
-/// no job has finished (or no job is running).
+/// Takes newly queued jobs, stores the loop's waker, and polls the running jobs. Ready when a job
+/// finishes.
 pub(crate) fn poll_jobs<'a>(
     cx: &mut Context<'_>,
     states: &'a States,
@@ -292,15 +261,15 @@ pub(crate) fn poll_jobs<'a>(
     }
 }
 
-/// A job that only one worker starts at startup: the first worker that takes it.
+/// A startup job, run by the first worker that takes it.
 pub(crate) type StartupJob = Arc<Mutex<Option<Box<dyn FnOnce() -> PendingJob + Send>>>>;
 
 pub(crate) fn one_worker_job<M>(job: impl IntoJob<M> + Send) -> StartupJob {
     Arc::new(Mutex::new(Some(Box::new(move || job.into_job()))))
 }
 
-/// Queue the startup jobs of the server on this worker. It runs while the worker's factory runs,
-/// before the states exist, so what the jobs need is checked when the factory returns.
+/// Queues the server's startup jobs on this worker. Runs during the factory, so the jobs' needs are
+/// checked when it returns.
 pub(crate) fn queue_startup_jobs(one_worker: &[StartupJob]) {
     for slot in one_worker {
         let make = slot.lock().unwrap_or_else(|e| e.into_inner()).take();

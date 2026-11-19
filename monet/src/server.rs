@@ -23,7 +23,6 @@ use crate::{
         IntoJob, JobFut, StartupJob, begin_factory, end_factory, one_worker_job, poll_jobs,
         queue_startup_jobs, set_worker_states,
     },
-    logging::try_enable_tracing,
     router::report_missing,
     runtime,
     state::States,
@@ -37,14 +36,7 @@ enum Event<Io> {
     BackgroundJobCompleted,
 }
 
-/// What a server factory may return: the worker's router together with its states, in either
-/// order, or just a `Router` for an app without states.
-///
-/// | factory returns      | meaning                        |
-/// |----------------------|--------------------------------|
-/// | `Router`             | an app without states          |
-/// | `(Router, States)`   | an app with per-worker states  |
-/// | `(States, Router)`   | the same, in the other order   |
+/// What a server factory returns: `Router`, `(Router, States)` or `(States, Router)`.
 #[diagnostic::on_unimplemented(
     message = "a server factory must return `Router`, `(Router, States)` or `(States, Router)`",
     note = "build the states with `States::new().add(a).add(b)` and return `(router, states)`"
@@ -72,10 +64,10 @@ impl IntoApp for (States, Router) {
     }
 }
 
-/// Marker: no address bound yet, see [`Server::bind`]. A server in this state can't `run`.
+/// Marker for a server without an address. See [`Server::bind`].
 pub struct Unbound;
 
-/// An address the server can listen on; see [`Server::bind`].
+/// An address to listen on. See [`Server::bind`].
 #[diagnostic::on_unimplemented(
     message = "this server has no address to listen on, or `{Self}` is not a usable address",
     label = "call `.bind(addr)` before `.run()`"
@@ -84,16 +76,15 @@ pub trait ListenAddr: ToSocketAddrs {}
 
 impl<A: ToSocketAddrs> ListenAddr for A {}
 
-/// Marker: the factory is a plain closure, `|| router` or `|| (router, states)`.
+/// Marker: `|| app`.
 #[doc(hidden)]
 pub struct SyncFactory;
 
-/// Marker: the factory is an async closure, `async || { .. }`, for setup that needs `.await`.
+/// Marker: `async || app`.
 #[doc(hidden)]
 pub struct AsyncFactory;
 
-/// A server factory: a closure, sync or `async`, that builds one worker's app. Implemented
-/// for both forms so that users never name this trait or its marker `M`.
+/// A server factory, sync or async.
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
     message = "a server factory must be a closure returning `Router`, `(Router, States)` or \
@@ -131,33 +122,20 @@ where
     }
 }
 
-/// Multi-threaded server: one worker per core, each with its own router and states.
+/// A thread-per-core HTTP server.
 ///
 /// ```ignore
-/// // no states, or states that need no setup: a plain closure
-/// monet::Server::new(|| (router, States::new().add(Auth::default()).add(Config::load())))
+/// monet::Server::new(async || (router(), States::new().add(Db::connect().await)))
 ///     .bind("0.0.0.0:9527")
 ///     .run();
-///
-/// // states that need `.await` to set up: an async closure
-/// monet::Server::new(async || {
-///     let states = States::new().add(Database::connect().await);
-///     (router, states)
-/// })
-/// .bind("0.0.0.0:9527")
-/// .run();
 /// ```
 ///
-/// `factory` runs once **on each worker thread, inside that worker's runtime**, and returns the
-/// worker's router together with its [`States`], in either order (or only a `Router` when there
-/// are none; see [`IntoApp`]). Because it runs on the worker, a state may be `!Send` (`Cell`, `RefCell`,
-/// per-core connections, ...); only the factory itself must be `Send + Sync`.
+/// The factory runs once on each worker, on that worker's runtime, and returns its router and
+/// [`States`] (see [`IntoApp`]). States are per worker and may be `!Send`; the factory must be
+/// `Send + Sync`. To share data across workers, capture an `Arc`.
 ///
-/// Before a worker serves, the server checks that its states include everything that its
-/// handlers and middlewares ask for, and it panics with a list of what is missing if not.
-///
-/// States are **per worker**, not global: to share data across workers, capture an `Arc` in the
-/// factory and put a clone of it in the states.
+/// Before serving, each worker checks that its states cover every handler and middleware, and
+/// panics with the missing ones if not.
 pub struct Server<F, A = Unbound, M = SyncFactory> {
     factory: Arc<F>,
     socket_addrs: A,
@@ -185,7 +163,7 @@ impl<F, A, M> Server<F, A, M>
 where
     F: AppFactory<M>,
 {
-    /// The address(es) to listen on.
+    /// Sets the address to listen on. It is resolved when the server runs.
     pub fn bind<A2>(self, addrs: A2) -> Server<F, A2, M>
     where
         A2: ListenAddr,
@@ -205,38 +183,26 @@ where
         self
     }
 
-    /// Start a background job on **one worker** when the server starts: the first worker that is
-    /// ready. It runs once for the whole process, with the states of that worker.
+    /// Runs a job once, on the first worker that is ready, after its factory returns.
     ///
-    /// The job is written like the argument of [`spawn`](crate::spawn): a future, or an async
-    /// closure that borrows the states that it needs. It starts as soon as the worker's factory
-    /// returns, so the states that the factory built are there, and the server checks that they
-    /// exist before it serves. It does not delay serving.
-    ///
-    /// The job only has to be `Send`, because only one worker takes it. To use a value that is not
-    /// `Send`, put it in a state: a state may be `!Send`, and the job borrows it. Jobs that start
-    /// later, for example in a handler, use [`spawn`](crate::spawn).
+    /// The job takes the same forms as [`spawn`](crate::spawn), and its states are checked before
+    /// serving. It doesn't delay serving. The job must be `Send`; its states needn't be.
     ///
     /// ```ignore
-    /// Server::new(|| (router, States::new().add(Db::default())))
-    ///     .bind(addr)
-    ///     .spawn(async |db: &Db| { /* run the migrations */ })
-    ///     .run();
+    /// Server::new(factory).bind(addr).spawn(async |db: &Db| db.migrate().await).run();
     /// ```
     pub fn spawn<J>(mut self, job: impl IntoJob<J> + Send) -> Self {
         self.startup_jobs.push(one_worker_job(job));
         self
     }
 
-    /// Run the server, blocking the current thread until the workers exit.
+    /// Runs the server, blocking until the workers exit.
     pub fn run(self)
     where
         // A method-level (not impl-level) bound so that rustc reports the custom diagnostic
         // above instead of "method exists but its trait bounds were not satisfied".
         A: ListenAddr,
     {
-        try_enable_tracing();
-
         let mut core_ids = core_affinity::get_core_ids().expect("no reason to fail");
         if self.workers > 0 && self.workers < core_ids.len() {
             core_ids.truncate(self.workers);
@@ -357,7 +323,7 @@ where
     runtime::block_on(app);
 }
 
-/// Binds the first address that works, like `TcpListener::bind` does.
+/// Binds the first address that works.
 fn bind_any(addrs: &[SocketAddr], reuse_port: bool) -> runtime::Listener {
     let mut last_err = None;
     for &addr in addrs {

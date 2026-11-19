@@ -1,6 +1,4 @@
-//! The runtime-specific parts of monet: creating a worker's runtime, its listener, and the file
-//! reads of `ServeDir`. The rest of the crate goes through this module only. The runtime crate
-//! itself is public as [`crate::rt`].
+//! Runtime-specific code: worker runtimes, listeners and file reads.
 
 use std::{future::Future, io, net::SocketAddr};
 
@@ -21,13 +19,22 @@ use self::compio as imp;
 
 pub(crate) use imp::{Listener, fs};
 
-/// Runs `future` to completion on a new single-threaded runtime, on the current thread.
-pub(crate) fn block_on<F: Future>(future: F) -> F::Output {
+/// Runs a future to completion on a new single-threaded runtime, then drops the runtime.
+///
+/// Use it in `main` for startup work before [`Server::run`](crate::Server::run). Join futures with
+/// [`fc`](crate::fc) to run them concurrently.
+///
+/// ```
+/// use monet::fc::prelude::*;
+///
+/// let (a, b) = monet::block_on(async { (async { 1 }, async { 2 }).join().await });
+/// assert_eq!((a, b), (1, 2));
+/// ```
+pub fn block_on<F: Future>(future: F) -> F::Output {
     imp::block_on(future)
 }
 
-/// A listening socket for `addr`. With `reuse_port`, every worker binds its own socket to the
-/// same port and the kernel spreads connections across them (macOS doesn't balance them).
+/// Binds a listening socket. With `reuse_port`, each worker binds its own socket to the same port.
 pub(crate) fn bind(addr: SocketAddr, reuse_port: bool, backlog: i32) -> io::Result<Listener> {
     let socket = Socket::new(Domain::for_address(addr), Type::STREAM, Some(Protocol::TCP))?;
     #[cfg(unix)]
@@ -41,7 +48,7 @@ pub(crate) fn bind(addr: SocketAddr, reuse_port: bool, backlog: i32) -> io::Resu
 
 #[cfg(test)]
 mod tests {
-    /// With both features on, as well as with `tokio-rt` alone, the worker runs on tokio.
+    /// Whenever `tokio-rt` is on, tokio is the runtime.
     #[cfg(feature = "tokio-rt")]
     #[test]
     fn tokio_is_picked_whenever_tokio_rt_is_on() {

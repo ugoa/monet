@@ -222,10 +222,10 @@ monet::Server::new(|| {
   `Server::spawn`.
 - **The job must be `Send`.** To use a value that is not `Send` or not `Clone`, put it in a state: a state may be
   `!Send`, and the job borrows it.
-- Work that must finish before any worker serves can run in `main`, before `Server::run`, or in
-  the `async ||` factory itself, before it returns.
+- Work that must finish before any worker serves can run in `main` with `monet::block_on` (see
+  [Startup work](#startup-work)), or in the `async ||` factory itself, before it returns.
 
-See the `startup-job` example.
+See the `spawn-job` example.
 
 ### Middleware
 
@@ -354,26 +354,27 @@ Your handlers' code is the same on both. Use tokio to reach crates that need it,
 `reqwest`. Use compio for io-uring, including async file reads in `ServeDir`, which tokio sends to a
 thread pool. If both features are enabled, tokio is used, so turn the default off to get compio.
 
-`monet::rt` is the runtime crate itself, tokio or compio, at the exact version that the workers run
-on. Use anything it offers, such as `rt::time::sleep`, without adding the crate yourself. Its API is
-the runtime's own, so code that uses it is written for that runtime. To run async code in `main`
-before `Server::run`, such as database migrations, start a runtime of your own:
+`monet::rt` re-exports the selected runtime crate, so you can use it without your own dependency,
+e.g. `monet::rt::time::sleep`. Code that uses it is specific to that runtime.
+
+`monet::fc` re-exports [futures-concurrency](https://docs.rs/futures-concurrency), which works on
+both runtimes: `.join()`, `.try_join()`, `.race()`, `.merge()` and `FutureGroup`.
+
+### Startup work
+
+Run one-off async work before the server starts, such as migrations, with `monet::block_on`:
 
 ```rust
-let rt = monet::rt::runtime::Builder::new_current_thread().enable_all().build()?;  // tokio
-let rt = monet::rt::runtime::Runtime::new()?;                                      // compio
-rt.block_on(async { /* join as many futures as you like */ });
+use monet::fc::prelude::*;
+
+let (config, geo) = monet::block_on(async {
+    migrate().await?;
+    (load_config(), load_geo_db()).try_join().await
+})?;
 ```
 
-`monet::fc` is [futures-concurrency](https://docs.rs/futures-concurrency), the version that the
-worker loop uses. It works the same on both runtimes, so code that uses only `fc` doesn't need to
-change if you switch runtimes:
-
-```rust
-use monet::fc::prelude::*;  // .join(), .try_join(), .race(), .merge()
-
-let (config, geo) = (load_config(), load_geo_db()).try_join().await?;
-```
+Return plain data only. A pool or client created there stops working when `block_on` returns, so
+create those in the server factory, which runs on each worker's runtime.
 
 ## Examples
 
@@ -384,7 +385,7 @@ The [`examples`](examples) folder has one workspace package per topic, each a si
 | Handlers | `define-handler` | `async fn`s with 0, 1 or more states, closures, and a type that implements `Handler` |
 | Middleware | `define-middleware` | The order of `wrap_by` layers, middlewares with states, a type that implements `Middleware`, and `CatchPanic` |
 | State | `manage-state` | One state built with `.await`, several independent states, data shared by all workers, and modules that bring their own `States` |
-| Background jobs | `spawn-job` | Startup jobs with `Server::spawn`, and `monet::spawn` from a handler |
+| Background jobs | `spawn-job` | `monet::block_on` before the server starts, startup jobs with `Server::spawn`, and `monet::spawn` from a handler |
 | Router | `define-router` | `at`, per-method handlers, `any`, `nest`, `merge`, wildcards, `serve_dir`, and `catch` |
 | Request | `parse-request` | Path, query, headers, form, JSON and raw body extractors, and request extensions |
 | Response | `return-response` | The built-in `IntoResponse` types, `Result`, and a hand-built `http::Response` |

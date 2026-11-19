@@ -8,14 +8,14 @@ use crate::{
     state::{StateMetadata, States},
 };
 
+/// Handles a request. `async fn`s become handlers automatically; implement this for a custom type.
 pub trait Handler: 'static {
     fn call<'a>(&'a self, states: &'a States, req: Request) -> ResponseFuture<'a>;
 
-    /// The states that this handler looks up with [`States::expect`] or [`States::get`].
+    /// Declares the states this handler looks up, so missing ones are reported at startup.
     ///
-    /// The server checks them before it starts, so that a missing state is reported at startup
-    /// and not when a request arrives. Handlers that are `async fn`s report this automatically; a
-    /// handler type that looks up states itself should list them here.
+    /// `async fn` handlers do this automatically. Implement it for a type that calls
+    /// [`States::expect`] or [`States::get`].
     fn need(&self, _out: &mut Vec<StateMetadata>) {}
 
     fn name(&self) -> &str {
@@ -113,13 +113,12 @@ where
     }
 }
 
-/// Adapter for `AsyncFn(Request, &A, ..)` handlers, for any number of states.
+/// Adapter for `AsyncFn(Request, &A, ..)` handlers.
 #[doc(hidden)]
 pub struct WithStatesFn<F, T>(F, PhantomData<fn() -> T>);
 
-/// Writes the handler form that takes the states `S1, ..`.
-///
-/// The adapter type is shared by all sizes: the tuple of states in the type tells the impls apart.
+/// Implements [`IntoHandler`] for handlers that take the states `S1, ..`. One adapter type serves
+/// every arity; the state tuple tells the impls apart.
 macro_rules! state_forms {
     ($($s:ident),+) => {
         impl<F, Resp, $($s),+> Handler for WithStatesFn<F, ($($s,)+)>

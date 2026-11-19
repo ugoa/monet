@@ -8,8 +8,7 @@ use crate::{BoxError, Form, Json, body::Body, types::Html};
 
 pub type Response<T = Body> = HttpResponse<T>;
 
-/// A boxed, non-`Send` response future that may borrow from the handler or middleware and the
-/// worker's states.
+/// A boxed, non-`Send` response future. It may borrow from its handler and the worker's states.
 pub type ResponseFuture<'a> = Pin<Box<dyn Future<Output = Response> + 'a>>;
 
 pub trait IntoResponse {

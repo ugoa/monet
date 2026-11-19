@@ -12,10 +12,7 @@ use crate::{
     state::{StateMetadata, States},
 };
 
-/// A step in the request pipeline that may inspect/modify the request and the response.
-///
-/// `states` are the worker's states. They are borrowed (never cloned) for the duration of the
-/// request, so interior mutability (`Cell`/`RefCell`) is all a middleware needs to mutate one.
+/// Runs around a handler, and can change the request or the response.
 pub trait Middleware: 'static {
     #[must_use]
     fn transform<'a>(
@@ -25,11 +22,10 @@ pub trait Middleware: 'static {
         chain: Chain<'a>,
     ) -> ResponseFuture<'a>;
 
-    /// The states that this middleware looks up with [`States::expect`] or [`States::get`].
+    /// Declares the states this middleware looks up, so missing ones are reported at startup.
     ///
-    /// The server checks them before it starts, so that a missing state is reported at startup
-    /// and not when a request arrives. Middlewares that are `async fn`s report this
-    /// automatically; a middleware type that looks up states itself should list them here.
+    /// `async fn` middlewares do this automatically. Implement it for a type that calls
+    /// [`States::expect`] or [`States::get`].
     fn need(&self, _out: &mut Vec<StateMetadata>) {}
 
     fn name(&self) -> &str {
@@ -126,13 +122,12 @@ where
     }
 }
 
-/// Adapter for `AsyncFn(Request, Chain, &A, ..)` middlewares, for any number of states.
+/// Adapter for `AsyncFn(Request, Chain, &A, ..)` middlewares.
 #[doc(hidden)]
 pub struct WithStatesFn<F, T>(F, PhantomData<fn() -> T>);
 
-/// Writes the middleware form that takes the states `S1, ..`.
-///
-/// The adapter type is shared by all sizes: the tuple of states in the type tells the impls apart.
+/// Implements [`IntoMiddleware`] for middlewares that take the states `S1, ..`. One adapter type
+/// serves every arity; the state tuple tells the impls apart.
 macro_rules! state_forms {
     ($($s:ident),+) => {
         impl<F, Resp, $($s),+> Middleware for WithStatesFn<F, ($($s,)+)>

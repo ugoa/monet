@@ -27,9 +27,8 @@ type RouteId = usize;
 
 /// Routes requests to handlers.
 ///
-/// Handlers and middlewares get the states they ask for (`&T`) from the worker's [`States`]. The
-/// router knows what each of them needs, so the server checks it all at startup, before it serves.
-/// [`Router::validate`] runs the same check on demand, for example in a test.
+/// At startup the server checks that the worker's [`States`] cover every handler and middleware.
+/// [`Router::validate`] runs the same check, e.g. in a test.
 #[derive(Debug, Default)]
 pub struct Router {
     matcher: matchit::Router<RouteId>,
@@ -66,9 +65,7 @@ pub struct SharedLayers {
     pub middlewares: Vec<Rc<dyn Middleware>>,
 }
 
-/// The remaining middlewares + handler of a request.
-///
-/// It carries the worker's [`States`], so `chain.next(req)` forwards them to the next layer.
+/// The remaining middlewares and handler of a request.
 pub struct Chain<'a> {
     layers: Rc<RefCell<SharedLayers>>,
     states: &'a States,
@@ -261,11 +258,10 @@ impl Router {
         self
     }
 
-    /// Check that `states` has every state that a handler or middleware of this router needs.
+    /// Checks that `states` has every state this router's handlers and middlewares need.
     ///
-    /// The server runs the same check on each worker before it starts serving, so you don't need
-    /// to call this yourself. It is useful to catch a missing state earlier, for example in a test.
-    /// The error lists every missing state, with the name of everything that needs it.
+    /// The server runs this at startup. Call it to catch a missing state earlier, e.g. in a test.
+    /// The error lists each missing state and what needs it.
     pub fn validate(&self, states: &States) -> Result<(), String> {
         let problems = self.missing(states);
         if problems.is_empty() {
@@ -275,8 +271,7 @@ impl Router {
         }
     }
 
-    /// Every state that a handler or middleware needs and `states` lacks, as (what needs it, the
-    /// missing state).
+    /// Missing states, as (what needs it, the state).
     pub(crate) fn missing(&self, states: &States) -> Vec<(String, &'static str)> {
         // Without repeats: a middleware is shared by many routes.
         let mut problems: Vec<(String, &'static str)> = Vec::new();
@@ -479,7 +474,7 @@ fn concat_path(prefix: &str, rest: &str) -> String {
     }
 }
 
-/// Note every state in `needs` that `states` does not have.
+/// Records each state in `needs` that `states` lacks.
 fn record(
     problems: &mut Vec<(String, &'static str)>,
     states: &States,
@@ -497,7 +492,7 @@ fn record(
     }
 }
 
-/// The startup error for missing states: one line for each problem, then the states that exist.
+/// Formats the startup error: one line per missing state, then the available states.
 pub(crate) fn report_missing(mut problems: Vec<(String, &'static str)>, states: &States) -> String {
     problems.sort();
     problems.dedup();

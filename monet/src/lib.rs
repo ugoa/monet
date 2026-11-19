@@ -20,38 +20,30 @@ pub use crate::{
     request::Request,
     response::{IntoResponse, Response, ResponseFuture},
     router::{Chain, Router, get, post},
+    runtime::block_on,
     server::{IntoApp, ListenAddr, Server, Unbound},
     state::States,
     types::{Form, Json, Path},
 };
 
-/// The async runtime that monet runs on, the very crate and version that the workers use: tokio
-/// with the `tokio-rt` feature (the default), compio with `compio-rt`. Reach for anything it
-/// offers, such as `rt::time::sleep`, without depending on the runtime crate yourself.
-///
-/// Each worker runs a single-threaded runtime of its own, so a task you spawn on it stays on
-/// that worker. `monet::spawn` is the one that can borrow the worker's states.
+/// The runtime crate monet runs on: tokio (`tokio-rt`, the default) or compio (`compio-rt`), at the
+/// version the workers use. Each worker runs its own single-threaded runtime.
 #[cfg(all(feature = "compio-rt", not(feature = "tokio-rt")))]
 pub use ::compio as rt;
-/// The async runtime that monet runs on, the very crate and version that the workers use: tokio
-/// with the `tokio-rt` feature (the default), compio with `compio-rt`. Reach for anything it
-/// offers, such as `rt::time::sleep`, without depending on the runtime crate yourself.
-///
-/// Each worker runs a single-threaded runtime of its own, so a task you spawn on it stays on
-/// that worker. `monet::spawn` is the one that can borrow the worker's states.
+/// The runtime crate monet runs on: tokio (`tokio-rt`, the default) or compio (`compio-rt`), at the
+/// version the workers use. Each worker runs its own single-threaded runtime.
 #[cfg(feature = "tokio-rt")]
 pub use ::tokio as rt;
 
-/// [futures-concurrency](https://docs.rs/futures-concurrency), the version that monet's worker loop
-/// uses: join, race and merge futures and streams, and keep a group of them in a `FutureGroup`.
-/// Unlike [`rt`], it works the same on every runtime.
+/// [futures-concurrency](https://docs.rs/futures-concurrency), the version monet uses. It works on
+/// any runtime.
 ///
 /// ```
 /// use monet::fc::prelude::*;
 ///
-/// async fn load() -> (u32, &'static str) {
-///     (async { 7 }, async { "monet" }).join().await
-/// }
+/// # async fn f() {
+/// let (a, b) = (async { 1 }, async { 2 }).join().await;
+/// # }
 /// ```
 pub use ::futures_concurrency as fc;
 

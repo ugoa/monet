@@ -183,9 +183,9 @@ impl Request {
         }
     }
 
-    /// Request-scoped extension data (e.g. matched path params, the authenticated user).
+    /// Returns the request extension of type `T`, e.g. the authenticated user.
     ///
-    /// This is *not* the application state: that is passed to handlers as `&S`.
+    /// Extensions are per request. Application state is passed to handlers as `&T`.
     pub fn ext<T: 'static>(&self) -> Option<&T> {
         self.extensions.get()
     }
