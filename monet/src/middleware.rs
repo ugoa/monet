@@ -8,7 +8,7 @@ use std::{any::type_name, marker::PhantomData};
 use crate::{
     request::Request,
     response::{IntoResponse, ResponseFuture},
-    router::Chain,
+    router::Next,
     state::{StateMetadata, States},
 };
 
@@ -19,7 +19,7 @@ pub trait Middleware: 'static {
         &'a self,
         states: &'a States,
         request: Request,
-        chain: Chain<'a>,
+        next: Next<'a>,
     ) -> ResponseFuture<'a>;
 
     /// Declares the states this middleware looks up, so missing ones are reported at startup.
@@ -42,11 +42,11 @@ impl std::fmt::Debug for dyn Middleware {
 // ---------------------------------------------------------------------------------------
 // Closure / `async fn` support.
 //
-// A middleware takes the request first, the chain second, and then any number of states (up to
+// A middleware takes the request first, `next` second, and then any number of states (up to
 // 16), each as `&T`, in whatever order you like:
 //
-//     async fn m(req: Request, chain: Chain<'_>) -> ..
-//     async fn n(req: Request, chain: Chain<'_>, visits: &Visits) -> ..
+//     async fn m(req: Request, next: Next<'_>) -> ..
+//     async fn n(req: Request, next: Next<'_>, visits: &Visits) -> ..
 //
 // As for handlers, registration goes through `IntoMiddleware<M>`, where the inferred marker `M`
 // tells the impls apart. See the `handler` module.
@@ -55,10 +55,10 @@ impl std::fmt::Debug for dyn Middleware {
 /// Marker: a type that implements [`Middleware`] itself.
 #[doc(hidden)]
 pub struct Custom;
-/// Marker: `async fn(Request, Chain)`.
+/// Marker: `async fn(Request, Next)`.
 #[doc(hidden)]
 pub struct Plain;
-/// Marker: `async fn(Request, Chain, &A, ..)` with the states `T = (A, ..)`.
+/// Marker: `async fn(Request, Next, &A, ..)` with the states `T = (A, ..)`.
 #[doc(hidden)]
 pub struct WithStates<T>(PhantomData<fn() -> T>);
 
@@ -67,11 +67,11 @@ pub struct WithStates<T>(PhantomData<fn() -> T>);
 #[diagnostic::on_unimplemented(
     message = "`{Self}` can't be used as a middleware",
     label = "not a middleware",
-    note = "a middleware is an `async fn` whose parameters are the `Request`, the `Chain<'_>`, and \
+    note = "a middleware is an `async fn` whose parameters are the `Request`, the `Next<'_>`, and \
             then up to 16 states, each as `&State`, in any order; or a type that implements \
             `Middleware`",
-    note = "the request comes first and the chain second: \
-            `async fn(req: Request, chain: Chain<'_>, auth: &Auth)`"
+    note = "the request comes first and `next` second: \
+            `async fn(req: Request, next: Next<'_>, auth: &Auth)`"
 )]
 pub trait IntoMiddleware<M>: 'static {
     type Middleware: Middleware;
@@ -87,22 +87,22 @@ impl<M: Middleware> IntoMiddleware<Custom> for M {
     }
 }
 
-/// Adapter for `AsyncFn(Request, Chain)` middlewares.
+/// Adapter for `AsyncFn(Request, Next)` middlewares.
 #[doc(hidden)]
 pub struct PlainFn<F>(F);
 
 impl<F, Resp> Middleware for PlainFn<F>
 where
-    F: 'static + AsyncFn(Request, Chain<'_>) -> Resp,
+    F: 'static + AsyncFn(Request, Next<'_>) -> Resp,
     Resp: IntoResponse,
 {
     fn transform<'a>(
         &'a self,
         _states: &'a States,
         req: Request,
-        chain: Chain<'a>,
+        next: Next<'a>,
     ) -> ResponseFuture<'a> {
-        Box::pin(async move { (self.0)(req, chain).await.into_response() })
+        Box::pin(async move { (self.0)(req, next).await.into_response() })
     }
 
     fn name(&self) -> &str {
@@ -112,7 +112,7 @@ where
 
 impl<F, Resp> IntoMiddleware<Plain> for F
 where
-    F: 'static + AsyncFn(Request, Chain<'_>) -> Resp,
+    F: 'static + AsyncFn(Request, Next<'_>) -> Resp,
     Resp: IntoResponse,
 {
     type Middleware = PlainFn<F>;
@@ -122,7 +122,7 @@ where
     }
 }
 
-/// Adapter for `AsyncFn(Request, Chain, &A, ..)` middlewares.
+/// Adapter for `AsyncFn(Request, Next, &A, ..)` middlewares.
 #[doc(hidden)]
 pub struct WithStatesFn<F, T>(F, PhantomData<fn() -> T>);
 
@@ -132,7 +132,7 @@ macro_rules! state_forms {
     ($($s:ident),+) => {
         impl<F, Resp, $($s),+> Middleware for WithStatesFn<F, ($($s,)+)>
         where
-            F: 'static + AsyncFn(Request, Chain<'_>, $(&$s),+) -> Resp,
+            F: 'static + AsyncFn(Request, Next<'_>, $(&$s),+) -> Resp,
             Resp: IntoResponse,
             $($s: 'static,)+
         {
@@ -140,10 +140,10 @@ macro_rules! state_forms {
                 &'a self,
                 states: &'a States,
                 req: Request,
-                chain: Chain<'a>,
+                next: Next<'a>,
             ) -> ResponseFuture<'a> {
                 Box::pin(async move {
-                    (self.0)(req, chain, $(states.expect::<$s>()),+).await.into_response()
+                    (self.0)(req, next, $(states.expect::<$s>()),+).await.into_response()
                 })
             }
 
@@ -158,7 +158,7 @@ macro_rules! state_forms {
 
         impl<F, Resp, $($s),+> IntoMiddleware<WithStates<($($s,)+)>> for F
         where
-            F: 'static + AsyncFn(Request, Chain<'_>, $(&$s),+) -> Resp,
+            F: 'static + AsyncFn(Request, Next<'_>, $(&$s),+) -> Resp,
             Resp: IntoResponse,
             $($s: 'static,)+
         {

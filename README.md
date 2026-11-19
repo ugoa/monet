@@ -32,8 +32,8 @@ fn main() {
   The server checks at startup that every state that a handler asks for was added.
 - **Structured concurrency** — in-flight requests, accepted connections, and background jobs are
   all tracked and raced inside a single event loop, so nothing is left dangling.
-- **Composable middleware** — plain `async fn(Request, Chain) -> Response` functions, wrapped in
-  order with `wrap_by`.
+- **Composable middleware** — plain `async fn(Request, Next) -> Response` functions, wrapped in
+  order with `wrap`.
 - **Type-safe extractors** — deserialize path params, query strings, forms, and JSON into your
   own types via `serde`.
 
@@ -87,7 +87,7 @@ async fn banner2(_req: Request, visits: &Visits, cfg: &Config) -> String { .. } 
 Closures work too: `get(async |_req: Request| "ok")` or `get(async |_req: Request, auth: &Auth| ..)`.
 Annotate every closure parameter.
 
-A middleware takes the `Request` first, then the `Chain<'_>`, then 0 to 16 states in any
+A middleware takes the `Request` first, then the `Next<'_>`, then 0 to 16 states in any
 order. See Middleware below.
 
 ### Application state
@@ -101,7 +101,7 @@ monet::Server::new(|| {
     let router = Router::new()
         .at("/login", get(login))
         .nest("/api", api_router())
-        .wrap_by(count_requests);
+        .wrap(count_requests);
 
     let states = States::new()
         .add(Auth::default())
@@ -229,20 +229,20 @@ See the `spawn-job` example.
 
 ### Middleware
 
-Middlewares are just async functions `async fn(Request, Chain) -> Response`, so they can run code
-before and after `chain.next(req).await`. Like handlers, they can ask for states, after the
-request and the chain: `async fn(Request, Chain<'_>, &T, ..)`, with up to 16 states in any order. Applied
-bottom-up via `wrap_by`:
+Middlewares are just async functions `async fn(Request, Next) -> Response`, so they can run code
+before and after `next.run(req).await`. Like handlers, they can ask for states, after the
+request and `next`: `async fn(Request, Next<'_>, &T, ..)`, with up to 16 states in any order. Each
+`wrap` adds a layer around the ones before it:
 
 ```rust
 Router::new()
     .at("/", get(handler))
-    .wrap_by(inner)   // runs first
-    .wrap_by(outer)   // wraps inner
-    .wrap_by(outmost) // wraps outer
+    .wrap(inner)   // closest to the handler
+    .wrap(outer)   // wraps inner
+    .wrap(outmost) // wraps outer, so it runs first
 ```
 
-`Chain` has a lifetime, so write it as `Chain<'_>` in function signatures.
+`Next` has a lifetime, so write it as `Next<'_>` in function signatures.
 
 #### Middleware from plugins
 
@@ -251,11 +251,11 @@ There are two ways to write the middleware:
 
 ```rust
 // 1. An `async fn` that takes the plugin's state. The router finds it by type:
-pub async fn count_visits(req: Request, chain: Chain<'_>, visits: &VisitState) -> Response { .. }
+pub async fn count_visits(req: Request, next: Next<'_>, visits: &VisitState) -> Response { .. }
 
 // 2. A type that implements `Middleware` and looks its state up itself:
 impl Middleware for Audit {
-    fn transform<'a>(&'a self, states: &'a States, req: Request, chain: Chain<'a>) -> ResponseFuture<'a> {
+    fn transform<'a>(&'a self, states: &'a States, req: Request, next: Next<'a>) -> ResponseFuture<'a> {
         let audit = states.expect::<AuditState>();
         ..
     }
@@ -263,15 +263,15 @@ impl Middleware for Audit {
 }
 ```
 
-The app adds the plugin's state to its `States` and calls `wrap_by`. Nothing else connects them:
+The app adds the plugin's state to its `States` and calls `wrap`. Nothing else connects them:
 
 ```rust
 let states = States::new().add(VisitState::default()).add(AuditState::default());
 
 Router::new()
     .at("/", get(home))
-    .wrap_by(count_visits)
-    .wrap_by(Audit)
+    .wrap(count_visits)
+    .wrap(Audit)
 ```
 
 Your handlers can read the plugin's data like any other state. Plugin state is per worker. A plugin
@@ -383,7 +383,7 @@ The [`examples`](examples) folder has one workspace package per topic, each a si
 | Topic | Package | What it shows |
 | --- | --- | --- |
 | Handlers | `define-handler` | `async fn`s with 0, 1 or more states, closures, and a type that implements `Handler` |
-| Middleware | `define-middleware` | The order of `wrap_by` layers, middlewares with states, a type that implements `Middleware`, and `CatchPanic` |
+| Middleware | `define-middleware` | The order of `wrap` layers, middlewares with states, a type that implements `Middleware`, and `CatchPanic` |
 | State | `manage-state` | One state built with `.await`, several independent states, data shared by all workers, and modules that bring their own `States` |
 | Background jobs | `spawn-job` | `monet::block_on` before the server starts, startup jobs with `Server::spawn`, and `monet::spawn` from a handler |
 | Router | `define-router` | `at`, per-method handlers, `any`, `nest`, `merge`, wildcards, `serve_dir`, and `catch` |

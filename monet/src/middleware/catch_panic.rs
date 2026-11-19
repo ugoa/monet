@@ -3,7 +3,7 @@ use std::panic::AssertUnwindSafe;
 use futures_util::FutureExt;
 use http::StatusCode;
 
-use crate::{Chain, IntoResponse, Middleware, Request, ResponseFuture, state::States};
+use crate::{IntoResponse, Middleware, Next, Request, ResponseFuture, state::States};
 
 #[derive(Default, Debug, Clone)]
 pub struct CatchPanic;
@@ -13,10 +13,10 @@ impl Middleware for CatchPanic {
         &'a self,
         _states: &'a States,
         req: Request,
-        chain: Chain<'a>,
+        next: Next<'a>,
     ) -> ResponseFuture<'a> {
         Box::pin(async move {
-            AssertUnwindSafe(chain.next(req))
+            AssertUnwindSafe(next.run(req))
                 .catch_unwind()
                 .await
                 .unwrap_or_else(|err| {

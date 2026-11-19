@@ -19,7 +19,7 @@ pub use crate::{
     middleware::{Middleware, catch_panic::CatchPanic},
     request::Request,
     response::{IntoResponse, Response, ResponseFuture},
-    router::{Chain, Router, get, post},
+    router::{Next, Router, get, post},
     runtime::block_on,
     server::{IntoApp, ListenAddr, Server, Unbound},
     state::States,

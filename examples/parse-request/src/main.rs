@@ -12,8 +12,7 @@
 
 use http::StatusCode;
 use monet::{
-    Chain, Error, Form, IntoResponse, Json, Path, Request, Response, Router, get, post,
-    types::Query,
+    Error, Form, IntoResponse, Json, Next, Path, Request, Response, Router, get, post, types::Query,
 };
 use serde::{Deserialize, Serialize};
 
@@ -80,12 +79,12 @@ async fn bytes(req: Request) -> Result<String, Error> {
 
 struct CurrentUser(String);
 
-async fn authenticate(mut req: Request, chain: Chain<'_>) -> Response {
+async fn authenticate(mut req: Request, next: Next<'_>) -> Response {
     let user = req.headers().get("user").and_then(|v| v.to_str().ok());
     match user.map(str::to_owned) {
         Some(user) => {
             req.insert_ext(CurrentUser(user));
-            chain.next(req).await
+            next.run(req).await
         }
         None => (StatusCode::UNAUTHORIZED, "who are you?").into_response(),
     }
@@ -106,7 +105,7 @@ fn main() {
             .at("/form", post(form))
             .at("/json", post(json))
             .at("/bytes", post(bytes))
-            .merge(Router::new().at("/me", get(me)).wrap_by(authenticate))
+            .merge(Router::new().at("/me", get(me)).wrap(authenticate))
     })
     .bind("0.0.0.0:9527")
     .run();

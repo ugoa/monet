@@ -1,6 +1,6 @@
 use http::{HeaderValue, StatusCode};
 
-use crate::{Chain, Request, Response, Router, get, post};
+use crate::{Next, Request, Response, Router, get, post};
 
 #[test]
 #[should_panic(expected = "Overlapping route. Cannot add two handlers that both handle `GET`")]
@@ -43,12 +43,12 @@ async fn no_support(_req: Request) -> String {
 }
 
 #[test]
-fn wrap_by_middleware_ok() {
-    Router::new().at("/", get(hello)).wrap_by(middleware_api);
+fn wrap_middleware_ok() {
+    Router::new().at("/", get(hello)).wrap(middleware_api);
 }
 
-async fn middleware_api(req: Request, chain: Chain<'_>) -> Response {
-    let mut resp = chain.next(req).await;
+async fn middleware_api(req: Request, next: Next<'_>) -> Response {
+    let mut resp = next.run(req).await;
     resp.headers_mut()
         .insert("mark", HeaderValue::from_static("modified"));
     resp
@@ -99,7 +99,7 @@ mod states {
     use http_body_util::{BodyExt, Full};
 
     use crate::{
-        CatchPanic, Chain, Middleware, Request, Response, Router, States,
+        CatchPanic, Middleware, Next, Request, Response, Router, States,
         body::Body,
         get,
         request::{Extensions, Parts},
@@ -124,13 +124,13 @@ mod states {
         format!("{} after {} visit(s)", cfg.0, visits.0.get())
     }
 
-    // Middleware `async fn`s: one with a state, one with two. The chain comes right after the request.
-    async fn count_visits(req: Request, chain: Chain<'_>, visits: &Visits) -> Response {
+    // Middleware `async fn`s: one with a state, one with two. `next` comes right after the request.
+    async fn count_visits(req: Request, next: Next<'_>, visits: &Visits) -> Response {
         visits.0.set(visits.0.get() + 1);
-        chain.next(req).await
+        next.run(req).await
     }
-    async fn tag(req: Request, chain: Chain<'_>, cfg: &Config, visits: &Visits) -> Response {
-        let mut resp = chain.next(req).await;
+    async fn tag(req: Request, next: Next<'_>, cfg: &Config, visits: &Visits) -> Response {
+        let mut resp = next.run(req).await;
         let value = format!("{}-{}", cfg.0, visits.0.get());
         resp.headers_mut()
             .insert("x-tag", HeaderValue::from_str(&value).unwrap());
@@ -144,12 +144,12 @@ mod states {
             &'a self,
             states: &'a States,
             req: Request,
-            chain: Chain<'a>,
+            next: Next<'a>,
         ) -> ResponseFuture<'a> {
             Box::pin(async move {
                 let audit = states.expect::<Audit>();
                 audit.0.set(audit.0.get() + 10);
-                chain.next(req).await
+                next.run(req).await
             })
         }
 
@@ -213,10 +213,10 @@ mod states {
         let router = Router::new()
             .at("/banner", get(banner))
             .nest("/auth", auth_router())
-            .wrap_by(count_visits) // a middleware with one state
-            .wrap_by(tag) // a middleware with two states
-            .wrap_by(AuditMw) // a middleware type
-            .wrap_by(CatchPanic); // a built-in middleware, and no states at all
+            .wrap(count_visits) // a middleware with one state
+            .wrap(tag) // a middleware with two states
+            .wrap(AuditMw) // a middleware type
+            .wrap(CatchPanic); // a built-in middleware, and no states at all
         let states = all_states();
         router.validate(&states).expect("all states are there");
 
@@ -266,8 +266,8 @@ mod states {
             .at("/banner", get(banner)) // needs Config and Visits
             .nest("/auth", auth_router()) // needs Auth, on two routes
             .catch(fallback) // needs Config
-            .wrap_by(AuditMw) // needs Audit, shared by every route
-            .wrap_by(count_visits); // needs Visits
+            .wrap(AuditMw) // needs Audit, shared by every route
+            .wrap(count_visits); // needs Visits
 
         // Only `Auth` is there.
         let states = States::new().add(Auth(Cell::new(0)));
@@ -310,21 +310,16 @@ mod states {
         async fn backward(_req: Request, cfg: &Config, auth: &Auth) -> String {
             format!("{}:{}", auth.0.get(), cfg.0)
         }
-        async fn mw_forward(req: Request, chain: Chain<'_>, auth: &Auth, cfg: &Config) -> Response {
-            let mut resp = chain.next(req).await;
+        async fn mw_forward(req: Request, next: Next<'_>, auth: &Auth, cfg: &Config) -> Response {
+            let mut resp = next.run(req).await;
             resp.headers_mut().insert(
                 "x-forward",
                 HeaderValue::from_str(&format!("{}:{}", auth.0.get(), cfg.0)).unwrap(),
             );
             resp
         }
-        async fn mw_backward(
-            req: Request,
-            chain: Chain<'_>,
-            cfg: &Config,
-            auth: &Auth,
-        ) -> Response {
-            let mut resp = chain.next(req).await;
+        async fn mw_backward(req: Request, next: Next<'_>, cfg: &Config, auth: &Auth) -> Response {
+            let mut resp = next.run(req).await;
             resp.headers_mut().insert(
                 "x-backward",
                 HeaderValue::from_str(&format!("{}:{}", auth.0.get(), cfg.0)).unwrap(),
@@ -335,8 +330,8 @@ mod states {
         let router = Router::new()
             .at("/forward", get(forward))
             .at("/backward", get(backward))
-            .wrap_by(mw_forward)
-            .wrap_by(mw_backward);
+            .wrap(mw_forward)
+            .wrap(mw_backward);
         let states = States::new().add(Auth(Cell::new(7))).add(Config("c"));
         router.validate(&states).unwrap();
 
@@ -423,7 +418,7 @@ mod states {
     #[allow(clippy::too_many_arguments)]
     async fn product_of_sixteen_sums(
         req: Request,
-        chain: Chain<'_>,
+        next: Next<'_>,
         p16: &P16,
         p15: &P15,
         p14: &P14,
@@ -457,7 +452,7 @@ mod states {
             + p14.0
             + p15.0
             + p16.0;
-        let mut resp = chain.next(req).await;
+        let mut resp = next.run(req).await;
         resp.headers_mut()
             .insert("x-sum", HeaderValue::from_str(&sum.to_string()).unwrap());
         resp
@@ -467,7 +462,7 @@ mod states {
     fn a_handler_and_a_middleware_can_take_sixteen_states() {
         let router = Router::new()
             .at("/sum", get(sum_of_sixteen))
-            .wrap_by(product_of_sixteen_sums);
+            .wrap(product_of_sixteen_sums);
         let states = all_sixteen();
         router.validate(&states).unwrap();
 

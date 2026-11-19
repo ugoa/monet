@@ -66,15 +66,15 @@ pub struct SharedLayers {
 }
 
 /// The remaining middlewares and handler of a request.
-pub struct Chain<'a> {
+pub struct Next<'a> {
     layers: Rc<RefCell<SharedLayers>>,
     states: &'a States,
     cursor: usize,
 }
 
-impl std::fmt::Debug for Chain<'_> {
+impl std::fmt::Debug for Next<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Chain")
+        f.debug_struct("Next")
             .field("cursor", &self.cursor)
             .finish()
     }
@@ -152,17 +152,17 @@ impl Router {
         let method = req.method();
 
         let resp_fut = match route {
-            Route::Service(layers) => Chain::new(layers, states).next(req),
+            Route::Service(layers) => Next::new(layers, states).run(req),
 
             Route::MethodRoute(mr) => match mr.map.get(method) {
-                Some(layers) => Chain::new(layers, states).next(req),
+                Some(layers) => Next::new(layers, states).run(req),
 
                 None => {
                     // If no handler for HEAD, try handler for GET instead
                     if method == Method::HEAD
                         && let Some(layers) = mr.map.get(&Method::GET)
                     {
-                        Chain::new(layers, states).next(req)
+                        Next::new(layers, states).run(req)
                     } else {
                         // TODO: Add allowed method in 405 response
                         match &mr.fallback {
@@ -238,7 +238,15 @@ impl Router {
         self.at(&wildcard_path, Route::Service(layers))
     }
 
-    pub fn wrap_by<M>(mut self, mw: impl IntoMiddleware<M>) -> Self {
+    /// Wraps the routes added so far with a middleware.
+    ///
+    /// Each call adds an outer layer, so the last one runs first. Routes added later, `any`
+    /// handlers and the [`catch`](Self::catch) fallback are not wrapped.
+    ///
+    /// ```ignore
+    /// Router::new().at("/", get(home)).wrap(auth).wrap(log); // log, then auth, then home
+    /// ```
+    pub fn wrap<M>(mut self, mw: impl IntoMiddleware<M>) -> Self {
         let shared: Rc<dyn Middleware> = Rc::new(mw.into_middleware());
 
         self.routes.iter_mut().for_each(|route| match route {
@@ -339,7 +347,7 @@ impl Layers {
     }
 }
 
-impl<'a> Chain<'a> {
+impl<'a> Next<'a> {
     pub(crate) fn new(layers: &Layers, states: &'a States) -> Self {
         Self {
             layers: Rc::clone(&layers.0),
@@ -348,8 +356,8 @@ impl<'a> Chain<'a> {
         }
     }
 
-    /// Run the rest of the chain: the next middleware, or the handler if none are left.
-    pub async fn next(mut self, req: Request) -> Response {
+    /// Runs the next middleware, or the handler if none are left.
+    pub async fn run(mut self, req: Request) -> Response {
         let states = self.states;
 
         if self.cursor > 0 {

@@ -11,13 +11,13 @@ use std::cell::{Cell, RefCell};
 
 use http::{HeaderValue, StatusCode};
 use monet::{
-    CatchPanic, Chain, IntoResponse, Middleware, Request, Response, ResponseFuture, Router, States,
+    CatchPanic, IntoResponse, Middleware, Next, Request, Response, ResponseFuture, Router, States,
     get, state::StateMetadata,
 };
 
-async fn log(req: Request, chain: Chain<'_>) -> Response {
+async fn log(req: Request, next: Next<'_>) -> Response {
     println!("{} {}", req.method(), req.uri());
-    chain.next(req).await
+    next.run(req).await
 }
 
 // ---- order ----
@@ -27,16 +27,16 @@ async fn handler(_req: Request) -> &'static str {
     "handler"
 }
 
-async fn inner(req: Request, chain: Chain<'_>) -> Response {
+async fn inner(req: Request, next: Next<'_>) -> Response {
     println!("inner >");
-    let resp = chain.next(req).await;
+    let resp = next.run(req).await;
     println!("inner <");
     resp
 }
 
-async fn outer(req: Request, chain: Chain<'_>) -> Response {
+async fn outer(req: Request, next: Next<'_>) -> Response {
     println!("outer >");
-    let mut resp = chain.next(req).await;
+    let mut resp = next.run(req).await;
     println!("outer <");
     resp.headers_mut()
         .insert("x-wrapped-by", HeaderValue::from_static("outer"));
@@ -46,8 +46,8 @@ async fn outer(req: Request, chain: Chain<'_>) -> Response {
 fn order() -> Router {
     Router::new()
         .at("/order", get(handler))
-        .wrap_by(inner)
-        .wrap_by(outer)
+        .wrap(inner)
+        .wrap(outer)
         .at("/order/skipped", get(handler))
 }
 
@@ -61,15 +61,15 @@ struct AuditLog(RefCell<Vec<String>>);
 
 struct Tokens(Vec<&'static str>);
 
-async fn count(req: Request, chain: Chain<'_>, hits: &Hits) -> Response {
+async fn count(req: Request, next: Next<'_>, hits: &Hits) -> Response {
     hits.0.set(hits.0.get() + 1);
-    chain.next(req).await
+    next.run(req).await
 }
 
-async fn audit(req: Request, chain: Chain<'_>, hits: &Hits, log: &AuditLog) -> Response {
+async fn audit(req: Request, next: Next<'_>, hits: &Hits, log: &AuditLog) -> Response {
     let entry = format!("#{} {}", hits.0.get(), req.uri().path());
     log.0.borrow_mut().push(entry);
-    chain.next(req).await
+    next.run(req).await
 }
 
 struct RequireToken;
@@ -79,13 +79,13 @@ impl Middleware for RequireToken {
         &'a self,
         states: &'a States,
         req: Request,
-        chain: Chain<'a>,
+        next: Next<'a>,
     ) -> ResponseFuture<'a> {
         Box::pin(async move {
             let tokens = states.expect::<Tokens>();
             let token = req.headers().get("token").and_then(|v| v.to_str().ok());
             match token {
-                Some(token) if tokens.0.contains(&token) => chain.next(req).await,
+                Some(token) if tokens.0.contains(&token) => next.run(req).await,
                 _ => (StatusCode::UNAUTHORIZED, "missing or wrong token").into_response(),
             }
         })
@@ -108,9 +108,9 @@ fn private_router() -> Router {
     Router::new()
         .at("/private", get(private))
         .at("/private/stats", get(stats))
-        .wrap_by(audit)
-        .wrap_by(count)
-        .wrap_by(RequireToken)
+        .wrap(audit)
+        .wrap(count)
+        .wrap(RequireToken)
 }
 
 // ---- built-in ----
@@ -120,7 +120,7 @@ async fn panics(_req: Request) -> String {
 }
 
 fn panic_router() -> Router {
-    Router::new().at("/panic", get(panics)).wrap_by(CatchPanic)
+    Router::new().at("/panic", get(panics)).wrap(CatchPanic)
 }
 
 fn main() {
@@ -129,7 +129,7 @@ fn main() {
             .merge(order())
             .merge(private_router())
             .merge(panic_router())
-            .wrap_by(log);
+            .wrap(log);
 
         let states = States::new()
             .add(Hits::default())

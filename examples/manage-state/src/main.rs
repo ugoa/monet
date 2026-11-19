@@ -22,7 +22,7 @@ use std::{
 };
 
 use http::StatusCode;
-use monet::{Chain, Error, Path, Request, Response, Router, States, get};
+use monet::{Error, Next, Path, Request, Response, Router, States, get};
 use serde::Deserialize;
 
 // ---- one state built with `.await` ----
@@ -63,7 +63,7 @@ async fn visits(_req: Request, visits: &Visits) -> String {
     )
 }
 
-async fn track(req: Request, chain: Chain<'_>, visits: &Visits, store: &Store) -> Response {
+async fn track(req: Request, next: Next<'_>, visits: &Visits, store: &Store) -> Response {
     visits.total.set(visits.total.get() + 1);
     *visits
         .paths
@@ -71,7 +71,7 @@ async fn track(req: Request, chain: Chain<'_>, visits: &Visits, store: &Store) -
         .entry(req.uri().path().to_string())
         .or_default() += 1;
     store.requests.fetch_add(1, Relaxed);
-    chain.next(req).await
+    next.run(req).await
 }
 
 // ---- data shared by all workers, next to data local to one worker ----
@@ -186,7 +186,7 @@ fn main() {
             .at("/stats", get(stats))
             .nest("/auth", auth::router())
             .merge(metrics::router())
-            .wrap_by(track);
+            .wrap(track);
 
         let store = Store {
             requests: Arc::clone(&requests),

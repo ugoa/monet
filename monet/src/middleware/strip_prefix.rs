@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use http::Uri;
 
-use crate::{Chain, Middleware, Request, ResponseFuture, state::States};
+use crate::{Middleware, Next, Request, ResponseFuture, state::States};
 
 pub struct StripPrefix(pub Arc<String>);
 
@@ -11,13 +11,13 @@ impl Middleware for StripPrefix {
         &'a self,
         _states: &'a States,
         mut req: Request,
-        chain: Chain<'a>,
+        next: Next<'a>,
     ) -> ResponseFuture<'a> {
         Box::pin(async move {
             if let Some(new_uri) = strip_prefix(req.uri(), &self.0) {
                 *req.uri_mut() = new_uri;
             };
-            chain.next(req).await
+            next.run(req).await
         })
     }
 }
