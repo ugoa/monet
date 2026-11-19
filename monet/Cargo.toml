@@ -27,7 +27,7 @@ http-body = "1.0.1"
 http = "1.4.0"
 mime = "0.3.17"
 mime_guess = "2.0.5"
-socket2 = { version = "0.6.2", features = ["all"] }
+socket2 = "0.6.2"
 bytes = "1.11.1"
 httpdate = "1.0.3"
 

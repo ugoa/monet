@@ -2,18 +2,16 @@ use std::{
     future::Future,
     io,
     mem::MaybeUninit,
-    net::SocketAddr,
     pin::Pin,
     task::{Context, Poll, ready},
 };
 
 use compio::{
     io::{AsyncRead, AsyncWrite, util::Splittable},
-    net::{TcpListener, TcpStream},
+    net::TcpStream,
     tls::MaybeTlsStream,
 };
 use send_wrapper::SendWrapper;
-use tracing::error;
 
 pub fn block_on<F: Future>(future: F) -> F::Output {
     compio::runtime::Runtime::new()
@@ -21,26 +19,9 @@ pub fn block_on<F: Future>(future: F) -> F::Output {
         .block_on(future)
 }
 
-pub struct Listener(TcpListener);
-
-impl Listener {
-    pub fn from_std(listener: std::net::TcpListener) -> io::Result<Self> {
-        TcpListener::from_std(listener).map(Self)
-    }
-
-    /// The next connection, ready for hyper. Errors are logged and the accept is retried.
-    pub async fn accept(&self) -> HyperStream<TcpStream> {
-        loop {
-            match self.0.accept().await {
-                Ok((stream, _)) => return HyperStream::new_plain(stream),
-                Err(e) => error!("accept error: {e}"),
-            }
-        }
-    }
-
-    pub fn local_addr(&self) -> io::Result<SocketAddr> {
-        self.0.local_addr()
-    }
+/// Registers an accepted connection with this worker's runtime.
+pub fn connection(stream: std::net::TcpStream) -> io::Result<HyperStream<TcpStream>> {
+    TcpStream::from_std(stream).map(HyperStream::new_plain)
 }
 
 pub mod fs {

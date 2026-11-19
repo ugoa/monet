@@ -1,5 +1,5 @@
 //! curl 0.0.0.0:9527/
-//! curl 0.0.0.0:9527/visits
+//! curl 0.0.0.0:9527/visits                 # the visits of all workers
 //!
 //! curl -X PUT -d 'blue' 0.0.0.0:9527/kv/color
 //! curl 0.0.0.0:9527/kv/color
@@ -12,12 +12,9 @@
 //! curl 0.0.0.0:9527/stats
 
 use std::{
-    cell::{Cell, RefCell},
-    collections::HashMap,
-    sync::{
-        Arc, RwLock,
-        atomic::{AtomicU64, Ordering::Relaxed},
-    },
+    cell::RefCell,
+    collections::{BTreeMap, HashMap},
+    sync::{Arc, Mutex, RwLock},
     thread::{self, ThreadId},
 };
 
@@ -45,39 +42,32 @@ impl Config {
 
 struct Greeting(&'static str);
 
-#[derive(Default)]
-struct Visits {
-    total: Cell<u64>,
-    paths: RefCell<HashMap<String, u64>>,
-}
+// Shared by all workers: each worker's states hold a clone of the same `Arc`.
+#[derive(Clone, Default)]
+struct Visits(Arc<Mutex<BTreeMap<String, u64>>>);
 
 async fn home(_req: Request, greeting: &Greeting, config: &Config) -> String {
     format!("{} from {}", greeting.0, config.name)
 }
 
 async fn visits(_req: Request, visits: &Visits) -> String {
-    format!(
-        "{} visit(s): {:?}",
-        visits.total.get(),
-        visits.paths.borrow()
-    )
+    let paths = visits.0.lock().unwrap();
+    format!("{} visit(s): {:?}", paths.values().sum::<u64>(), paths)
 }
 
-async fn track(req: Request, next: Next<'_>, visits: &Visits, store: &Store) -> Response {
-    visits.total.set(visits.total.get() + 1);
+async fn track(req: Request, next: Next<'_>, visits: &Visits) -> Response {
     *visits
-        .paths
-        .borrow_mut()
+        .0
+        .lock()
+        .unwrap()
         .entry(req.uri().path().to_string())
         .or_default() += 1;
-    store.requests.fetch_add(1, Relaxed);
     next.run(req).await
 }
 
 // ---- data shared by all workers, next to data local to one worker ----
 
 struct Store {
-    requests: Arc<AtomicU64>,
     kv: Arc<RwLock<HashMap<String, String>>>,
     written_here: RefCell<Vec<String>>,
 }
@@ -109,11 +99,10 @@ async fn write(req: Request, store: &Store) -> Result<String, Error> {
 
 async fn stats(_req: Request, config: &Config, visits: &Visits, store: &Store) -> String {
     format!(
-        "all workers: {} request(s), {} key(s)\n{:?}: {} visit(s), wrote {:?}\n",
-        store.requests.load(Relaxed),
+        "all workers: {} visit(s), {} key(s)\n{:?}: wrote {:?}\n",
+        visits.0.lock().unwrap().values().sum::<u64>(),
         store.kv.read().unwrap().len(),
         config.worker,
-        visits.total.get(),
         store.written_here.borrow(),
     )
 }
@@ -175,7 +164,7 @@ mod metrics {
 }
 
 fn main() {
-    let requests = Arc::new(AtomicU64::new(0));
+    let all_visits = Visits::default();
     let kv = Arc::new(RwLock::new(HashMap::new()));
 
     monet::Server::new(async move || {
@@ -189,7 +178,6 @@ fn main() {
             .wrap(track);
 
         let store = Store {
-            requests: Arc::clone(&requests),
             kv: Arc::clone(&kv),
             written_here: RefCell::default(),
         };
@@ -197,7 +185,7 @@ fn main() {
         let states = States::new()
             .add(Config::load().await)
             .add(Greeting("hello"))
-            .add(Visits::default())
+            .add(all_visits.clone())
             .add(store)
             .merge(auth::states())
             .merge(metrics::states());

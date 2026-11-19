@@ -1,8 +1,7 @@
-use std::{future::Future, io, net::SocketAddr};
+use std::{future::Future, io};
 
 use hyper_util::rt::TokioIo;
-use tokio::net::{TcpListener, TcpStream};
-use tracing::error;
+use tokio::net::TcpStream;
 
 pub fn block_on<F: Future>(future: F) -> F::Output {
     tokio::runtime::Builder::new_current_thread()
@@ -12,27 +11,10 @@ pub fn block_on<F: Future>(future: F) -> F::Output {
         .block_on(future)
 }
 
-pub struct Listener(TcpListener);
-
-impl Listener {
-    pub fn from_std(listener: std::net::TcpListener) -> io::Result<Self> {
-        listener.set_nonblocking(true)?;
-        TcpListener::from_std(listener).map(Self)
-    }
-
-    /// The next connection, ready for hyper. Errors are logged and the accept is retried.
-    pub async fn accept(&self) -> TokioIo<TcpStream> {
-        loop {
-            match self.0.accept().await {
-                Ok((stream, _)) => return TokioIo::new(stream),
-                Err(e) => error!("accept error: {e}"),
-            }
-        }
-    }
-
-    pub fn local_addr(&self) -> io::Result<SocketAddr> {
-        self.0.local_addr()
-    }
+/// Registers an accepted connection with this worker's runtime.
+pub fn connection(stream: std::net::TcpStream) -> io::Result<TokioIo<TcpStream>> {
+    stream.set_nonblocking(true)?;
+    TcpStream::from_std(stream).map(TokioIo::new)
 }
 
 pub mod fs {

@@ -1,11 +1,13 @@
 //! `monet::block_on` migrates the db before the server starts. Startup jobs run once, on one of the
 //! 3 workers. See stdout.
 //!
+//! Each curl opens a connection, and connections go to the workers in turn. A job spawned by a
+//! handler runs on that worker, so check it over the same connection:
+//!
 //! curl 0.0.0.0:9527/status
-//! curl 0.0.0.0:9527/fire              # stdout after 1s: plain job done
-//! curl 0.0.0.0:9527/refresh
-//! curl 0.0.0.0:9527/status            # cache warmed: false, 1 queued, 0 done
-//! sleep 1; curl 0.0.0.0:9527/status   # cache warmed: true, 1 queued, 1 done
+//! curl 0.0.0.0:9527/fire                                    # stdout after 1s: plain job done
+//! curl 0.0.0.0:9527/refresh 0.0.0.0:9527/status             # cache warmed: false, 1 queued, 0 done
+//! curl --rate 1/s 0.0.0.0:9527/refresh 0.0.0.0:9527/status  # cache warmed: true, 1 queued, 1 done
 
 use std::{cell::Cell, thread, time::Duration};
 

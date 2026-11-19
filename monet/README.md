@@ -48,7 +48,8 @@ fn main() {
 - Per-worker application state: return `(router, states)` from the factory instead of just a
   router, or `(states, router)`: either order works (see [Application state](#application-state)).
 - CPU core affinity per worker (best-effort; not supported on macOS).
-- `SO_REUSEPORT` so all workers can bind the same address and let the kernel load-balance.
+- One accept thread hands connections to the workers in turn, like actix-web. A worker at its
+  limit (`.max_connections(n)`, 25,600 by default) is skipped; when all are full, accepting pauses.
 - `monet::spawn(job)` — fire-and-forget background jobs that run on the calling worker's runtime
   without blocking request handlers. A job is a future, or an async closure that borrows the states
   that it needs, like a handler does (see [Background jobs](#background-jobs)).
@@ -146,8 +147,8 @@ Things worth knowing:
 - **Never hold a `RefCell` borrow across an `.await`.** A second request on the same worker would
   hit a `BorrowMutError` panic. Keep borrows short, or use an async lock for a state that must be
   held across awaits.
-- **States are per worker, not global.** With `SO_REUSEPORT` the kernel spreads connections across
-  workers, so counters, sessions and caches are sharded per core. To share data across workers,
+- **States are per worker, not global.** Connections are spread across workers, so counters,
+  sessions and caches are sharded per core. To share data across workers,
   capture an `Arc` in the factory and add a clone of it to the states.
 - **A state may be `!Send`.** The factory runs on the worker thread, inside its runtime, so a state
   can hold `Rc`, `Cell` and per-core connections, and, with an `async ||` factory, can be built with
@@ -403,7 +404,7 @@ Each example lists the `curl` commands to try at the top of its `src/main.rs`.
 ```
 monet/                # the framework crate
   src/
-    server.rs         # Server builder, workers, core affinity, event loop
+    server.rs         # Server builder, accept thread, workers, core affinity, event loop
     router.rs         # routing, nesting, merging, middleware chains
     handler.rs        # `Handler` trait, `async fn` handlers, `ServeDir`
     middleware.rs     # `Middleware` trait, `async fn` middlewares, `CatchPanic`, `StripPrefix`

@@ -2,9 +2,9 @@ use std::{
     convert::Infallible,
     future::Future,
     marker::PhantomData,
-    net::{SocketAddr, ToSocketAddrs},
+    net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs},
     panic::AssertUnwindSafe,
-    sync::Arc,
+    sync::{Arc, mpsc},
     thread,
 };
 
@@ -15,7 +15,7 @@ use futures::{
 use futures_concurrency::future::{FutureGroup, Race};
 use futures_util::FutureExt;
 use hyper::{server::conn::http1, service::service_fn};
-use tracing::trace;
+use tracing::{error, trace};
 
 use crate::{
     Router,
@@ -28,10 +28,13 @@ use crate::{
     state::States,
 };
 
-const BACKLOG: i32 = 1024;
+mod accept;
 
-enum Event<Io> {
-    NewConnection { io: Io },
+const DEFAULT_MAX_CONNECTIONS: usize = 25_600;
+
+enum Event {
+    NewConnection(TcpStream),
+    AcceptorStopped,
     RequestProcessed,
     BackgroundJobCompleted,
 }
@@ -140,6 +143,7 @@ pub struct Server<F, A = Unbound, M = SyncFactory> {
     factory: Arc<F>,
     socket_addrs: A,
     workers: usize,
+    max_connections: usize,
     startup_jobs: Vec<StartupJob>,
     _marker: PhantomData<fn() -> M>,
 }
@@ -153,6 +157,7 @@ where
             factory: Arc::new(factory),
             socket_addrs: Unbound,
             workers: 0,
+            max_connections: DEFAULT_MAX_CONNECTIONS,
             startup_jobs: Vec::new(),
             _marker: PhantomData,
         }
@@ -172,6 +177,7 @@ where
             factory: self.factory,
             socket_addrs: addrs,
             workers: self.workers,
+            max_connections: self.max_connections,
             startup_jobs: self.startup_jobs,
             _marker: PhantomData,
         }
@@ -180,6 +186,14 @@ where
     /// Number of worker threads. Defaults to (and is capped at) the number of cores.
     pub fn workers(mut self, num: usize) -> Self {
         self.workers = num;
+        self
+    }
+
+    /// Sets the maximum number of open connections per worker. Defaults to 25,600.
+    ///
+    /// When every worker is at the limit, the server stops accepting until a connection closes.
+    pub fn max_connections(mut self, num: usize) -> Self {
+        self.max_connections = num.max(1);
         self
     }
 
@@ -197,6 +211,9 @@ where
     }
 
     /// Runs the server, blocking until the workers exit.
+    ///
+    /// The calling thread accepts the connections and hands them to the workers, round-robin,
+    /// skipping workers at their connection limit.
     pub fn run(self)
     where
         // A method-level (not impl-level) bound so that rustc reports the custom diagnostic
@@ -224,18 +241,34 @@ where
             .to_socket_addrs()
             .expect("should resolve the address passed to `bind`")
             .collect();
-        spawn_workers(core_ids, &addrs, &Arc::new(app_factory));
+        let listener = accept::bind_any(&addrs);
+        trace!("Listening on {:?}", listener.local_addr());
+
+        spawn_workers(
+            core_ids,
+            listener,
+            self.max_connections,
+            &Arc::new(app_factory),
+        );
     }
 }
 
-fn spawn_workers<R, F>(core_ids: Vec<core_affinity::CoreId>, addrs: &[SocketAddr], factory: &Arc<F>)
-where
+fn spawn_workers<R, F>(
+    core_ids: Vec<core_affinity::CoreId>,
+    listener: TcpListener,
+    max_connections: usize,
+    factory: &Arc<F>,
+) where
     R: IntoApp,
     F: Send + Sync + 'static + AsyncFn() -> R,
 {
+    let (acceptor, inboxes) = accept::channels(core_ids.len(), max_connections);
+    let (ready_tx, ready_rx) = mpsc::channel();
+
     thread::scope(|scope| {
-        core_ids.into_iter().for_each(|core_id| {
+        for (core_id, inbox) in core_ids.into_iter().zip(inboxes) {
             let factory = Arc::clone(factory);
+            let ready = ready_tx.clone();
 
             scope.spawn(move || {
                 trace!("Starting Worker thread {:?} ", core_id.id);
@@ -244,14 +277,20 @@ where
                 core_affinity::set_for_current(core_id);
 
                 // The future is created on the worker thread, so it (and `S`) needn't be Send.
-                build_service(addrs, async move { factory().await }, true);
+                build_service(async move { factory().await }, inbox, ready);
             });
-        });
+        }
+        drop(ready_tx);
+
+        acceptor.run(listener, ready_rx);
     });
 }
 
-fn build_service<R>(addrs: &[SocketAddr], init: impl Future<Output = R>, reuse_port: bool)
-where
+fn build_service<R>(
+    init: impl Future<Output = R>,
+    mut inbox: accept::Inbox,
+    ready: mpsc::Sender<()>,
+) where
     R: IntoApp,
 {
     let app = async {
@@ -275,11 +314,15 @@ where
         let mut jobs: FutureGroup<JobFut<'_>> = FutureGroup::new();
         let mut inflight_requests = FutureGroup::new();
 
-        let listener = bind_any(addrs, reuse_port);
-        trace!("Starting HTTP server at {:?}", listener.local_addr());
+        // The acceptor starts handing out connections once every worker is ready.
+        let _ = ready.send(());
+        drop(ready);
 
         loop {
-            let accept_fut = listener.accept().map(|io| Event::NewConnection { io });
+            let accept_fut = inbox.conns.next().map(|conn| match conn {
+                Some(stream) => Event::NewConnection(stream),
+                None => Event::AcceptorStopped,
+            });
 
             let requests_fut = async {
                 if !inflight_requests.is_empty() {
@@ -296,8 +339,18 @@ where
             };
 
             match (accept_fut, requests_fut, bg_jobs_fut).race().await {
-                Event::NewConnection { io } => {
+                Event::NewConnection(stream) => {
+                    let slot = inbox.slot();
+                    let io = match runtime::connection(stream) {
+                        Ok(io) => io,
+                        Err(e) => {
+                            error!("cannot use an accepted connection: {e}");
+                            continue;
+                        }
+                    };
                     let service = async {
+                        // Frees the connection's slot when the connection ends.
+                        let _slot = slot;
                         http1::Builder::new()
                             .keep_alive(true)
                             .serve_connection(
@@ -314,6 +367,7 @@ where
                     };
                     inflight_requests.insert(AssertUnwindSafe(service).catch_unwind());
                 }
+                Event::AcceptorStopped => break,
                 Event::RequestProcessed => (),
                 Event::BackgroundJobCompleted => (),
             }
@@ -321,21 +375,6 @@ where
     };
 
     runtime::block_on(app);
-}
-
-/// Binds the first address that works.
-fn bind_any(addrs: &[SocketAddr], reuse_port: bool) -> runtime::Listener {
-    let mut last_err = None;
-    for &addr in addrs {
-        match runtime::bind(addr, reuse_port, BACKLOG) {
-            Ok(listener) => return listener,
-            Err(e) => last_err = Some(e),
-        }
-    }
-    match last_err {
-        Some(e) => panic!("cannot listen on {addrs:?}: {e}"),
-        None => panic!("the address passed to `bind` resolved to no addresses"),
-    }
 }
 
 #[cfg(test)]
@@ -373,5 +412,119 @@ mod tests {
         assert_eq!(build(|| (Router::new(), states())).len(), 1);
         assert_eq!(build(|| (states(), Router::new())).len(), 1);
         assert_eq!(build(async || (states(), Router::new())).len(), 1);
+    }
+
+    mod accepting {
+        use std::{
+            io::{Read, Write},
+            net::TcpStream,
+            sync::mpsc,
+            thread,
+            time::{Duration, Instant},
+        };
+
+        use crate::{Request, Router, Server, States, get};
+
+        async fn who(_req: Request) -> String {
+            format!("{:?}", thread::current().id())
+        }
+
+        fn serve(port: u16, workers: usize, max_connections: usize) {
+            thread::spawn(move || {
+                Server::new(|| Router::new().at("/", get(who)))
+                    .bind(("127.0.0.1", port))
+                    .workers(workers)
+                    .max_connections(max_connections)
+                    .run()
+            });
+        }
+
+        fn connect(port: u16) -> TcpStream {
+            let start = Instant::now();
+            loop {
+                match TcpStream::connect(("127.0.0.1", port)) {
+                    Ok(stream) => return stream,
+                    Err(_) if start.elapsed() < Duration::from_secs(5) => {
+                        thread::sleep(Duration::from_millis(20))
+                    }
+                    Err(e) => panic!("cannot connect: {e}"),
+                }
+            }
+        }
+
+        /// Sends a request on `stream` and returns the body. The server closes the connection.
+        fn get_and_close(mut stream: TcpStream) -> String {
+            stream
+                .write_all(b"GET / HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n")
+                .unwrap();
+            let mut response = String::new();
+            stream.read_to_string(&mut response).unwrap();
+            response.split("\r\n\r\n").nth(1).unwrap().to_owned()
+        }
+
+        #[test]
+        fn connections_go_to_the_workers_in_turn() {
+            serve(39601, 2, 100);
+            let ids: Vec<String> = (0..4).map(|_| get_and_close(connect(39601))).collect();
+
+            assert_ne!(ids[0], ids[1]);
+            assert_eq!(ids[0], ids[2]);
+            assert_eq!(ids[1], ids[3]);
+        }
+
+        #[test]
+        fn a_full_worker_gets_no_connection_until_one_closes() {
+            serve(39602, 1, 1);
+
+            // The first connection takes the only slot.
+            let mut first = connect(39602);
+            first
+                .write_all(b"GET / HTTP/1.1\r\nHost: t\r\n\r\n")
+                .unwrap();
+            let mut buf = [0; 256];
+            assert!(first.read(&mut buf).unwrap() > 0);
+
+            let mut second = connect(39602);
+            second
+                .write_all(b"GET / HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n")
+                .unwrap();
+            second
+                .set_read_timeout(Some(Duration::from_millis(300)))
+                .unwrap();
+            assert!(
+                second.read(&mut buf).is_err(),
+                "served while the worker was full"
+            );
+
+            drop(first);
+            second
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            assert!(second.read(&mut buf).unwrap() > 0);
+        }
+
+        #[test]
+        fn run_returns_when_a_worker_fails_to_start() {
+            struct Missing;
+            async fn needs(_req: Request, _m: &Missing) -> &'static str {
+                ""
+            }
+
+            let (tx, rx) = mpsc::channel();
+            thread::spawn(move || {
+                let result = std::panic::catch_unwind(|| {
+                    Server::new(|| (Router::new().at("/", get(needs)), States::new()))
+                        .bind(("127.0.0.1", 39603))
+                        .workers(2)
+                        .run()
+                });
+                tx.send(result.is_err()).unwrap();
+            });
+
+            let panicked = rx
+                .recv_timeout(Duration::from_secs(10))
+                .expect("`run` hung");
+            assert!(panicked);
+        }
     }
 }
