@@ -1,5 +1,5 @@
-//! `monet::block_on` migrates the db before the server starts. Startup jobs run once, on one of the
-//! 3 workers. See stdout.
+//! `monet::block_on` migrates the db before the server starts, and each worker warms its cache
+//! before it serves. See stdout.
 //!
 //! Each curl opens a connection, and connections go to the workers in turn. A job spawned by a
 //! handler runs on that worker, so check it over the same connection:
@@ -72,7 +72,7 @@ async fn load_version() -> String {
 
 fn main() {
     // Finishes before the server starts. Both tasks run concurrently.
-    let (schema, version) = monet::block_on((migrate(), load_version()).join());
+    let (schema, _version) = monet::block_on((migrate(), load_version()).join());
 
     monet::Server::new(move || {
         let router = Router::new()
@@ -88,23 +88,5 @@ fn main() {
     })
     .bind("0.0.0.0:9527")
     .workers(3)
-    .spawn(async |cache: &Cache| {
-        sleep(Duration::from_millis(200)).await;
-        cache.warmed.set(true);
-        println!("[{:?}] warmed the cache", thread::current().id());
-    })
-    .spawn(async |jobs: &Jobs| {
-        loop {
-            sleep(Duration::from_secs(5)).await;
-            println!(
-                "[{:?}] {} job(s) done on this worker",
-                thread::current().id(),
-                jobs.done.get()
-            );
-        }
-    })
-    .spawn(async move {
-        println!("[{:?}] started {version}", thread::current().id());
-    })
     .run();
 }

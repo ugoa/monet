@@ -7,7 +7,6 @@ use std::{
     marker::PhantomData,
     panic::AssertUnwindSafe,
     pin::Pin,
-    sync::{Arc, Mutex},
     task::{Context, Poll, Waker},
 };
 
@@ -34,9 +33,6 @@ thread_local! {
 
     /// Whether this worker's factory is running. `spawn` is not allowed then.
     static IN_FACTORY: Cell<bool> = const { Cell::new(false) };
-
-    /// States needed by the startup jobs queued during the factory.
-    static STARTUP_NEEDS: RefCell<Vec<StateMetadata>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Records the worker's state types, which `spawn` checks.
@@ -47,18 +43,15 @@ pub(crate) fn set_worker_states(states: &States) {
 /// Marks the start of the worker's factory.
 pub(crate) fn begin_factory() {
     IN_FACTORY.with(|flag| flag.set(true));
-    STARTUP_NEEDS.with(|needs| needs.borrow_mut().clear());
 }
 
-/// Marks the end of the factory. Returns the startup jobs' missing states as (job, state).
-pub(crate) fn end_factory(states: &States) -> Vec<(String, &'static str)> {
+/// Marks the end of the worker's factory.
+pub(crate) fn end_factory() {
     IN_FACTORY.with(|flag| flag.set(false));
-    STARTUP_NEEDS
-        .with(|needs| std::mem::take(&mut *needs.borrow_mut()))
-        .into_iter()
-        .filter(|need| !states.contains_id(need.id))
-        .map(|need| ("a startup job of the server".to_string(), need.name))
-        .collect()
+}
+
+pub(crate) fn has_queued_jobs() -> bool {
+    JOB_QUEUE.with(|queue| !queue.borrow().is_empty())
 }
 
 fn queue_job(job: Job) {
@@ -175,7 +168,7 @@ job_forms!(
 /// ```
 ///
 /// The job runs on the same thread, so it needn't be `Send`. A job that panics is logged and
-/// dropped. To start a job when the server starts, use [`Server::spawn`](crate::Server::spawn).
+/// dropped.
 ///
 /// # Panics
 ///
@@ -183,10 +176,7 @@ job_forms!(
 /// - If the job takes states and this is not a worker thread, or the worker lacks one of them.
 pub fn spawn<M>(job: impl IntoJob<M>) {
     if IN_FACTORY.with(Cell::get) {
-        panic!(
-            "`monet::spawn` can't be called in the server factory: declare a job that starts \
-             with the server with `Server::spawn`"
-        );
+        panic!("`monet::spawn` can't be called in the server factory");
     }
     spawn_pending(job.into_job());
 }
@@ -219,13 +209,7 @@ fn spawn_pending(job: PendingJob) {
         });
 
         if !checked {
-            if IN_FACTORY.with(Cell::get) {
-                // The worker's states do not exist yet. The job is queued, and the server checks
-                // what it needs when the factory returns, before it serves.
-                STARTUP_NEEDS.with(|startup| startup.borrow_mut().extend(needs));
-            } else {
-                panic!("`spawn` with states must be called on a monet worker thread");
-            }
+            panic!("`spawn` with states must be called on a monet worker thread");
         }
     }
 
@@ -261,29 +245,14 @@ pub(crate) fn poll_jobs<'a>(
     }
 }
 
-/// A startup job, run by the first worker that takes it.
-pub(crate) type StartupJob = Arc<Mutex<Option<Box<dyn FnOnce() -> PendingJob + Send>>>>;
-
-pub(crate) fn one_worker_job<M>(job: impl IntoJob<M> + Send) -> StartupJob {
-    Arc::new(Mutex::new(Some(Box::new(move || job.into_job()))))
-}
-
-/// Queues the server's startup jobs on this worker. Runs during the factory, so the jobs' needs are
-/// checked when it returns.
-pub(crate) fn queue_startup_jobs(one_worker: &[StartupJob]) {
-    for slot in one_worker {
-        let make = slot.lock().unwrap_or_else(|e| e.into_inner()).take();
-        if let Some(make) = make {
-            spawn_pending(make());
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::{
         cell::Cell,
-        sync::atomic::{AtomicUsize, Ordering::SeqCst},
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering::SeqCst},
+        },
         task::Wake,
     };
 
@@ -430,16 +399,9 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "`Server::spawn`")]
-    fn the_message_points_to_the_server_methods() {
-        begin_factory();
-        spawn(async |_: &Counter| {}); // a job with states
-    }
-
-    #[test]
     fn spawn_is_allowed_again_when_the_factory_returns() {
         begin_factory();
-        end_factory(&States::new());
+        end_factory();
         spawn(async {}); // no panic: the factory phase is over
     }
 
@@ -447,51 +409,9 @@ mod tests {
     #[should_panic(expected = "monet worker thread")]
     fn the_factory_phase_ends_when_the_factory_returns() {
         begin_factory();
-        end_factory(&States::new());
+        end_factory();
         // Not in the factory any more, and not a worker with states: this is an error again.
         spawn(async |_: &Counter| {});
-    }
-
-    #[test]
-    fn a_server_job_runs_on_one_worker_only() {
-        let runs = Arc::new(AtomicUsize::new(0));
-
-        // Registered once, like `Server::spawn` does.
-        let one_worker = vec![one_worker_job({
-            let runs = Arc::clone(&runs);
-            async move |_: &Counter| {
-                runs.fetch_add(1, SeqCst);
-            }
-        })];
-
-        crate::runtime::block_on(async {
-            // Three "workers", one after the other, on this thread. Each runs its factory phase.
-            for worker in 0..3 {
-                begin_factory();
-                queue_startup_jobs(&one_worker);
-                let states = States::new().add(Counter(Cell::new(0)));
-                assert!(end_factory(&states).is_empty());
-                become_worker(&states);
-
-                // Only the first worker has a job to run.
-                if worker == 0 {
-                    let mut jobs = FutureGroup::new();
-                    poll_fn(|cx| poll_jobs(cx, &states, &mut jobs)).await;
-                }
-            }
-        });
-
-        assert_eq!(runs.load(SeqCst), 1); // once for the whole process
-    }
-
-    #[test]
-    fn a_server_job_with_a_missing_state_is_reported_when_the_factory_returns() {
-        begin_factory();
-        queue_startup_jobs(&[one_worker_job(async |_: &Counter, _: &Third| {})]);
-        let problems = end_factory(&States::new().add(Counter(Cell::new(0))));
-
-        assert_eq!(problems.len(), 1);
-        assert!(problems.iter().any(|(_, state)| state.contains("Third")));
     }
 
     struct Third(Cell<u32>);

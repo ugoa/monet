@@ -3,16 +3,20 @@
 use std::{
     io,
     net::{SocketAddr, TcpListener, TcpStream},
-    sync::mpsc,
+    sync::{Arc, mpsc},
     thread,
     time::Duration,
 };
 
 use futures::channel::mpsc as futures_mpsc;
+use polling::{Event, Events, Poller};
 use socket2::{Domain, Protocol, Socket, Type};
 use tracing::{error, trace};
 
+use crate::shutdown::{Control, ShutdownHandle, SignalGuard, watch_signals};
+
 const BACKLOG: i32 = 1024;
+const LISTENER: usize = 0;
 
 /// Binds the first address that works.
 pub(super) fn bind_any(addrs: &[SocketAddr]) -> TcpListener {
@@ -53,9 +57,16 @@ pub(super) fn channels(n: usize) -> (Acceptor, Vec<Inbox>) {
 }
 
 impl Acceptor {
-    /// Accepts connections once every worker is ready. Returns when a worker fails to start, or
-    /// when no worker is left. Dropping the acceptor closes the inboxes, so the workers stop.
-    pub(super) fn run(mut self, listener: TcpListener, ready: mpsc::Receiver<()>) {
+    /// Accepts connections once every worker is ready, until the server stops. Dropping the
+    /// acceptor closes the inboxes, so the workers drain. Hold the returned signal guard until the
+    /// workers have stopped.
+    pub(super) fn run(
+        mut self,
+        listener: TcpListener,
+        ready: mpsc::Receiver<()>,
+        control: &Arc<Control>,
+        signals: bool,
+    ) -> Option<SignalGuard> {
         // Each worker sends once when its startup checks pass, then drops its sender. A worker that
         // fails to start drops its sender without sending. Either way, the iterator ends after `n`
         // messages or when every sender is gone, whichever comes first. Fewer than `n` messages
@@ -67,22 +78,70 @@ impl Acceptor {
                 "{} of {n} workers failed to start; shutting down",
                 n - started
             );
-            return;
+            ShutdownHandle(Arc::clone(control)).force();
+            return None;
         }
+
+        // After startup, so that a signal during startup ends the process as usual.
+        let guard = signals.then(|| watch_signals(control));
+        if let Err(e) = self.accept(&listener, control) {
+            error!("cannot accept connections: {e}");
+        }
+        guard
+    }
+
+    fn accept(&mut self, listener: &TcpListener, control: &Control) -> io::Result<()> {
+        listener.set_nonblocking(true)?;
+        if control.poller.get().is_none() {
+            let _ = control.poller.set(Poller::new()?);
+        }
+        let poller = control.poller.get().expect(crate::NEVER_FAIL);
+        // SAFETY: the listener is removed from the poller below, before it is dropped.
+        unsafe { poller.add(listener, Event::readable(LISTENER))? };
         trace!("Accepting connections on {:?}", listener.local_addr());
 
+        let mut events = Events::new();
+        let result = loop {
+            // Before each wait, so that a stop requested before the poller existed isn't missed.
+            if control.draining.has_fired() {
+                break Ok(());
+            }
+            events.clear();
+            match poller.wait(&mut events, None) {
+                Ok(_) => (),
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => break Err(e),
+            }
+            if events.iter().all(|event| event.key != LISTENER) {
+                continue;
+            }
+            if !self.accept_ready(listener) {
+                break Ok(());
+            }
+            // The poller reports an event only once, so re-arm it.
+            if let Err(e) = poller.modify(listener, Event::readable(LISTENER)) {
+                break Err(e);
+            }
+        };
+        poller.delete(listener)?;
+        result
+    }
+
+    fn accept_ready(&mut self, listener: &TcpListener) -> bool {
         loop {
             match listener.accept() {
                 Ok((stream, _)) => {
                     if !self.dispatch(stream) {
-                        return;
+                        return false;
                     }
                 }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => return true,
                 Err(e) if is_transient(&e) => (),
                 Err(e) => {
                     // Such as running out of file descriptors: wait for some to be freed.
                     error!("accept error: {e}");
                     thread::sleep(Duration::from_millis(500));
+                    return true;
                 }
             }
         }
@@ -115,6 +174,5 @@ fn is_transient(e: &io::Error) -> bool {
         io::ErrorKind::ConnectionAborted
             | io::ErrorKind::ConnectionReset
             | io::ErrorKind::Interrupted
-            | io::ErrorKind::WouldBlock
     )
 }

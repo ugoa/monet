@@ -1,0 +1,12 @@
+[package]
+name = "custom-shutdown-signal"
+version = "0.0.0"
+edition = { workspace = true }
+publish = false
+
+[dependencies]
+monet = { workspace = true }
+tracing-subscriber = "0.3.23"
+
+[lints]
+workspace = true

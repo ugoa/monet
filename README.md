@@ -60,8 +60,6 @@ fn main() {
         (router, states)
     })
     .bind("0.0.0.0:9527")
-    // Run background jobs along side with handling connections
-    .spawn(async |config: &Config| println!("{} is up", config.name))
     .run();
 }
 ```
@@ -93,16 +91,15 @@ monet::spawn(async |db: &Db, cache: &Cache| {
 
 This is sound because of structured concurrency. Each worker runs one event loop that owns its
 states, its in-flight requests and its background jobs together. A job can never outlive the states
-that it borrows, and nothing is left running after the worker stops.
+that it borrows, and nothing is left running after the worker stops. For the same reason, a
+graceful stop knows which jobs are still running and waits for them.
 
-### Startup work in three forms
+### Startup work in two forms
 
 - `monet::block_on(future)` runs async work in `main` before the server starts, such as database
   migrations. To run several tasks concurrently, join them with `monet::fc`.
 - The server factory may be an `async ||` closure. It runs on each worker and can `.await` while it
   builds that worker's states, such as a connection pool.
-- `Server::spawn(job)` starts a background job once for the whole server, on the first worker that
-  is ready. Like any other job, it borrows that worker's states.
 
 ### Middleware is an `async fn`
 
@@ -126,6 +123,42 @@ Router::new()
 core where the platform allows it (macOS does not). `.workers(n)` sets a smaller number of workers.
 A single accept thread hands new connections to the workers in turn. The factory returns a
 `Router`, or a router and its `States` in either order.
+
+### Graceful shutdown
+
+SIGINT and SIGTERM stop the server gracefully. The server stops accepting connections, in-flight
+requests finish, and each connection closes once it is idle. Each worker then stops when its
+connections and background jobs are done, or when the shutdown timeout has passed (30 seconds by
+default). A second signal stops the server at once. `run()` returns after the server has stopped.
+
+A `ShutdownHandle` stops the server from code. Get one with `server.shutdown_handle()` before
+calling `run`. Handlers and jobs can ask for it as a state, because every worker has it:
+
+```rust
+async fn quit(_req: Request, shutdown: &ShutdownHandle) -> &'static str {
+    shutdown.start(); // or `force()`
+    "stopping\n"
+}
+```
+
+A job that loops forever would hold up a graceful stop until the timeout. It can wait for
+`shutdown.started()` instead, and finish early:
+
+```rust
+monet::spawn(async |shutdown: &ShutdownHandle| {
+    let tick = async || { sleep(Duration::from_secs(5)).await; true };
+    let stop = async || { shutdown.started().await; false };
+    while (tick(), stop()).race().await {
+        report();
+    }
+});
+```
+
+`.shutdown_timeout(duration)` changes the timeout. `.shutdown_signal(future)` stops the server when
+the future resolves, instead of on SIGINT and SIGTERM, and `.disable_signals()` leaves signals to
+your app. A stop requested while the server starts takes effect once every worker has started. Tasks
+started through `monet::rt`, such as `tokio::spawn`, are not part of a graceful stop. See the
+`graceful-shutdown` example.
 
 ### Routing
 

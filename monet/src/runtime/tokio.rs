@@ -17,6 +17,10 @@ pub fn connection(stream: std::net::TcpStream) -> io::Result<TokioIo<TcpStream>>
     TcpStream::from_std(stream).map(TokioIo::new)
 }
 
+pub async fn sleep(duration: std::time::Duration) {
+    tokio::time::sleep(duration).await
+}
+
 pub mod fs {
     pub use std::fs::Metadata;
     use std::{io, path::Path};
