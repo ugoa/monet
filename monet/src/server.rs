@@ -23,6 +23,7 @@ use tracing::{error, info, trace, warn};
 use crate::{
     Router, acceptor,
     job::{JobFut, Worker},
+    on_ready::{self, Ready, ReadyJob, ReadyJobs},
     router::report_missing,
     runtime,
     shutdown::{Control, ShutdownHandle},
@@ -142,7 +143,7 @@ where
 /// panics with the missing ones if not.
 ///
 /// SIGINT and SIGTERM stop the server gracefully, and a second signal stops it now.
-pub struct Server<F, A = Unbound, M = SyncFactory> {
+pub struct Server<F, A = Unbound, M = SyncFactory, B = ()> {
     factory: Arc<F>,
     socket_addrs: A,
     workers: usize,
@@ -150,6 +151,7 @@ pub struct Server<F, A = Unbound, M = SyncFactory> {
     signals: bool,
     shutdown_signal: Option<ShutdownSignal>,
     shutdown_timeout: Duration,
+    on_ready: B,
     _marker: PhantomData<fn() -> M>,
 }
 
@@ -168,17 +170,19 @@ where
             signals: true,
             shutdown_signal: None,
             shutdown_timeout: DEFAULT_SHUTDOWN_TIMEOUT,
+            on_ready: (),
             _marker: PhantomData,
         }
     }
 }
 
-impl<F, A, M> Server<F, A, M>
+impl<F, A, M, B> Server<F, A, M, B>
 where
     F: AppFactory<M>,
+    B: ReadyJobs,
 {
     /// Sets the address to listen on. It is resolved when the server runs.
-    pub fn bind<A2>(self, addrs: A2) -> Server<F, A2, M>
+    pub fn bind<A2>(self, addrs: A2) -> Server<F, A2, M, B>
     where
         A2: ListenAddr,
     {
@@ -190,6 +194,7 @@ where
             signals: self.signals,
             shutdown_signal: self.shutdown_signal,
             shutdown_timeout: self.shutdown_timeout,
+            on_ready: self.on_ready,
             _marker: PhantomData,
         }
     }
@@ -228,6 +233,39 @@ where
         self
     }
 
+    /// Runs a job alongside the server, on the thread that calls [`run`](Self::run), from when
+    /// every worker has started. The job needn't be `Send` or `'static`, so it can borrow from the
+    /// caller, and a graceful shutdown waits for it until the timeout.
+    ///
+    /// A job is a future, an async closure without arguments, or one that takes the server's
+    /// [`ShutdownHandle`]:
+    ///
+    /// ```ignore
+    /// let stats = Rc::new(Stats::default());
+    /// Server::new(factory)
+    ///     .bind(addr)
+    ///     .on_ready(async { announce().await })
+    ///     .on_ready(async move |shutdown: &ShutdownHandle| report(&stats, shutdown).await)
+    ///     .run();
+    /// ```
+    pub fn on_ready<J, K>(self, job: J) -> Server<F, A, M, (B, Ready<J, K>)>
+    where
+        // A method-level bound, so that rustc reports the custom diagnostic of `ReadyJob`.
+        J: ReadyJob<K>,
+    {
+        Server {
+            factory: self.factory,
+            socket_addrs: self.socket_addrs,
+            workers: self.workers,
+            control: self.control,
+            signals: self.signals,
+            shutdown_signal: self.shutdown_signal,
+            shutdown_timeout: self.shutdown_timeout,
+            on_ready: (self.on_ready, Ready(job, PhantomData)),
+            _marker: PhantomData,
+        }
+    }
+
     /// A handle to shut this server down.
     pub fn shutdown_handle(&self) -> ShutdownHandle {
         ShutdownHandle(Arc::clone(&self.control))
@@ -235,7 +273,8 @@ where
 
     /// Runs the server, blocking until it has stopped.
     ///
-    /// The calling thread accepts the connections and hands them to the workers, round-robin.
+    /// The calling thread accepts the connections and hands them to the workers, round-robin. With
+    /// `on_ready` jobs, it runs them instead, and a thread of its own accepts.
     pub fn run(self)
     where
         // A method-level (not impl-level) bound so that rustc reports the custom diagnostic
@@ -274,7 +313,13 @@ where
             signals: self.signals,
             timeout: self.shutdown_timeout,
         };
-        spawn_workers(core_ids, listener, &Arc::new(app_factory), &shutdown);
+        spawn_workers(
+            core_ids,
+            listener,
+            &Arc::new(app_factory),
+            self.on_ready,
+            &shutdown,
+        );
         // Also when no worker was left, to end the `shutdown_signal` thread.
         shutdown.control.draining.fire();
     }
@@ -286,12 +331,14 @@ struct Shutdown {
     timeout: Duration,
 }
 
-fn spawn_workers<R, F>(
+fn spawn_workers<R, F, B>(
     core_ids: Vec<core_affinity::CoreId>,
     listener: TcpListener,
     factory: &Arc<F>,
+    on_ready: B,
     shutdown: &Shutdown,
 ) where
+    B: ReadyJobs,
     R: IntoApp,
     F: Send + Sync + 'static + AsyncFn() -> R,
 {
@@ -319,7 +366,15 @@ fn spawn_workers<R, F>(
         drop(ready_tx);
 
         // Start to accept and dispatch connections.
-        acceptor.run(listener, ready_rx, &shutdown.control, shutdown.signals)
+        let accept = move || acceptor.run(listener, ready_rx, &shutdown.control, shutdown.signals);
+        if on_ready.is_empty() {
+            return accept();
+        }
+        let acceptor = scope.spawn(accept);
+        on_ready::run(on_ready, &shutdown.control, shutdown.timeout);
+        acceptor
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
     });
 }
 

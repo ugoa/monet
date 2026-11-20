@@ -44,6 +44,8 @@ impl ShutdownHandle {
 }
 
 pub(crate) struct Control {
+    /// Fired once every worker has started.
+    pub(crate) ready: Signal,
     pub(crate) draining: Signal,
     pub(crate) forced: Signal,
     pub(crate) poller: OnceLock<Poller>,
@@ -52,6 +54,7 @@ pub(crate) struct Control {
 impl Control {
     pub(crate) fn new() -> Arc<Self> {
         Arc::new(Self {
+            ready: Signal::new(),
             draining: Signal::new(),
             forced: Signal::new(),
             poller: OnceLock::new(),

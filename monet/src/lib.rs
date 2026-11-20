@@ -5,6 +5,7 @@ pub mod handler;
 pub mod job;
 pub mod logging;
 pub mod middleware;
+mod on_ready;
 pub mod request;
 pub mod response;
 pub mod router;
