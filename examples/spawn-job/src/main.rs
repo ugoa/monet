@@ -11,7 +11,7 @@
 
 use std::{cell::Cell, thread, time::Duration};
 
-use monet::{Request, Router, States, fc::prelude::*, get, rt::time::sleep};
+use monet::{Request, Router, States, Worker, fc::prelude::*, get, rt::time::sleep};
 
 struct Db {
     schema: u32,
@@ -39,19 +39,19 @@ async fn status(_req: Request, db: &Db, cache: &Cache, jobs: &Jobs) -> String {
     )
 }
 
-async fn fire(_req: Request) -> &'static str {
-    monet::spawn(async {
+async fn fire(_req: Request, worker: &Worker) -> &'static str {
+    worker.spawn(async {
         sleep(Duration::from_secs(1)).await;
         println!("plain job done");
     });
     "fired\n"
 }
 
-async fn refresh(_req: Request, cache: &Cache, jobs: &Jobs) -> &'static str {
+async fn refresh(_req: Request, cache: &Cache, jobs: &Jobs, worker: &Worker) -> &'static str {
     cache.warmed.set(false);
     jobs.queued.set(jobs.queued.get() + 1);
 
-    monet::spawn(async |cache: &Cache, jobs: &Jobs| {
+    worker.spawn(async |cache: &Cache, jobs: &Jobs| {
         sleep(Duration::from_millis(500)).await;
         cache.warmed.set(true);
         jobs.done.set(jobs.done.get() + 1);
