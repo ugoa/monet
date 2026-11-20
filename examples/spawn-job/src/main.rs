@@ -1,5 +1,5 @@
-//! `monet::block_on` migrates the db before the server starts. Startup jobs run once, on one of the
-//! 3 workers. See stdout.
+//! `monet::block_on` migrates the db before the server starts, and each worker warms its cache
+//! before it serves. See stdout.
 //!
 //! Each curl opens a connection, and connections go to the workers in turn. A job spawned by a
 //! handler runs on that worker, so check it over the same connection:
@@ -11,7 +11,7 @@
 
 use std::{cell::Cell, thread, time::Duration};
 
-use monet::{Request, Router, ServerHandle, States, fc::prelude::*, get, rt::time::sleep};
+use monet::{Request, Router, States, fc::prelude::*, get, rt::time::sleep};
 
 struct Db {
     schema: u32,
@@ -88,31 +88,5 @@ fn main() {
     })
     .bind("0.0.0.0:9527")
     .workers(3)
-    .spawn(async |cache: &Cache| {
-        sleep(Duration::from_millis(200)).await;
-        cache.warmed.set(true);
-        println!("[{:?}] warmed the cache", thread::current().id());
-    })
-    // Ends when the server stops, so that it doesn't hold up a graceful stop.
-    .spawn(async |jobs: &Jobs, server: &ServerHandle| {
-        let tick = async || {
-            sleep(Duration::from_secs(5)).await;
-            true
-        };
-        let stop = async || {
-            server.draining().await;
-            false
-        };
-        while (tick(), stop()).race().await {
-            println!(
-                "[{:?}] {} job(s) done on this worker",
-                thread::current().id(),
-                jobs.done.get()
-            );
-        }
-    })
-    .spawn(async move {
-        println!("[{:?}] started {version}", thread::current().id());
-    })
     .run();
 }

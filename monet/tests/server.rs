@@ -149,11 +149,33 @@ mod stopping {
         "bye"
     }
 
+    static WATCH_DONE: AtomicBool = AtomicBool::new(false);
+
+    /// Spawns a job that waits for the server to drain.
+    async fn watch(_req: Request) -> &'static str {
+        monet::spawn(async |server: &ServerHandle| {
+            server.draining().await;
+            WATCH_DONE.store(true, Ordering::SeqCst);
+        });
+        "watching"
+    }
+
+    /// Spawns a job that stops the server.
+    async fn stop_later(_req: Request) -> &'static str {
+        monet::spawn(async |server: &ServerHandle| {
+            sleep(Duration::from_millis(100)).await;
+            server.stop();
+        });
+        "stopping soon"
+    }
+
     fn router() -> Router {
         Router::new()
             .at("/", get(ok))
             .at("/slow", get(slow))
             .at("/quit", get(quit))
+            .at("/watch", get(watch))
+            .at("/stop-later", get(stop_later))
     }
 
     /// Runs a server on `port`. The receiver gets a message when `run` returns.
@@ -181,6 +203,14 @@ mod stopping {
     fn send(stream: &mut TcpStream, path: &str) {
         let request = format!("GET {path} HTTP/1.1\r\nHost: t\r\n\r\n");
         stream.write_all(request.as_bytes()).unwrap();
+    }
+
+    fn get_and_close_path(port: u16, path: &str) -> String {
+        let mut stream = connect(port);
+        let request = format!("GET {path} HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n");
+        stream.write_all(request.as_bytes()).unwrap();
+        let response = read_all(&mut stream);
+        response.split("\r\n\r\n").nth(1).unwrap().to_owned()
     }
 
     /// Reads until the server closes the connection.
@@ -303,18 +333,23 @@ mod stopping {
 
     #[test]
     fn a_job_finishes_early_when_the_server_drains() {
-        static DONE: AtomicBool = AtomicBool::new(false);
-        let (handle, rx) = serve(39609, |s| {
-            s.spawn(async |server: &ServerHandle| {
-                server.draining().await;
-                DONE.store(true, Ordering::SeqCst);
-            })
-        });
-        assert_eq!(get_and_close(connect(39609)), "ok");
+        let (handle, rx) = serve(39609, |s| s);
+        let mut stream = connect(39609);
+        send(&mut stream, "/watch");
+        let mut buf = [0; 512];
+        assert!(stream.read(&mut buf).unwrap() > 0);
 
+        // Without the job finishing, the drain would wait for the 30s timeout.
         handle.stop();
         assert!(stopped(&rx, Duration::from_secs(5)) < Duration::from_secs(2));
-        assert!(DONE.load(Ordering::SeqCst));
+        assert!(WATCH_DONE.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_job_can_stop_the_server() {
+        let (_handle, rx) = serve(39614, |s| s);
+        assert_eq!(get_and_close_path(39614, "/stop-later"), "stopping soon");
+        stopped(&rx, Duration::from_secs(5));
     }
 
     #[test]
@@ -325,17 +360,6 @@ mod stopping {
 
         let response = read_all(&mut stream);
         assert!(response.ends_with("bye"), "{response}");
-        stopped(&rx, Duration::from_secs(5));
-    }
-
-    #[test]
-    fn a_job_can_stop_the_server() {
-        let (_handle, rx) = serve(39614, |s| {
-            s.spawn(async |server: &ServerHandle| {
-                sleep(Duration::from_millis(100)).await;
-                server.stop();
-            })
-        });
         stopped(&rx, Duration::from_secs(5));
     }
 

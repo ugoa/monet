@@ -22,10 +22,7 @@ use tracing::{error, info, trace, warn};
 
 use crate::{
     Router, acceptor,
-    job::{
-        IntoJob, JobFut, StartupJob, begin_factory, end_factory, has_queued_jobs, one_worker_job,
-        poll_jobs, queue_startup_jobs, set_worker_states,
-    },
+    job::{JobFut, begin_factory, end_factory, has_queued_jobs, poll_jobs, set_worker_states},
     router::report_missing,
     runtime,
     shutdown::{Control, ServerHandle},
@@ -150,7 +147,6 @@ pub struct Server<F, A = Unbound, M = SyncFactory> {
     factory: Arc<F>,
     socket_addrs: A,
     workers: usize,
-    startup_jobs: Vec<StartupJob>,
     control: Arc<Control>,
     signals: bool,
     shutdown_signal: Option<ShutdownSignal>,
@@ -169,7 +165,6 @@ where
             factory: Arc::new(factory),
             socket_addrs: Unbound,
             workers: 0,
-            startup_jobs: Vec::new(),
             control: Control::new(),
             signals: true,
             shutdown_signal: None,
@@ -192,7 +187,6 @@ where
             factory: self.factory,
             socket_addrs: addrs,
             workers: self.workers,
-            startup_jobs: self.startup_jobs,
             control: self.control,
             signals: self.signals,
             shutdown_signal: self.shutdown_signal,
@@ -246,19 +240,6 @@ where
         ServerHandle(Arc::clone(&self.control))
     }
 
-    /// Runs a job once, on the first worker that is ready, after its factory returns.
-    ///
-    /// The job takes the same forms as [`spawn`](crate::spawn), and its states are checked before
-    /// serving. It doesn't delay serving. The job must be `Send`; its states needn't be.
-    ///
-    /// ```ignore
-    /// Server::new(factory).bind(addr).spawn(async |db: &Db| db.migrate().await).run();
-    /// ```
-    pub fn spawn<J>(mut self, job: impl IntoJob<J> + Send) -> Self {
-        self.startup_jobs.push(one_worker_job(job));
-        self
-    }
-
     /// Runs the server, blocking until it has stopped.
     ///
     /// The calling thread accepts the connections and hands them to the workers, round-robin.
@@ -274,14 +255,7 @@ where
         }
 
         let factory = self.factory;
-        let jobs = self.startup_jobs;
-        let app_factory = async move || {
-            let app = factory.build().await;
-            // Still in the factory phase of this worker: the jobs are queued, and what they
-            // need is checked when the factory returns.
-            queue_startup_jobs(&jobs);
-            app
-        };
+        let app_factory = async move || factory.build().await;
 
         // Resolved once, here, so a bad address fails before any worker starts.
         let addrs: Vec<SocketAddr> = self
@@ -374,12 +348,11 @@ fn build_service<R>(
         if !states.contains::<ServerHandle>() {
             states = states.add(ServerHandle(Arc::clone(&shutdown.control)));
         }
-        let startup_problems = end_factory(&states);
+        end_factory();
 
-        // Fail before serving, with a list of everything that is missing: for the handlers and
-        // middlewares, and for the jobs that the factory spawned.
-        let mut problems = router.missing(&states);
-        problems.extend(startup_problems);
+        // Fail before serving, with a list of everything that the handlers and middlewares need
+        // but the states lack.
+        let problems = router.missing(&states);
         if !problems.is_empty() {
             panic!("{}", report_missing(problems, &states));
         }

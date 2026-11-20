@@ -60,8 +60,6 @@ fn main() {
         (router, states)
     })
     .bind("0.0.0.0:9527")
-    // Run background jobs along side with handling connections
-    .spawn(async |config: &Config| println!("{} is up", config.name))
     .run();
 }
 ```
@@ -96,14 +94,12 @@ states, its in-flight requests and its background jobs together. A job can never
 that it borrows, and nothing is left running after the worker stops. For the same reason, a
 graceful stop knows which jobs are still running and waits for them.
 
-### Startup work in three forms
+### Startup work in two forms
 
 - `monet::block_on(future)` runs async work in `main` before the server starts, such as database
   migrations. To run several tasks concurrently, join them with `monet::fc`.
 - The server factory may be an `async ||` closure. It runs on each worker and can `.await` while it
   builds that worker's states, such as a connection pool.
-- `Server::spawn(job)` starts a background job once for the whole server, on the first worker that
-  is ready. Like any other job, it borrows that worker's states.
 
 ### Middleware is an `async fn`
 
@@ -136,7 +132,7 @@ connections and background jobs are done, or when the shutdown timeout has passe
 default). A second signal stops the server at once. `run()` returns after the server has stopped.
 
 A `ServerHandle` stops the server from code. Get one with `server.handle()` before calling `run`.
-Handlers and jobs can also ask for it as a state, because every worker has it:
+Handlers and jobs can ask for it as a state, because every worker has it:
 
 ```rust
 async fn quit(_req: Request, server: &ServerHandle) -> &'static str {
@@ -149,13 +145,13 @@ A job that loops forever would hold up a graceful stop until the timeout. It can
 `server.draining()` instead, and finish early:
 
 ```rust
-.spawn(async |server: &ServerHandle| {
+monet::spawn(async |server: &ServerHandle| {
     let tick = async || { sleep(Duration::from_secs(5)).await; true };
     let stop = async || { server.draining().await; false };
     while (tick(), stop()).race().await {
         report();
     }
-})
+});
 ```
 
 `.shutdown_timeout(duration)` changes the timeout. `.shutdown_signal(future)` stops the server when
