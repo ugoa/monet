@@ -10,7 +10,7 @@ when `compio-rt` feature is enabled.
 ```rust
 use std::{cell::Cell, time::Duration};
 
-use monet::{Next, Request, Response, Router, Server, States, get, rt::time::sleep};
+use monet::{Next, Request, Response, Router, Server, States, Worker, get, rt::time::sleep};
 
 struct Config {
     name: String,
@@ -30,8 +30,8 @@ async fn hello(_req: Request, config: &Config, visits: &Visits) -> String {
 }
 
 // A handler that spawn a background job
-async fn reset(_req: Request) -> &'static str {
-    monet::spawn(async |visits: &Visits| {
+async fn reset(_req: Request, worker: &Worker) -> &'static str {
+    worker.spawn(async |visits: &Visits| {
         sleep(Duration::from_secs(1)).await;
         visits.0.set(0);
     });
@@ -80,11 +80,11 @@ core. There is no root state struct to define: you add independent values with
 ### Background jobs borrow state, too
 
 `tokio::spawn` and `spawn_local` require a `'static` future, so a task that needs state must move a
-clone of an `Arc` or an `Rc` into itself. `monet::spawn` takes an async closure that borrows states,
-in the same way that a handler does:
+clone of an `Arc` or an `Rc` into itself. In monet, a handler asks for the `&Worker` that runs it,
+and `worker.spawn` takes an async closure that borrows states, in the same way that a handler does:
 
 ```rust
-monet::spawn(async |db: &Db, cache: &Cache| {
+worker.spawn(async |db: &Db, cache: &Cache| {
     cache.refresh(db).await;
 });
 ```
@@ -145,7 +145,7 @@ A job that loops forever would hold up a graceful stop until the timeout. It can
 `shutdown.started()` instead, and finish early:
 
 ```rust
-monet::spawn(async |shutdown: &ShutdownHandle| {
+worker.spawn(async |shutdown: &ShutdownHandle| {
     let tick = async || { sleep(Duration::from_secs(5)).await; true };
     let stop = async || { shutdown.started().await; false };
     while (tick(), stop()).race().await {

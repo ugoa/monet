@@ -22,7 +22,7 @@ use tracing::{error, info, trace, warn};
 
 use crate::{
     Router, acceptor,
-    job::{JobFut, begin_factory, end_factory, has_queued_jobs, poll_jobs, set_worker_states},
+    job::{JobFut, Worker},
     router::report_missing,
     runtime,
     shutdown::{Control, ShutdownHandle},
@@ -333,12 +333,12 @@ fn build_service<R>(
 {
     let app = async {
         // Runs inside the worker's runtime so per-core resources can be created here.
-        begin_factory();
         let (router, mut states) = init.await.into_app();
         if !states.contains::<ShutdownHandle>() {
             states = states.add(ShutdownHandle(Arc::clone(&shutdown.control)));
         }
-        end_factory();
+        let (worker, queue) = Worker::new();
+        let states = states.add(worker);
 
         // Fail before serving, with a list of everything that the handlers and middlewares need
         // but the states lack.
@@ -349,7 +349,7 @@ fn build_service<R>(
 
         // Owned by the worker for its whole life. Requests and background jobs both borrow them.
         // The groups below are declared after them, so they are dropped before them.
-        set_worker_states(&states);
+        queue.set_states(&states);
 
         let mut jobs: FutureGroup<JobFut<'_>> = FutureGroup::new();
         let mut inflight_requests = FutureGroup::new();
@@ -371,7 +371,7 @@ fn build_service<R>(
 
         loop {
             let draining = deadline.is_some();
-            if draining && inflight_requests.is_empty() && jobs.is_empty() && !has_queued_jobs() {
+            if draining && inflight_requests.is_empty() && jobs.is_empty() && queue.is_empty() {
                 break;
             }
 
@@ -396,7 +396,7 @@ fn build_service<R>(
             };
 
             let bg_jobs_fut = async {
-                poll_fn(|cx| poll_jobs(cx, &states, &mut jobs)).await;
+                poll_fn(|cx| queue.poll(cx, &states, &mut jobs)).await;
                 Event::BackgroundJobCompleted
             };
 

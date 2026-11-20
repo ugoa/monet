@@ -37,7 +37,7 @@ pub use ::tokio as rt;
 pub use crate::{
     error::{BodyError, BoxError, Error},
     handler::{Handler, serve_dir::ServeDir},
-    job::spawn,
+    job::Worker,
     middleware::{Middleware, catch_panic::CatchPanic},
     request::Request,
     response::{IntoResponse, Response, ResponseFuture},

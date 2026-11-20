@@ -131,7 +131,7 @@ mod stopping {
     };
 
     use super::accepting::{connect, get_and_close};
-    use monet::{Request, Router, Server, ShutdownHandle, get, rt::time::sleep};
+    use monet::{Request, Router, Server, ShutdownHandle, Worker, get, rt::time::sleep};
 
     async fn ok(_req: Request) -> &'static str {
         "ok"
@@ -149,16 +149,16 @@ mod stopping {
 
     static WATCH_DONE: AtomicBool = AtomicBool::new(false);
 
-    async fn watch(_req: Request) -> &'static str {
-        monet::spawn(async |shutdown: &ShutdownHandle| {
+    async fn watch(_req: Request, worker: &Worker) -> &'static str {
+        worker.spawn(async |shutdown: &ShutdownHandle| {
             shutdown.started().await;
             WATCH_DONE.store(true, Ordering::SeqCst);
         });
         "watching"
     }
 
-    async fn stop_later(_req: Request) -> &'static str {
-        monet::spawn(async |shutdown: &ShutdownHandle| {
+    async fn stop_later(_req: Request, worker: &Worker) -> &'static str {
+        worker.spawn(async |shutdown: &ShutdownHandle| {
             sleep(Duration::from_millis(100)).await;
             shutdown.start();
         });
