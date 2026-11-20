@@ -15,7 +15,7 @@ pub mod types;
 
 /// The runtime crate monet runs on: tokio (`tokio-rt`, the default) or compio (`compio-rt`), at the
 /// version the workers use. Each worker runs its own single-threaded runtime.
-#[cfg(all(feature = "compio-rt", not(feature = "tokio-rt")))]
+#[cfg(feature = "compio-rt")]
 pub use ::compio as rt;
 /// [futures-concurrency](https://docs.rs/futures-concurrency), the version monet uses. It works on
 /// any runtime.
@@ -30,7 +30,7 @@ pub use ::compio as rt;
 pub use ::futures_concurrency as fc;
 /// The runtime crate monet runs on: tokio (`tokio-rt`, the default) or compio (`compio-rt`), at the
 /// version the workers use. Each worker runs its own single-threaded runtime.
-#[cfg(feature = "tokio-rt")]
+#[cfg(all(feature = "tokio-rt", not(feature = "compio-rt")))]
 pub use ::tokio as rt;
 
 pub use crate::{
