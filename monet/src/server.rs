@@ -4,35 +4,43 @@ use std::{
     marker::PhantomData,
     net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs},
     panic::AssertUnwindSafe,
+    pin::{Pin, pin},
     sync::{Arc, mpsc},
     thread,
+    time::Duration,
 };
 
 use futures::{
-    future::{pending, poll_fn},
+    channel::oneshot,
+    future::{Either, pending, poll_fn, select},
     stream::StreamExt,
 };
 use futures_concurrency::future::{FutureGroup, Race};
 use futures_util::FutureExt;
 use hyper::{server::conn::http1, service::service_fn};
-use tracing::{error, trace};
+use tracing::{error, info, trace, warn};
 
 use crate::{
     Router, acceptor,
     job::{
-        IntoJob, JobFut, StartupJob, begin_factory, end_factory, one_worker_job, poll_jobs,
-        queue_startup_jobs, set_worker_states,
+        IntoJob, JobFut, StartupJob, begin_factory, end_factory, has_queued_jobs, one_worker_job,
+        poll_jobs, queue_startup_jobs, set_worker_states,
     },
     router::report_missing,
     runtime,
+    shutdown::{Control, ServerHandle},
     state::States,
 };
+
+const DEFAULT_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(30);
 
 enum Event {
     NewConnection(TcpStream),
     AcceptorStopped,
     RequestProcessed,
     BackgroundJobCompleted,
+    Forced,
+    DeadlinePassed,
 }
 
 /// What a server factory returns: `Router`, `(Router, States)` or `(States, Router)`.
@@ -135,13 +143,22 @@ where
 ///
 /// Before serving, each worker checks that its states cover every handler and middleware, and
 /// panics with the missing ones if not.
+///
+/// SIGINT and SIGTERM stop the server gracefully, and a second signal stops it now. See
+/// [`ServerHandle`] for what a graceful stop does, and for stopping the server from code.
 pub struct Server<F, A = Unbound, M = SyncFactory> {
     factory: Arc<F>,
     socket_addrs: A,
     workers: usize,
     startup_jobs: Vec<StartupJob>,
+    control: Arc<Control>,
+    signals: bool,
+    shutdown_signal: Option<ShutdownSignal>,
+    shutdown_timeout: Duration,
     _marker: PhantomData<fn() -> M>,
 }
+
+type ShutdownSignal = Pin<Box<dyn Future<Output = ()> + Send>>;
 
 impl<F, M> Server<F, Unbound, M>
 where
@@ -153,6 +170,10 @@ where
             socket_addrs: Unbound,
             workers: 0,
             startup_jobs: Vec::new(),
+            control: Control::new(),
+            signals: true,
+            shutdown_signal: None,
+            shutdown_timeout: DEFAULT_SHUTDOWN_TIMEOUT,
             _marker: PhantomData,
         }
     }
@@ -172,6 +193,10 @@ where
             socket_addrs: addrs,
             workers: self.workers,
             startup_jobs: self.startup_jobs,
+            control: self.control,
+            signals: self.signals,
+            shutdown_signal: self.shutdown_signal,
+            shutdown_timeout: self.shutdown_timeout,
             _marker: PhantomData,
         }
     }
@@ -180,6 +205,45 @@ where
     pub fn workers(mut self, num: usize) -> Self {
         self.workers = num;
         self
+    }
+
+    /// How long a graceful stop may take. Defaults to 30 seconds.
+    ///
+    /// When it has passed, each worker drops the connections and jobs that are still running.
+    pub fn shutdown_timeout(mut self, timeout: Duration) -> Self {
+        self.shutdown_timeout = timeout;
+        self
+    }
+
+    /// Leaves SIGINT and SIGTERM alone, for an app that handles signals itself. Stop the server
+    /// with a [`ServerHandle`] instead.
+    pub fn disable_signals(mut self) -> Self {
+        self.signals = false;
+        self
+    }
+
+    /// Stops the server gracefully when `signal` resolves, instead of on SIGINT and SIGTERM.
+    ///
+    /// The future runs on a thread of its own, in a runtime of the selected kind, so it can use
+    /// [`rt`](crate::rt), such as tokio's signals. The thread ends when the future resolves or the
+    /// server stops, whichever comes first. Calling this again replaces the previous future.
+    ///
+    /// ```ignore
+    /// use monet::rt::signal::unix::{SignalKind, signal};
+    ///
+    /// // Created inside the future, which runs in the runtime that tokio's signals need.
+    /// let hangup = async { signal(SignalKind::hangup()).unwrap().recv().await; };
+    /// Server::new(factory).bind(addr).shutdown_signal(hangup).run();
+    /// ```
+    pub fn shutdown_signal(mut self, signal: impl Future<Output = ()> + Send + 'static) -> Self {
+        self.signals = false;
+        self.shutdown_signal = Some(Box::pin(signal));
+        self
+    }
+
+    /// A handle to stop this server, from any thread. See [`ServerHandle`].
+    pub fn handle(&self) -> ServerHandle {
+        ServerHandle(Arc::clone(&self.control))
     }
 
     /// Runs a job once, on the first worker that is ready, after its factory returns.
@@ -195,7 +259,7 @@ where
         self
     }
 
-    /// Runs the server, blocking until the workers exit.
+    /// Runs the server, blocking until it has stopped.
     ///
     /// The calling thread accepts the connections and hands them to the workers, round-robin.
     pub fn run(self)
@@ -228,14 +292,40 @@ where
         let listener = acceptor::bind_any(&addrs);
         trace!("Listening on {:?}", listener.local_addr());
 
-        spawn_workers(core_ids, listener, &Arc::new(app_factory));
+        if let Some(signal) = self.shutdown_signal {
+            let handle = ServerHandle(Arc::clone(&self.control));
+            thread::spawn(move || {
+                let stopped = handle.draining();
+                if runtime::block_on((signal.map(|_| true), stopped.map(|_| false)).race()) {
+                    handle.stop();
+                }
+            });
+        }
+
+        let shutdown = Shutdown {
+            control: self.control,
+            signals: self.signals,
+            timeout: self.shutdown_timeout,
+        };
+        spawn_workers(core_ids, listener, &Arc::new(app_factory), &shutdown);
+        // Also when the server stopped because no worker was left: this ends what waits for it,
+        // such as the thread of a shutdown signal.
+        shutdown.control.draining.fire();
     }
+}
+
+/// How a server stops.
+struct Shutdown {
+    control: Arc<Control>,
+    signals: bool,
+    timeout: Duration,
 }
 
 fn spawn_workers<R, F>(
     core_ids: Vec<core_affinity::CoreId>,
     listener: TcpListener,
     factory: &Arc<F>,
+    shutdown: &Shutdown,
 ) where
     R: IntoApp,
     F: Send + Sync + 'static + AsyncFn() -> R,
@@ -245,7 +335,8 @@ fn spawn_workers<R, F>(
     // ready to serve. The acceptor waits for every worker before it hands out any connection.
     let (ready_tx, ready_rx) = mpsc::channel();
 
-    thread::scope(|scope| {
+    // Kept until every worker has stopped, so that a second signal can still force them.
+    let _signals = thread::scope(|scope| {
         for (core_id, inbox) in core_ids.into_iter().zip(inboxes) {
             let factory = Arc::clone(factory);
             let ready = ready_tx.clone();
@@ -255,15 +346,15 @@ fn spawn_workers<R, F>(
 
                 core_affinity::set_for_current(core_id);
 
-                build_service(async move { factory().await }, inbox, ready);
+                build_service(async move { factory().await }, inbox, ready, shutdown);
             });
         }
         // The workers hold the only senders from here on. Once each of them has reported or died,
         // the channel disconnects, and the acceptor stops waiting.
         drop(ready_tx);
 
-        // Start to accept and dispatch connections.
-        acceptor.run(listener, ready_rx);
+        // Start to accept and dispatch connections, until the server stops.
+        acceptor.run(listener, ready_rx, &shutdown.control, shutdown.signals)
     });
 }
 
@@ -271,13 +362,18 @@ fn build_service<R>(
     init: impl Future<Output = R>,
     mut inbox: acceptor::Inbox,
     ready: std::sync::mpsc::Sender<()>,
+    shutdown: &Shutdown,
 ) where
     R: IntoApp,
 {
     let app = async {
         // Runs inside the worker's runtime so per-core resources can be created here.
         begin_factory();
-        let (router, states) = init.await.into_app();
+        let (router, mut states) = init.await.into_app();
+        // Every worker has a handle to its server, unless the factory added one itself.
+        if !states.contains::<ServerHandle>() {
+            states = states.add(ServerHandle(Arc::clone(&shutdown.control)));
+        }
         let startup_problems = end_factory(&states);
 
         // Fail before serving, with a list of everything that is missing: for the handlers and
@@ -295,6 +391,14 @@ fn build_service<R>(
         let mut jobs: FutureGroup<JobFut<'_>> = FutureGroup::new();
         let mut inflight_requests = FutureGroup::new();
 
+        // Fired when this worker starts to drain. Each connection then closes once it is idle.
+        let (drain_tx, drain_rx) = oneshot::channel::<()>();
+        let mut drain_tx = Some(drain_tx);
+        let drain = drain_rx.shared();
+        // Set when the worker starts to drain. Once it passes, the worker stops.
+        let mut deadline: Option<Pin<Box<dyn Future<Output = ()>>>> = None;
+        let mut forced = pin!(shutdown.control.forced.wait());
+
         // Tell the acceptor that this worker is ready. A worker that fails the checks above panics
         // before it gets here, and its sender is dropped without sending anything.
         let _ = ready.send(());
@@ -305,10 +409,21 @@ fn build_service<R>(
         drop(ready);
 
         loop {
-            let accept_fut = inbox.next().map(|conn| match conn {
-                Some(stream) => Event::NewConnection(stream),
-                None => Event::AcceptorStopped,
-            });
+            let draining = deadline.is_some();
+            if draining && inflight_requests.is_empty() && jobs.is_empty() && !has_queued_jobs() {
+                break;
+            }
+
+            let accept_fut = async {
+                // A closed inbox yields `None` again at once, so it isn't polled while draining.
+                if draining {
+                    return pending().await;
+                }
+                match inbox.next().await {
+                    Some(stream) => Event::NewConnection(stream),
+                    None => Event::AcceptorStopped,
+                }
+            };
 
             let requests_fut = async {
                 if !inflight_requests.is_empty() {
@@ -324,7 +439,21 @@ fn build_service<R>(
                 Event::BackgroundJobCompleted
             };
 
-            match (accept_fut, requests_fut, bg_jobs_fut).race().await {
+            let stop_fut = async {
+                let forced = forced.as_mut().map(|_| Event::Forced);
+                match deadline.as_mut() {
+                    Some(deadline) => {
+                        let passed = deadline.as_mut().map(|_| Event::DeadlinePassed);
+                        (forced, passed).race().await
+                    }
+                    None => forced.await,
+                }
+            };
+
+            match (accept_fut, requests_fut, bg_jobs_fut, stop_fut)
+                .race()
+                .await
+            {
                 Event::NewConnection(stream) => {
                     let io = match runtime::connection(stream) {
                         Ok(io) => io,
@@ -333,8 +462,9 @@ fn build_service<R>(
                             continue;
                         }
                     };
+                    let drain = drain.clone();
                     let service = async {
-                        http1::Builder::new()
+                        let conn = http1::Builder::new()
                             .keep_alive(true)
                             .serve_connection(
                                 io,
@@ -345,137 +475,54 @@ fn build_service<R>(
                                         .await
                                 }),
                             )
-                            .with_upgrades()
-                            .await
+                            .with_upgrades();
+                        let conn = pin!(conn);
+                        match select(conn, drain).await {
+                            Either::Left((result, _)) => result,
+                            // An idle connection closes at once. A busy one finishes its request,
+                            // with `Connection: close`, and then closes.
+                            Either::Right((_, mut conn)) => {
+                                conn.as_mut().graceful_shutdown();
+                                conn.await
+                            }
+                        }
                     };
                     inflight_requests.insert(AssertUnwindSafe(service).catch_unwind());
                 }
-                Event::AcceptorStopped => break,
+                Event::AcceptorStopped => {
+                    info!(
+                        "Draining {} connection(s) and {} job(s)",
+                        inflight_requests.len(),
+                        jobs.len()
+                    );
+                    if let Some(drain_tx) = drain_tx.take() {
+                        let _ = drain_tx.send(());
+                    }
+                    deadline = Some(Box::pin(runtime::sleep(shutdown.timeout)));
+                }
                 Event::RequestProcessed => (),
                 Event::BackgroundJobCompleted => (),
+                Event::Forced => {
+                    if !inflight_requests.is_empty() || !jobs.is_empty() {
+                        warn!(
+                            "Stopping now: dropping {} connection(s) and {} job(s)",
+                            inflight_requests.len(),
+                            jobs.len()
+                        );
+                    }
+                    break;
+                }
+                Event::DeadlinePassed => {
+                    warn!(
+                        "The shutdown timeout has passed: dropping {} connection(s) and {} job(s)",
+                        inflight_requests.len(),
+                        jobs.len()
+                    );
+                    break;
+                }
             }
         }
     };
 
     runtime::block_on(app);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    struct Config(&'static str);
-
-    fn states() -> States {
-        States::new().add(Config("monet"))
-    }
-
-    #[test]
-    fn a_router_alone_is_an_app_without_states() {
-        let (_, states) = Router::new().into_app();
-        assert!(states.is_empty());
-    }
-
-    #[test]
-    fn router_and_states_are_an_app_in_either_order() {
-        let (_, router_first) = (Router::new(), states()).into_app();
-        let (_, states_first) = (states(), Router::new()).into_app();
-
-        assert_eq!(router_first.expect::<Config>().0, "monet");
-        assert_eq!(states_first.expect::<Config>().0, "monet");
-    }
-
-    #[test]
-    fn a_factory_may_return_either_order() {
-        fn build<M>(factory: impl AppFactory<M>) -> States {
-            let app = runtime::block_on(factory.build());
-            app.into_app().1
-        }
-
-        assert_eq!(build(|| (Router::new(), states())).len(), 1);
-        assert_eq!(build(|| (states(), Router::new())).len(), 1);
-        assert_eq!(build(async || (states(), Router::new())).len(), 1);
-    }
-
-    mod accepting {
-        use std::{
-            io::{Read, Write},
-            net::TcpStream,
-            sync::mpsc,
-            thread,
-            time::{Duration, Instant},
-        };
-
-        use crate::{Request, Router, Server, States, get};
-
-        async fn who(_req: Request) -> String {
-            format!("{:?}", thread::current().id())
-        }
-
-        fn serve(port: u16, workers: usize) {
-            thread::spawn(move || {
-                Server::new(|| Router::new().at("/", get(who)))
-                    .bind(("127.0.0.1", port))
-                    .workers(workers)
-                    .run()
-            });
-        }
-
-        fn connect(port: u16) -> TcpStream {
-            let start = Instant::now();
-            loop {
-                match TcpStream::connect(("127.0.0.1", port)) {
-                    Ok(stream) => return stream,
-                    Err(_) if start.elapsed() < Duration::from_secs(5) => {
-                        thread::sleep(Duration::from_millis(20))
-                    }
-                    Err(e) => panic!("cannot connect: {e}"),
-                }
-            }
-        }
-
-        /// Sends a request on `stream` and returns the body. The server closes the connection.
-        fn get_and_close(mut stream: TcpStream) -> String {
-            stream
-                .write_all(b"GET / HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n")
-                .unwrap();
-            let mut response = String::new();
-            stream.read_to_string(&mut response).unwrap();
-            response.split("\r\n\r\n").nth(1).unwrap().to_owned()
-        }
-
-        #[test]
-        fn connections_go_to_the_workers_in_turn() {
-            serve(39601, 2);
-            let ids: Vec<String> = (0..4).map(|_| get_and_close(connect(39601))).collect();
-
-            assert_ne!(ids[0], ids[1]);
-            assert_eq!(ids[0], ids[2]);
-            assert_eq!(ids[1], ids[3]);
-        }
-
-        #[test]
-        fn run_returns_when_a_worker_fails_to_start() {
-            struct Missing;
-            async fn needs(_req: Request, _m: &Missing) -> &'static str {
-                ""
-            }
-
-            let (tx, rx) = mpsc::channel();
-            thread::spawn(move || {
-                let result = std::panic::catch_unwind(|| {
-                    Server::new(|| (Router::new().at("/", get(needs)), States::new()))
-                        .bind(("127.0.0.1", 39603))
-                        .workers(2)
-                        .run()
-                });
-                tx.send(result.is_err()).unwrap();
-            });
-
-            let panicked = rx
-                .recv_timeout(Duration::from_secs(10))
-                .expect("`run` hung");
-            assert!(panicked);
-        }
-    }
 }

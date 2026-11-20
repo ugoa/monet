@@ -61,6 +61,11 @@ pub(crate) fn end_factory(states: &States) -> Vec<(String, &'static str)> {
         .collect()
 }
 
+/// Whether this worker has jobs that were spawned but have not started yet.
+pub(crate) fn has_queued_jobs() -> bool {
+    JOB_QUEUE.with(|queue| !queue.borrow().is_empty())
+}
+
 fn queue_job(job: Job) {
     JOB_QUEUE.with(|queue| queue.borrow_mut().push(job));
 

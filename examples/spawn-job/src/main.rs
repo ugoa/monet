@@ -11,7 +11,7 @@
 
 use std::{cell::Cell, thread, time::Duration};
 
-use monet::{Request, Router, States, fc::prelude::*, get, rt::time::sleep};
+use monet::{Request, Router, ServerHandle, States, fc::prelude::*, get, rt::time::sleep};
 
 struct Db {
     schema: u32,
@@ -93,9 +93,17 @@ fn main() {
         cache.warmed.set(true);
         println!("[{:?}] warmed the cache", thread::current().id());
     })
-    .spawn(async |jobs: &Jobs| {
-        loop {
+    // Ends when the server stops, so that it doesn't hold up a graceful stop.
+    .spawn(async |jobs: &Jobs, server: &ServerHandle| {
+        let tick = async || {
             sleep(Duration::from_secs(5)).await;
+            true
+        };
+        let stop = async || {
+            server.draining().await;
+            false
+        };
+        while (tick(), stop()).race().await {
             println!(
                 "[{:?}] {} job(s) done on this worker",
                 thread::current().id(),

@@ -10,6 +10,7 @@ pub mod response;
 pub mod router;
 mod runtime;
 pub mod server;
+mod shutdown;
 pub mod state;
 pub mod types;
 
@@ -43,6 +44,7 @@ pub use crate::{
     router::{Next, Router, get, post},
     runtime::block_on,
     server::{IntoApp, ListenAddr, Server, Unbound},
+    shutdown::ServerHandle,
     state::States,
     types::{Form, Json, Path},
 };

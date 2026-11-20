@@ -17,7 +17,7 @@ mod tokio;
 #[cfg(all(feature = "tokio-rt", not(feature = "compio-rt")))]
 use self::tokio as imp;
 
-pub(crate) use imp::{connection, fs};
+pub(crate) use imp::{connection, fs, sleep};
 
 /// Runs a future to completion on a new single-threaded runtime, then drops the runtime.
 ///

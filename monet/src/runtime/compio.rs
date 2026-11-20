@@ -24,6 +24,11 @@ pub fn connection(stream: std::net::TcpStream) -> io::Result<HyperStream<TcpStre
     TcpStream::from_std(stream).map(HyperStream::new_plain)
 }
 
+/// Waits for `duration` on this worker's runtime.
+pub async fn sleep(duration: std::time::Duration) {
+    compio::time::sleep(duration).await
+}
+
 pub mod fs {
     use std::{io, path::Path};
 
