@@ -94,12 +94,15 @@ states, its in-flight requests and its background jobs together. A job can never
 that it borrows, and nothing is left running after the worker stops. For the same reason, a
 graceful stop knows which jobs are still running and waits for them.
 
-### Startup work in two forms
+### Startup work in three forms
 
 - `monet::block_on(future)` runs async work in `main` before the server starts, such as database
   migrations. To run several tasks concurrently, join them with `monet::fc`.
 - The server factory may be an `async ||` closure. It runs on each worker and can `.await` while it
   builds that worker's states, such as a connection pool.
+- `Server::on_ready(job)` runs a job alongside the server, on the thread that calls `run`, once
+  every worker has started. The job needn't be `Send` or `'static`, and a graceful stop waits for
+  it. It can't borrow the workers' states, so share data with them through an `Arc`.
 
 ### Middleware is an `async fn`
 

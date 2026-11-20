@@ -82,6 +82,9 @@ impl Acceptor {
             return None;
         }
 
+        // Notify the main thread that the acceptor is ready to accept connections.
+        control.ready.fire();
+
         // After startup, so that a signal during startup ends the process as usual.
         let guard = signals.then(|| watch_signals(control));
         if let Err(e) = self.accept(&listener, control) {

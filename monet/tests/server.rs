@@ -412,3 +412,207 @@ mod stopping {
         stopped(&rx, Duration::from_secs(5));
     }
 }
+
+mod on_ready {
+    use std::{
+        cell::Cell,
+        future::pending,
+        rc::Rc,
+        sync::{
+            atomic::{AtomicBool, Ordering},
+            mpsc,
+        },
+        thread,
+        time::{Duration, Instant},
+    };
+
+    use super::accepting::{connect, get_and_close};
+    use monet::{Request, Router, Server, ShutdownHandle, get, rt::time::sleep};
+
+    async fn ok(_req: Request) -> &'static str {
+        "ok"
+    }
+
+    fn router() -> Router {
+        Router::new().at("/", get(ok))
+    }
+
+    /// Runs a server with one background job on a thread of its own. `make_job` runs on that
+    /// thread, so the job needn't be `Send`. The receiver gets a message when `run` returns.
+    fn serve<J>(
+        port: u16,
+        timeout: Duration,
+        make_job: impl FnOnce() -> J + Send + 'static,
+    ) -> (ShutdownHandle, mpsc::Receiver<()>)
+    where
+        J: AsyncFnOnce(&ShutdownHandle) + 'static,
+    {
+        let (handle_tx, handle_rx) = mpsc::channel();
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let server = Server::new(router as fn() -> Router)
+                .disable_signals()
+                .shutdown_timeout(timeout)
+                .on_ready(make_job());
+            handle_tx.send(server.shutdown_handle()).unwrap();
+            server.bind(("127.0.0.1", port)).workers(1).run();
+            let _ = tx.send(());
+        });
+        (handle_rx.recv().unwrap(), rx)
+    }
+
+    fn stopped(rx: &mpsc::Receiver<()>, within: Duration) -> Duration {
+        let start = Instant::now();
+        rx.recv_timeout(within).expect("`run` didn't return");
+        start.elapsed()
+    }
+
+    #[test]
+    fn a_job_runs_on_the_thread_that_calls_run_and_can_stop_the_server() {
+        let (seen_tx, seen_rx) = mpsc::channel();
+        let (_shutdown, rx) = serve(39621, Duration::from_secs(30), move || {
+            let caller = thread::current().id();
+            let runs = Rc::new(Cell::new(0)); // not `Send`
+            async move |shutdown: &ShutdownHandle| {
+                runs.set(runs.get() + 1);
+                seen_tx.send(thread::current().id() == caller).unwrap();
+                shutdown.start();
+            }
+        });
+        assert!(seen_rx.recv_timeout(Duration::from_secs(5)).unwrap());
+        stopped(&rx, Duration::from_secs(5));
+    }
+
+    #[test]
+    fn a_job_starts_once_every_worker_has_started() {
+        let (body_tx, body_rx) = mpsc::channel();
+        let (_shutdown, rx) = serve(39622, Duration::from_secs(30), move || {
+            async move |shutdown: &ShutdownHandle| {
+                // Blocks this thread, which doesn't hold up the accept thread.
+                body_tx.send(get_and_close(connect(39622))).unwrap();
+                shutdown.start();
+            }
+        });
+        assert_eq!(body_rx.recv_timeout(Duration::from_secs(5)).unwrap(), "ok");
+        stopped(&rx, Duration::from_secs(5));
+    }
+
+    static FINISHED: AtomicBool = AtomicBool::new(false);
+
+    #[test]
+    fn a_graceful_shutdown_waits_for_a_job() {
+        let (shutdown, rx) = serve(39623, Duration::from_secs(30), || {
+            async |shutdown: &ShutdownHandle| {
+                shutdown.started().await;
+                sleep(Duration::from_millis(200)).await;
+                FINISHED.store(true, Ordering::SeqCst);
+            }
+        });
+        get_and_close(connect(39623)); // the server has started
+        shutdown.start();
+        stopped(&rx, Duration::from_secs(5));
+        assert!(FINISHED.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn the_timeout_drops_a_job_that_never_ends() {
+        let (shutdown, rx) = serve(39624, Duration::from_millis(200), || {
+            async |_: &ShutdownHandle| pending::<()>().await
+        });
+        get_and_close(connect(39624));
+        shutdown.start();
+        assert!(stopped(&rx, Duration::from_secs(5)) < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn forcing_drops_a_job_at_once() {
+        let (shutdown, rx) = serve(39625, Duration::from_secs(30), || {
+            async |_: &ShutdownHandle| pending::<()>().await
+        });
+        get_and_close(connect(39625));
+        shutdown.force();
+        assert!(stopped(&rx, Duration::from_secs(5)) < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn a_panicking_job_does_not_stop_the_server() {
+        let (shutdown, rx) = serve(39626, Duration::from_secs(30), || {
+            async |_: &ShutdownHandle| panic!("a background job fails, on purpose")
+        });
+        thread::sleep(Duration::from_millis(100));
+        assert_eq!(get_and_close(connect(39626)), "ok");
+        shutdown.start();
+        stopped(&rx, Duration::from_secs(5));
+    }
+
+    #[test]
+    fn a_job_may_be_a_future_or_take_no_arguments() {
+        let (future_tx, future_rx) = mpsc::channel();
+        let (closure_tx, closure_rx) = mpsc::channel();
+        let server = Server::new(router as fn() -> Router)
+            .disable_signals()
+            .on_ready(async move { future_tx.send(()).unwrap() })
+            .on_ready(async move || closure_tx.send(()).unwrap());
+        let shutdown = server.shutdown_handle();
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            server.bind(("127.0.0.1", 39628)).workers(1).run();
+            let _ = tx.send(());
+        });
+
+        future_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        closure_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        shutdown.start();
+        stopped(&rx, Duration::from_secs(5));
+    }
+
+    #[test]
+    fn a_job_can_borrow_from_the_caller() {
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let greeting = String::from("hello");
+            let runs = Cell::new(0);
+            Server::new(router as fn() -> Router)
+                .disable_signals()
+                .bind(("127.0.0.1", 39629))
+                .workers(1)
+                // Not `move`: the job borrows `greeting` and `runs`.
+                .on_ready(async |shutdown: &ShutdownHandle| {
+                    assert_eq!(greeting, "hello");
+                    runs.set(runs.get() + 1);
+                    shutdown.start();
+                })
+                .run();
+            if runs.get() == 1 {
+                tx.send(()).unwrap();
+            }
+        });
+        stopped(&rx, Duration::from_secs(5));
+    }
+
+    #[test]
+    fn a_server_is_send_when_its_jobs_are() {
+        fn assert_send<T: Send>(_: &T) {}
+        let shared = std::sync::Arc::new(0);
+        let server = Server::new(router as fn() -> Router)
+            .on_ready(async move |_: &ShutdownHandle| drop(shared));
+        assert_send(&server);
+    }
+
+    static STARTED: AtomicBool = AtomicBool::new(false);
+
+    #[test]
+    fn a_job_does_not_start_when_the_server_stops_during_startup() {
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let server = Server::new(router as fn() -> Router)
+                .disable_signals()
+                .on_ready(async |_: &ShutdownHandle| STARTED.store(true, Ordering::SeqCst));
+            server.shutdown_handle().start();
+            server.bind(("127.0.0.1", 39627)).workers(1).run();
+            let _ = tx.send(());
+        });
+        stopped(&rx, Duration::from_secs(5));
+        assert!(!STARTED.load(Ordering::SeqCst));
+    }
+}

@@ -6,6 +6,7 @@ use std::{
         Arc, Mutex, OnceLock, Weak,
         atomic::{AtomicBool, Ordering},
     },
+    time::Duration,
 };
 
 use futures::{
@@ -15,6 +16,12 @@ use futures::{
 };
 use polling::Poller;
 use tracing::{info, warn};
+
+pub struct Shutdown {
+    pub control: Arc<Control>,
+    pub signals: bool,
+    pub timeout: Duration,
+}
 
 /// Shuts a server down, or waits for its shutdown. Get one from
 /// [`Server::shutdown_handle`](crate::Server::shutdown_handle), or ask for `&ShutdownHandle` as a
@@ -44,6 +51,8 @@ impl ShutdownHandle {
 }
 
 pub(crate) struct Control {
+    /// Fired once every worker has started.
+    pub(crate) ready: Signal,
     pub(crate) draining: Signal,
     pub(crate) forced: Signal,
     pub(crate) poller: OnceLock<Poller>,
@@ -52,6 +61,7 @@ pub(crate) struct Control {
 impl Control {
     pub(crate) fn new() -> Arc<Self> {
         Arc::new(Self {
+            ready: Signal::new(),
             draining: Signal::new(),
             forced: Signal::new(),
             poller: OnceLock::new(),

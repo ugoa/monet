@@ -2,9 +2,9 @@ mod acceptor;
 pub mod body;
 pub mod error;
 pub mod handler;
-pub mod job;
 pub mod logging;
 pub mod middleware;
+mod on_ready;
 pub mod request;
 pub mod response;
 pub mod router;
@@ -13,6 +13,7 @@ pub mod server;
 mod shutdown;
 pub mod state;
 pub mod types;
+mod worker;
 
 /// The runtime crate monet runs on: tokio (`tokio-rt`, the default) or compio (`compio-rt`), at the
 /// version the workers use. Each worker runs its own single-threaded runtime.
@@ -37,7 +38,6 @@ pub use ::tokio as rt;
 pub use crate::{
     error::{BodyError, BoxError, Error},
     handler::{Handler, serve_dir::ServeDir},
-    job::Worker,
     middleware::{Middleware, catch_panic::CatchPanic},
     request::Request,
     response::{IntoResponse, Response, ResponseFuture},
@@ -47,6 +47,7 @@ pub use crate::{
     shutdown::ShutdownHandle,
     state::States,
     types::{Form, Json, Path},
+    worker::Worker,
 };
 
 pub(crate) const NEVER_FAIL: &str = "Should never fail. Please file a bug if it does";
