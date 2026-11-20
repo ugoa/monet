@@ -21,13 +21,6 @@ use tracing_subscriber::filter::LevelFilter;
 #[derive(Clone, Default)]
 struct LogStorage(Arc<Mutex<Vec<String>>>);
 
-impl LogStorage {
-    fn flush(&self, why: &str) {
-        let lines = std::mem::take(&mut *self.0.lock().unwrap());
-        println!("{why}: wrote {} line(s) {lines:?}", lines.len());
-    }
-}
-
 async fn slow(_req: Request) -> &'static str {
     sleep(Duration::from_secs(5)).await;
     "done after 5s\n"
