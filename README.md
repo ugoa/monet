@@ -48,8 +48,7 @@ fn main() {
 - Per-worker application state: return `(router, states)` from the factory instead of just a
   router, or `(states, router)`: either order works (see [Application state](#application-state)).
 - CPU core affinity per worker (best-effort; not supported on macOS).
-- One accept thread hands connections to the workers in turn, like actix-web. A worker at its
-  limit (`.max_connections(n)`, 25,600 by default) is skipped; when all are full, accepting pauses.
+- One acceptor thread hands connections to the workers in round-robin fashion.
 - `monet::spawn(job)` — fire-and-forget background jobs that run on the calling worker's runtime
   without blocking request handlers. A job is a future, or an async closure that borrows the states
   that it needs, like a handler does (see [Background jobs](#background-jobs)).
@@ -379,7 +378,7 @@ create those in the server factory, which runs on each worker's runtime.
 
 ## Examples
 
-The [`examples`](examples) folder has one workspace package per topic, each a single server:
+The [`examples`](https://github.com/ugoa/monet/tree/main/examples) folder has one workspace package per topic, each a single server:
 
 | Topic | Package | What it shows |
 | --- | --- | --- |
@@ -399,24 +398,6 @@ cargo run -p define-router
 
 Each example lists the `curl` commands to try at the top of its `src/main.rs`.
 
-## Project layout
-
-```
-monet/                # the framework crate
-  src/
-    server.rs         # Server builder, accept thread, workers, core affinity, event loop
-    router.rs         # routing, nesting, merging, middleware chains
-    handler.rs        # `Handler` trait, `async fn` handlers, `ServeDir`
-    middleware.rs     # `Middleware` trait, `async fn` middlewares, `CatchPanic`, `StripPrefix`
-    state.rs          # `States`: the worker's states, found by type
-    job.rs            # background jobs: `spawn` and startup jobs
-    request.rs        # request parts, extractors, request extensions
-    response.rs       # `IntoResponse` implementations
-    runtime.rs        # the tokio and compio backends: worker runtime, sockets, file reads
-    error.rs          # error types and status-code mapping
-examples/
-  <topic>/            # one runnable package per topic: Cargo.toml + src/main.rs
-```
 
 ## Status
 

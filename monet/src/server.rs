@@ -30,8 +30,6 @@ use crate::{
 
 mod accept;
 
-const DEFAULT_MAX_CONNECTIONS: usize = 25_600;
-
 enum Event {
     NewConnection(TcpStream),
     AcceptorStopped,
@@ -143,7 +141,6 @@ pub struct Server<F, A = Unbound, M = SyncFactory> {
     factory: Arc<F>,
     socket_addrs: A,
     workers: usize,
-    max_connections: usize,
     startup_jobs: Vec<StartupJob>,
     _marker: PhantomData<fn() -> M>,
 }
@@ -157,7 +154,6 @@ where
             factory: Arc::new(factory),
             socket_addrs: Unbound,
             workers: 0,
-            max_connections: DEFAULT_MAX_CONNECTIONS,
             startup_jobs: Vec::new(),
             _marker: PhantomData,
         }
@@ -177,7 +173,6 @@ where
             factory: self.factory,
             socket_addrs: addrs,
             workers: self.workers,
-            max_connections: self.max_connections,
             startup_jobs: self.startup_jobs,
             _marker: PhantomData,
         }
@@ -186,14 +181,6 @@ where
     /// Number of worker threads. Defaults to (and is capped at) the number of cores.
     pub fn workers(mut self, num: usize) -> Self {
         self.workers = num;
-        self
-    }
-
-    /// Sets the maximum number of open connections per worker. Defaults to 25,600.
-    ///
-    /// When every worker is at the limit, the server stops accepting until a connection closes.
-    pub fn max_connections(mut self, num: usize) -> Self {
-        self.max_connections = num.max(1);
         self
     }
 
@@ -212,8 +199,7 @@ where
 
     /// Runs the server, blocking until the workers exit.
     ///
-    /// The calling thread accepts the connections and hands them to the workers, round-robin,
-    /// skipping workers at their connection limit.
+    /// The calling thread accepts the connections and hands them to the workers, round-robin.
     pub fn run(self)
     where
         // A method-level (not impl-level) bound so that rustc reports the custom diagnostic
@@ -226,12 +212,12 @@ where
         }
 
         let factory = self.factory;
-        let one_worker = self.startup_jobs;
+        let jobs = self.startup_jobs;
         let app_factory = async move || {
             let app = factory.build().await;
             // Still in the factory phase of this worker: the jobs are queued, and what they
             // need is checked when the factory returns.
-            queue_startup_jobs(&one_worker);
+            queue_startup_jobs(&jobs);
             app
         };
 
@@ -244,26 +230,22 @@ where
         let listener = accept::bind_any(&addrs);
         trace!("Listening on {:?}", listener.local_addr());
 
-        spawn_workers(
-            core_ids,
-            listener,
-            self.max_connections,
-            &Arc::new(app_factory),
-        );
+        spawn_workers(core_ids, listener, &Arc::new(app_factory));
     }
 }
 
 fn spawn_workers<R, F>(
     core_ids: Vec<core_affinity::CoreId>,
     listener: TcpListener,
-    max_connections: usize,
     factory: &Arc<F>,
 ) where
     R: IntoApp,
     F: Send + Sync + 'static + AsyncFn() -> R,
 {
-    let (acceptor, inboxes) = accept::channels(core_ids.len(), max_connections);
-    let (ready_tx, ready_rx) = mpsc::channel();
+    let (acceptor, inboxes) = accept::channels(core_ids.len());
+    // A startup barrier. Each worker gets a clone of the sender and reports through it once it is
+    // ready to serve. The acceptor waits for every worker before it hands out any connection.
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel();
 
     thread::scope(|scope| {
         for (core_id, inbox) in core_ids.into_iter().zip(inboxes) {
@@ -273,15 +255,16 @@ fn spawn_workers<R, F>(
             scope.spawn(move || {
                 trace!("Starting Worker thread {:?} ", core_id.id);
 
-                // Not supported on macOS. https://developer.apple.com/forums/thread/44002
                 core_affinity::set_for_current(core_id);
 
-                // The future is created on the worker thread, so it (and `S`) needn't be Send.
                 build_service(async move { factory().await }, inbox, ready);
             });
         }
+        // The workers hold the only senders from here on. Once each of them has reported or died,
+        // the channel disconnects, and the acceptor stops waiting.
         drop(ready_tx);
 
+        // Start to accept and dispatch connections.
         acceptor.run(listener, ready_rx);
     });
 }
@@ -289,7 +272,7 @@ fn spawn_workers<R, F>(
 fn build_service<R>(
     init: impl Future<Output = R>,
     mut inbox: accept::Inbox,
-    ready: mpsc::Sender<()>,
+    ready: std::sync::mpsc::Sender<()>,
 ) where
     R: IntoApp,
 {
@@ -314,12 +297,17 @@ fn build_service<R>(
         let mut jobs: FutureGroup<JobFut<'_>> = FutureGroup::new();
         let mut inflight_requests = FutureGroup::new();
 
-        // The acceptor starts handing out connections once every worker is ready.
+        // Tell the acceptor that this worker is ready. A worker that fails the checks above panics
+        // before it gets here, and its sender is dropped without sending anything.
         let _ = ready.send(());
+        // Drop the sender now rather than at the end of the serving loop. If one worker fails to
+        // start while this one keeps its sender, the channel never disconnects. The acceptor would
+        // then wait forever for the missing worker, and this worker would wait forever for
+        // connections.
         drop(ready);
 
         loop {
-            let accept_fut = inbox.conns.next().map(|conn| match conn {
+            let accept_fut = inbox.next().map(|conn| match conn {
                 Some(stream) => Event::NewConnection(stream),
                 None => Event::AcceptorStopped,
             });
@@ -340,7 +328,6 @@ fn build_service<R>(
 
             match (accept_fut, requests_fut, bg_jobs_fut).race().await {
                 Event::NewConnection(stream) => {
-                    let slot = inbox.slot();
                     let io = match runtime::connection(stream) {
                         Ok(io) => io,
                         Err(e) => {
@@ -349,8 +336,6 @@ fn build_service<R>(
                         }
                     };
                     let service = async {
-                        // Frees the connection's slot when the connection ends.
-                        let _slot = slot;
                         http1::Builder::new()
                             .keep_alive(true)
                             .serve_connection(
@@ -429,12 +414,11 @@ mod tests {
             format!("{:?}", thread::current().id())
         }
 
-        fn serve(port: u16, workers: usize, max_connections: usize) {
+        fn serve(port: u16, workers: usize) {
             thread::spawn(move || {
                 Server::new(|| Router::new().at("/", get(who)))
                     .bind(("127.0.0.1", port))
                     .workers(workers)
-                    .max_connections(max_connections)
                     .run()
             });
         }
@@ -464,43 +448,12 @@ mod tests {
 
         #[test]
         fn connections_go_to_the_workers_in_turn() {
-            serve(39601, 2, 100);
+            serve(39601, 2);
             let ids: Vec<String> = (0..4).map(|_| get_and_close(connect(39601))).collect();
 
             assert_ne!(ids[0], ids[1]);
             assert_eq!(ids[0], ids[2]);
             assert_eq!(ids[1], ids[3]);
-        }
-
-        #[test]
-        fn a_full_worker_gets_no_connection_until_one_closes() {
-            serve(39602, 1, 1);
-
-            // The first connection takes the only slot.
-            let mut first = connect(39602);
-            first
-                .write_all(b"GET / HTTP/1.1\r\nHost: t\r\n\r\n")
-                .unwrap();
-            let mut buf = [0; 256];
-            assert!(first.read(&mut buf).unwrap() > 0);
-
-            let mut second = connect(39602);
-            second
-                .write_all(b"GET / HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n")
-                .unwrap();
-            second
-                .set_read_timeout(Some(Duration::from_millis(300)))
-                .unwrap();
-            assert!(
-                second.read(&mut buf).is_err(),
-                "served while the worker was full"
-            );
-
-            drop(first);
-            second
-                .set_read_timeout(Some(Duration::from_secs(5)))
-                .unwrap();
-            assert!(second.read(&mut buf).unwrap() > 0);
         }
 
         #[test]

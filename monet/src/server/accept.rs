@@ -3,16 +3,12 @@
 use std::{
     io,
     net::{SocketAddr, TcpListener, TcpStream},
-    sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-        mpsc,
-    },
-    thread::{self, Thread},
+    sync::mpsc,
+    thread,
     time::Duration,
 };
 
-use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
+use futures::channel::mpsc as futures_mpsc;
 use socket2::{Domain, Protocol, Socket, Type};
 use tracing::{error, trace};
 
@@ -42,92 +38,32 @@ fn bind(addr: SocketAddr) -> io::Result<TcpListener> {
     Ok(socket.into())
 }
 
-/// Counts a worker's open connections. Only the acceptor adds to it.
-#[derive(Clone)]
-struct Slots {
-    open: Arc<AtomicUsize>,
-    max: usize,
-    acceptor: Thread,
-}
-
-impl Slots {
-    fn take(&self) -> bool {
-        if self.open.load(Ordering::Acquire) >= self.max {
-            return false;
-        }
-        self.open.fetch_add(1, Ordering::AcqRel);
-        true
-    }
-}
-
-/// A connection's slot. Dropping it frees the slot, and wakes the acceptor if the worker was full.
-pub(super) struct Slot(Slots);
-
-impl Drop for Slot {
-    fn drop(&mut self) {
-        if self.0.open.fetch_sub(1, Ordering::AcqRel) == self.0.max {
-            self.0.acceptor.unpark();
-        }
-    }
-}
-
-/// A worker's end of the hand-off.
-pub(super) struct Inbox {
-    pub(super) conns: UnboundedReceiver<TcpStream>,
-    slots: Slots,
-}
-
-impl Inbox {
-    /// The slot of a connection that this worker just received.
-    pub(super) fn slot(&self) -> Slot {
-        Slot(self.slots.clone())
-    }
-}
-
-struct Outbox {
-    conns: UnboundedSender<TcpStream>,
-    slots: Slots,
-}
+/// A worker's end of the hand-off. It ends when the acceptor stops.
+pub(super) type Inbox = futures_mpsc::UnboundedReceiver<TcpStream>;
 
 pub(super) struct Acceptor {
-    workers: Vec<Outbox>,
+    workers: Vec<futures_mpsc::UnboundedSender<TcpStream>>,
     next: usize,
 }
 
-/// An acceptor for `n` workers, to run on the current thread, and an inbox for each worker.
-pub(super) fn channels(n: usize, max_connections: usize) -> (Acceptor, Vec<Inbox>) {
-    let acceptor = thread::current();
-    let (outboxes, inboxes) = (0..n)
-        .map(|_| {
-            let (tx, rx) = unbounded();
-            let slots = Slots {
-                open: Arc::new(AtomicUsize::new(0)),
-                max: max_connections,
-                acceptor: acceptor.clone(),
-            };
-            let outbox = Outbox {
-                conns: tx,
-                slots: slots.clone(),
-            };
-            (outbox, Inbox { conns: rx, slots })
-        })
-        .unzip();
-    (
-        Acceptor {
-            workers: outboxes,
-            next: 0,
-        },
-        inboxes,
-    )
+/// An acceptor for `n` workers, and an inbox for each worker.
+pub(super) fn channels(n: usize) -> (Acceptor, Vec<Inbox>) {
+    let (workers, inboxes) = (0..n).map(|_| futures_mpsc::unbounded()).unzip();
+    (Acceptor { workers, next: 0 }, inboxes)
 }
 
 impl Acceptor {
     /// Accepts connections once every worker is ready. Returns when a worker fails to start, or
     /// when no worker is left. Dropping the acceptor closes the inboxes, so the workers stop.
     pub(super) fn run(mut self, listener: TcpListener, ready: mpsc::Receiver<()>) {
-        // A worker sends once its startup checks pass, and drops its sender either way.
+        // Each worker sends once when its startup checks pass, then drops its sender. A worker that
+        // fails to start drops its sender without sending. Either way, the iterator ends after `n`
+        // messages or when every sender is gone, whichever comes first. Fewer than `n` messages
+        // means that a worker failed, so the server shuts down instead of serving.
         let n = self.workers.len();
-        if ready.iter().take(n).count() < n {
+        let started = ready.iter().take(n).count();
+        if started < n {
+            error!("{} of {n} workers failed to start; shutting down", n - started);
             return;
         }
         trace!("Accepting connections on {:?}", listener.local_addr());
@@ -149,35 +85,24 @@ impl Acceptor {
         }
     }
 
-    /// Sends `stream` to the next worker with a free slot. Waits while every worker is full.
-    /// Returns `false` once no worker is left.
+    /// Sends `stream` to the next worker. Returns `false` once no worker is left.
     fn dispatch(&mut self, mut stream: TcpStream) -> bool {
-        loop {
-            let mut tried = 0;
-            while tried < self.workers.len() {
-                let i = self.next % self.workers.len();
-                self.next = i + 1;
-                tried += 1;
-
-                if !self.workers[i].slots.take() {
-                    continue;
+        while !self.workers.is_empty() {
+            let i = self.next % self.workers.len();
+            match self.workers[i].unbounded_send(stream) {
+                Ok(()) => {
+                    self.next = i + 1;
+                    return true;
                 }
-                match self.workers[i].conns.unbounded_send(stream) {
-                    Ok(()) => return true,
-                    Err(e) => {
-                        // The worker has stopped.
-                        stream = e.into_inner();
-                        self.workers.remove(i);
-                        self.next = i;
-                        tried = 0;
-                    }
+                Err(e) => {
+                    // The worker has stopped. The next one takes its place at `i`.
+                    stream = e.into_inner();
+                    self.workers.remove(i);
+                    self.next = i;
                 }
             }
-            if self.workers.is_empty() {
-                return false;
-            }
-            thread::park();
         }
+        false
     }
 }
 
