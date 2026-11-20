@@ -1,45 +1,27 @@
 use std::{
-    convert::Infallible,
     future::Future,
     marker::PhantomData,
-    net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs},
-    panic::AssertUnwindSafe,
-    pin::{Pin, pin},
+    net::{SocketAddr, TcpListener, ToSocketAddrs},
+    pin::Pin,
     sync::{Arc, mpsc},
     thread,
     time::Duration,
 };
 
-use futures::{
-    channel::oneshot,
-    future::{Either, pending, poll_fn, select},
-    stream::StreamExt,
-};
-use futures_concurrency::future::{FutureGroup, Race};
+use futures_concurrency::future::Race;
 use futures_util::FutureExt;
-use hyper::{server::conn::http1, service::service_fn};
-use tracing::{error, info, trace, warn};
+use tracing::trace;
 
 use crate::{
     Router, acceptor,
-    job::{JobFut, Worker},
     on_ready::{self, Ready, ReadyJob, ReadyJobs},
-    router::report_missing,
     runtime,
-    shutdown::{Control, ShutdownHandle},
+    shutdown::{Control, Shutdown, ShutdownHandle},
     state::States,
+    worker,
 };
 
 const DEFAULT_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(30);
-
-enum Event {
-    NewConnection(TcpStream),
-    AcceptorStopped,
-    RequestProcessed,
-    BackgroundJobCompleted,
-    Forced,
-    DeadlinePassed,
-}
 
 /// What a server factory returns: `Router`, `(Router, States)` or `(States, Router)`.
 #[diagnostic::on_unimplemented(
@@ -325,12 +307,6 @@ where
     }
 }
 
-struct Shutdown {
-    control: Arc<Control>,
-    signals: bool,
-    timeout: Duration,
-}
-
 fn spawn_workers<R, F, B>(
     core_ids: Vec<core_affinity::CoreId>,
     listener: TcpListener,
@@ -358,7 +334,7 @@ fn spawn_workers<R, F, B>(
 
                 core_affinity::set_for_current(core_id);
 
-                build_service(async move { factory().await }, inbox, ready, shutdown);
+                worker::run(async move { factory().await }, inbox, ready, shutdown);
             });
         }
         // The workers hold the only senders from here on. Once each of them has reported or died,
@@ -376,167 +352,4 @@ fn spawn_workers<R, F, B>(
             .join()
             .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
     });
-}
-
-fn build_service<R>(
-    init: impl Future<Output = R>,
-    mut inbox: acceptor::Inbox,
-    ready: std::sync::mpsc::Sender<()>,
-    shutdown: &Shutdown,
-) where
-    R: IntoApp,
-{
-    let app = async {
-        // Runs inside the worker's runtime so per-core resources can be created here.
-        let (router, mut states) = init.await.into_app();
-        if !states.contains::<ShutdownHandle>() {
-            states = states.add(ShutdownHandle(Arc::clone(&shutdown.control)));
-        }
-        let (worker, queue) = Worker::new();
-        let states = states.add(worker);
-
-        // Fail before serving, with a list of everything that the handlers and middlewares need
-        // but the states lack.
-        let problems = router.missing(&states);
-        if !problems.is_empty() {
-            panic!("{}", report_missing(problems, &states));
-        }
-
-        // Owned by the worker for its whole life. Requests and background jobs both borrow them.
-        // The groups below are declared after them, so they are dropped before them.
-        queue.set_states(&states);
-
-        let mut jobs: FutureGroup<JobFut<'_>> = FutureGroup::new();
-        let mut inflight_requests = FutureGroup::new();
-
-        let (drain_tx, drain_rx) = oneshot::channel::<()>();
-        let mut drain_tx = Some(drain_tx);
-        let drain = drain_rx.shared();
-        let mut deadline: Option<Pin<Box<dyn Future<Output = ()>>>> = None;
-        let mut forced = pin!(shutdown.control.forced.wait());
-
-        // Tell the acceptor that this worker is ready. A worker that fails the checks above panics
-        // before it gets here, and its sender is dropped without sending anything.
-        let _ = ready.send(());
-        // Drop the sender now rather than at the end of the serving loop. If one worker fails to
-        // start while this one keeps its sender, the channel never disconnects. The acceptor would
-        // then wait forever for the missing worker, and this worker would wait forever for
-        // connections.
-        drop(ready);
-
-        loop {
-            let draining = deadline.is_some();
-            if draining && inflight_requests.is_empty() && jobs.is_empty() && queue.is_empty() {
-                break;
-            }
-
-            let accept_fut = async {
-                // A closed inbox would yield `None` again at once.
-                if draining {
-                    return pending().await;
-                }
-                match inbox.next().await {
-                    Some(stream) => Event::NewConnection(stream),
-                    None => Event::AcceptorStopped,
-                }
-            };
-
-            let requests_fut = async {
-                if !inflight_requests.is_empty() {
-                    inflight_requests.next().await;
-                    Event::RequestProcessed
-                } else {
-                    pending().await
-                }
-            };
-
-            let bg_jobs_fut = async {
-                poll_fn(|cx| queue.poll(cx, &states, &mut jobs)).await;
-                Event::BackgroundJobCompleted
-            };
-
-            let stop_fut = async {
-                let forced = forced.as_mut().map(|_| Event::Forced);
-                match deadline.as_mut() {
-                    Some(deadline) => {
-                        let passed = deadline.as_mut().map(|_| Event::DeadlinePassed);
-                        (forced, passed).race().await
-                    }
-                    None => forced.await,
-                }
-            };
-
-            match (accept_fut, requests_fut, bg_jobs_fut, stop_fut)
-                .race()
-                .await
-            {
-                Event::NewConnection(stream) => {
-                    let io = match runtime::connection(stream) {
-                        Ok(io) => io,
-                        Err(e) => {
-                            error!("cannot use an accepted connection: {e}");
-                            continue;
-                        }
-                    };
-                    let drain = drain.clone();
-                    let service = async {
-                        let conn = http1::Builder::new()
-                            .keep_alive(true)
-                            .serve_connection(
-                                io,
-                                service_fn(async |req| {
-                                    router
-                                        .dispatch(&states, req.into())
-                                        .map(Ok::<_, Infallible>)
-                                        .await
-                                }),
-                            )
-                            .with_upgrades();
-                        let conn = pin!(conn);
-                        match select(conn, drain).await {
-                            Either::Left((result, _)) => result,
-                            Either::Right((_, mut conn)) => {
-                                conn.as_mut().graceful_shutdown();
-                                conn.await
-                            }
-                        }
-                    };
-                    inflight_requests.insert(AssertUnwindSafe(service).catch_unwind());
-                }
-                Event::AcceptorStopped => {
-                    info!(
-                        "Draining {} connection(s) and {} job(s)",
-                        inflight_requests.len(),
-                        jobs.len()
-                    );
-                    if let Some(drain_tx) = drain_tx.take() {
-                        let _ = drain_tx.send(());
-                    }
-                    deadline = Some(Box::pin(runtime::sleep(shutdown.timeout)));
-                }
-                Event::RequestProcessed => (),
-                Event::BackgroundJobCompleted => (),
-                Event::Forced => {
-                    if !inflight_requests.is_empty() || !jobs.is_empty() {
-                        warn!(
-                            "Stopping now: dropping {} connection(s) and {} job(s)",
-                            inflight_requests.len(),
-                            jobs.len()
-                        );
-                    }
-                    break;
-                }
-                Event::DeadlinePassed => {
-                    warn!(
-                        "The shutdown timeout has passed: dropping {} connection(s) and {} job(s)",
-                        inflight_requests.len(),
-                        jobs.len()
-                    );
-                    break;
-                }
-            }
-        }
-    };
-
-    runtime::block_on(app);
 }

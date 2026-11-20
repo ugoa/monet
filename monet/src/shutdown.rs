@@ -6,6 +6,7 @@ use std::{
         Arc, Mutex, OnceLock, Weak,
         atomic::{AtomicBool, Ordering},
     },
+    time::Duration,
 };
 
 use futures::{
@@ -15,6 +16,12 @@ use futures::{
 };
 use polling::Poller;
 use tracing::{info, warn};
+
+pub struct Shutdown {
+    pub control: Arc<Control>,
+    pub signals: bool,
+    pub timeout: Duration,
+}
 
 /// Shuts a server down, or waits for its shutdown. Get one from
 /// [`Server::shutdown_handle`](crate::Server::shutdown_handle), or ask for `&ShutdownHandle` as a

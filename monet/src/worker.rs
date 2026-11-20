@@ -1,20 +1,38 @@
-//! Background jobs.
+//! A worker: the thread that serves connections and runs background jobs, with the states that
+//! they borrow.
 
 use std::{
     any::TypeId,
     cell::RefCell,
+    convert::Infallible,
     future::Future,
     marker::PhantomData,
+    net::TcpStream,
     panic::AssertUnwindSafe,
-    pin::Pin,
+    pin::{Pin, pin},
     rc::Rc,
+    sync::Arc,
     task::{Context, Poll, Waker},
 };
 
-use futures_concurrency::future::FutureGroup;
+use futures::{
+    channel::oneshot,
+    future::{Either, pending, poll_fn, select},
+    stream::StreamExt,
+};
+use futures_concurrency::future::{FutureGroup, Race};
 use futures_util::{FutureExt, Stream};
+use hyper::{server::conn::http1, service::service_fn};
+use tracing::{error, info, warn};
 
-use crate::state::{StateMetadata, States};
+use crate::{
+    acceptor,
+    router::report_missing,
+    runtime,
+    server::IntoApp,
+    shutdown::{Shutdown, ShutdownHandle},
+    state::{StateMetadata, States},
+};
 
 /// A running job. It may borrow the worker's states.
 pub(crate) type JobFut<'a> = Pin<Box<dyn Future<Output = ()> + 'a>>;
@@ -55,8 +73,8 @@ impl Worker {
     /// # Panics
     ///
     /// If the worker lacks one of the job's states.
-    pub fn spawn<M>(&self, job: impl IntoJob<M>) {
-        let PendingJob { run, needs } = job.into_job();
+    pub fn spawn<M>(&self, job_init: impl IntoJob<M>) {
+        let PendingJob { run: job, needs } = job_init.into_job();
 
         // Checked here, so that a missing state panics in the caller, not in the worker loop.
         let provided = self.0.states.borrow();
@@ -76,7 +94,7 @@ impl Worker {
         }
         drop(provided);
 
-        self.0.jobs.borrow_mut().push(run);
+        self.0.jobs.borrow_mut().push(job);
         let waker = self.0.waker.borrow().clone();
         if let Some(waker) = waker {
             waker.wake();
@@ -220,6 +238,180 @@ job_forms!(
 job_forms!(
     S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12, S13, S14, S15, S16
 );
+
+enum Event {
+    NewConnection(TcpStream),
+    AcceptorStopped,
+    RequestProcessed,
+    BackgroundJobCompleted,
+    Forced,
+    DeadlinePassed,
+}
+
+/// Builds a worker's app with `init` and serves the connections from `inbox` until the server
+/// stops. Sends on `ready` once the worker's startup checks pass.
+pub fn run<R>(
+    init: impl Future<Output = R>,
+    mut inbox: acceptor::Inbox,
+    ready: std::sync::mpsc::Sender<()>,
+    shutdown: &Shutdown,
+) where
+    R: IntoApp,
+{
+    let app = async {
+        // Runs inside the worker's runtime so per-core resources can be created here.
+        let (router, mut states) = init.await.into_app();
+        if !states.contains::<ShutdownHandle>() {
+            states = states.add(ShutdownHandle(Arc::clone(&shutdown.control)));
+        }
+        let (worker, queue) = Worker::new();
+        let states = states.add(worker);
+
+        // Fail before serving, with a list of everything that the handlers and middlewares need
+        // but the states lack.
+        let problems = router.missing(&states);
+        if !problems.is_empty() {
+            panic!("{}", report_missing(problems, &states));
+        }
+
+        // Owned by the worker for its whole life. Requests and background jobs both borrow them.
+        // The groups below are declared after them, so they are dropped before them.
+        queue.set_states(&states);
+
+        let mut jobs: FutureGroup<JobFut<'_>> = FutureGroup::new();
+        let mut inflight_requests = FutureGroup::new();
+
+        let (drain_tx, drain_rx) = oneshot::channel::<()>();
+        let mut drain_tx = Some(drain_tx);
+        let drain = drain_rx.shared();
+        let mut deadline: Option<Pin<Box<dyn Future<Output = ()>>>> = None;
+        let mut forced = pin!(shutdown.control.forced.wait());
+
+        // Tell the acceptor that this worker is ready. A worker that fails the checks above panics
+        // before it gets here, and its sender is dropped without sending anything.
+        let _ = ready.send(());
+        // Drop the sender now rather than at the end of the serving loop. If one worker fails to
+        // start while this one keeps its sender, the channel never disconnects. The acceptor would
+        // then wait forever for the missing worker, and this worker would wait forever for
+        // connections.
+        drop(ready);
+
+        loop {
+            let draining = deadline.is_some();
+            if draining && inflight_requests.is_empty() && jobs.is_empty() && queue.is_empty() {
+                break;
+            }
+
+            let accept_fut = async {
+                // A closed inbox would yield `None` again at once.
+                if draining {
+                    return pending().await;
+                }
+                match inbox.next().await {
+                    Some(stream) => Event::NewConnection(stream),
+                    None => Event::AcceptorStopped,
+                }
+            };
+
+            let requests_fut = async {
+                if !inflight_requests.is_empty() {
+                    inflight_requests.next().await;
+                    Event::RequestProcessed
+                } else {
+                    pending().await
+                }
+            };
+
+            let bg_jobs_fut = async {
+                poll_fn(|cx| queue.poll(cx, &states, &mut jobs)).await;
+                Event::BackgroundJobCompleted
+            };
+
+            let stop_fut = async {
+                let forced = forced.as_mut().map(|_| Event::Forced);
+                match deadline.as_mut() {
+                    Some(deadline) => {
+                        let passed = deadline.as_mut().map(|_| Event::DeadlinePassed);
+                        (forced, passed).race().await
+                    }
+                    None => forced.await,
+                }
+            };
+
+            match (accept_fut, requests_fut, bg_jobs_fut, stop_fut)
+                .race()
+                .await
+            {
+                Event::NewConnection(stream) => {
+                    let io = match runtime::connection(stream) {
+                        Ok(io) => io,
+                        Err(e) => {
+                            error!("cannot use an accepted connection: {e}");
+                            continue;
+                        }
+                    };
+                    let drain = drain.clone();
+                    let service = async {
+                        let conn = http1::Builder::new()
+                            .keep_alive(true)
+                            .serve_connection(
+                                io,
+                                service_fn(async |req| {
+                                    router
+                                        .dispatch(&states, req.into())
+                                        .map(Ok::<_, Infallible>)
+                                        .await
+                                }),
+                            )
+                            .with_upgrades();
+                        let conn = pin!(conn);
+                        match select(conn, drain).await {
+                            Either::Left((result, _)) => result,
+                            Either::Right((_, mut conn)) => {
+                                conn.as_mut().graceful_shutdown();
+                                conn.await
+                            }
+                        }
+                    };
+                    inflight_requests.insert(AssertUnwindSafe(service).catch_unwind());
+                }
+                Event::AcceptorStopped => {
+                    info!(
+                        "Draining {} connection(s) and {} job(s)",
+                        inflight_requests.len(),
+                        jobs.len()
+                    );
+                    if let Some(drain_tx) = drain_tx.take() {
+                        let _ = drain_tx.send(());
+                    }
+                    deadline = Some(Box::pin(runtime::sleep(shutdown.timeout)));
+                }
+                Event::RequestProcessed => (),
+                Event::BackgroundJobCompleted => (),
+                Event::Forced => {
+                    if !inflight_requests.is_empty() || !jobs.is_empty() {
+                        warn!(
+                            "Stopping now: dropping {} connection(s) and {} job(s)",
+                            inflight_requests.len(),
+                            jobs.len()
+                        );
+                    }
+                    break;
+                }
+                Event::DeadlinePassed => {
+                    warn!(
+                        "The shutdown timeout has passed: dropping {} connection(s) and {} job(s)",
+                        inflight_requests.len(),
+                        jobs.len()
+                    );
+                    break;
+                }
+            }
+        }
+    };
+
+    runtime::block_on(app);
+}
 
 #[cfg(test)]
 mod tests {
