@@ -1,0 +1,517 @@
+#[cfg(test)]
+mod tests;
+pub(crate) mod url;
+
+use core::panic;
+use std::{
+    cell::RefCell,
+    collections::{HashMap, hash_map::Entry},
+    path::Path,
+    rc::Rc,
+    sync::Arc,
+};
+
+use http::Method;
+
+use crate::{
+    NEVER_FAIL, ServeDir,
+    handler::{Handler, IntoHandler},
+    middleware::{IntoMiddleware, Middleware, strip_prefix::StripPrefix},
+    request::Request,
+    response::{Response, ResponseFuture},
+    router::url::{NEST_TAIL_PARAM, insert_matched_params},
+    state::{StateMetadata, States},
+};
+
+type RouteId = usize;
+
+/// Routes requests to handlers.
+///
+/// At startup the server checks that the worker's [`States`] cover every handler and middleware.
+/// [`Router::validate`] runs the same check, e.g. in a test.
+#[derive(Debug, Default)]
+pub struct Router {
+    matcher: matchit::Router<RouteId>,
+    id_to_path: HashMap<RouteId, Rc<str>>,
+    routes: Vec<Route>,
+    fallback: Option<Rc<dyn Handler>>,
+}
+
+#[derive(Debug)]
+pub enum Route {
+    MethodRoute(MethodRoute),
+    Service(Layers),
+}
+
+#[derive(Debug, Default)]
+pub struct MethodRoute {
+    pub map: HashMap<Method, Layers>,
+    pub fallback: Option<Rc<dyn Handler>>,
+}
+
+#[derive(Debug)]
+pub struct Layers(Rc<RefCell<SharedLayers>>);
+
+// Manual impl: deriving would wrongly require `S: Clone`.
+impl Clone for Layers {
+    fn clone(&self) -> Self {
+        Layers(Rc::clone(&self.0))
+    }
+}
+
+#[derive(Debug)]
+pub struct SharedLayers {
+    pub handler: Rc<dyn Handler>,
+    pub middlewares: Vec<Rc<dyn Middleware>>,
+}
+
+/// The remaining middlewares and handler of a request.
+pub struct Next<'a> {
+    layers: Rc<RefCell<SharedLayers>>,
+    states: &'a States,
+    cursor: usize,
+}
+
+impl std::fmt::Debug for Next<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Next")
+            .field("cursor", &self.cursor)
+            .finish()
+    }
+}
+
+pub fn get<M>(handler: impl IntoHandler<M>) -> Route {
+    on(handler, Method::GET)
+}
+
+pub fn post<M>(handler: impl IntoHandler<M>) -> Route {
+    on(handler, Method::POST)
+}
+
+pub fn connect<M>(handler: impl IntoHandler<M>) -> Route {
+    on(handler, Method::CONNECT)
+}
+
+pub fn head<M>(handler: impl IntoHandler<M>) -> Route {
+    on(handler, Method::HEAD)
+}
+
+pub fn put<M>(handler: impl IntoHandler<M>) -> Route {
+    on(handler, Method::PUT)
+}
+
+pub fn patch<M>(handler: impl IntoHandler<M>) -> Route {
+    on(handler, Method::PATCH)
+}
+
+pub fn delete<M>(handler: impl IntoHandler<M>) -> Route {
+    on(handler, Method::DELETE)
+}
+
+pub fn trace<M>(handler: impl IntoHandler<M>) -> Route {
+    on(handler, Method::TRACE)
+}
+
+pub fn options<M>(handler: impl IntoHandler<M>) -> Route {
+    on(handler, Method::OPTIONS)
+}
+
+pub fn any<M>(handler: impl IntoHandler<M>) -> Route {
+    let mut mr = MethodRoute::new();
+    mr.fallback(handler);
+    Route::MethodRoute(mr)
+}
+
+fn on<M>(handler: impl IntoHandler<M>, method: Method) -> Route {
+    let mut mr = MethodRoute::new();
+    mr.register(handler.into_handler(), method);
+
+    Route::MethodRoute(mr)
+}
+
+impl Router {
+    pub fn new() -> Self {
+        Default::default()
+    }
+
+    pub fn dispatch<'a>(&'a self, states: &'a States, mut req: Request) -> ResponseFuture<'a> {
+        let path = req.uri().path().to_string();
+
+        let Ok(matched) = self.matcher.at(path.as_str()) else {
+            match &self.fallback {
+                Some(fallback_handler) => return fallback_handler.call(states, req),
+                None => panic!("Path {} not found", path),
+            }
+        };
+        let route_id: RouteId = *matched.value;
+
+        insert_matched_params(&mut req, &matched.params);
+
+        let route = self.routes.get(route_id).expect(NEVER_FAIL);
+
+        let method = req.method();
+
+        let resp_fut = match route {
+            Route::Service(layers) => Next::new(layers, states).run(req),
+
+            Route::MethodRoute(mr) => match mr.map.get(method) {
+                Some(layers) => Next::new(layers, states).run(req),
+
+                None => {
+                    // If no handler for HEAD, try handler for GET instead
+                    if method == Method::HEAD
+                        && let Some(layers) = mr.map.get(&Method::GET)
+                    {
+                        Next::new(layers, states).run(req)
+                    } else {
+                        // TODO: Add allowed method in 405 response
+                        match &mr.fallback {
+                            Some(handler) => return handler.call(states, req),
+                            None => panic!("No handler for `{}` at Path `{}`", method, path),
+                        }
+                    }
+                }
+            },
+        };
+
+        Box::pin(resp_fut)
+    }
+
+    pub fn at(mut self, path: &str, other: Route) -> Self {
+        // find() is O(n) operation, but acceptable because it only runs during launching period
+        if let Some((route_id, _)) = self.id_to_path.iter().find(|&(_, v)| **v == *path) {
+            self.routes
+                .get_mut(*route_id)
+                .expect("To never fail when Router::add_route() done correctly")
+                .merge(other)
+        } else {
+            self.add_route(path, other)
+        }
+        self
+    }
+
+    pub fn merge(mut self, other: Self) -> Self {
+        // Merge fallback
+        match (&self.fallback, &other.fallback) {
+            (Some(f), None) | (None, Some(f)) => self.fallback = Some(Rc::clone(f)),
+            (None, None) => (),
+            (Some(_), Some(_)) => {
+                panic!("Cannot merge two `Router`s that both have a fallback")
+            }
+        }
+
+        for (id, route) in other.routes.into_iter().enumerate() {
+            let path = other.id_to_path.get(&id).expect(NEVER_FAIL);
+
+            self = self.at(path, route);
+        }
+        self
+    }
+
+    pub fn nest(mut self, prefix: &str, other: Self) -> Self {
+        assert!(prefix.starts_with('/'));
+        assert!(prefix.len() > 1);
+
+        if prefix
+            .split('/')
+            .any(|seg| seg.starts_with("{*") && seg.ends_with('}') && !seg.ends_with("}}"))
+        {
+            panic!("Invalid route: nested routes cannot contain wildcards (*)");
+        }
+
+        for (id, route) in other.routes.into_iter().enumerate() {
+            let inner_path = other.id_to_path.get(&id).expect(NEVER_FAIL);
+
+            let new_path = concat_path(prefix, inner_path);
+            self = self.at(&new_path, route);
+        }
+
+        self
+    }
+
+    pub fn serve_dir(self, path: &str, dir: impl AsRef<Path>) -> Self {
+        let wildcard_path = format!("{}/{{*{}}}", path.trim_end_matches('/'), NEST_TAIL_PARAM);
+
+        let mut layers = Layers::new(ServeDir::new(dir));
+        let stripe_prefix_middleware = Rc::new(StripPrefix(Arc::new(path.to_string())));
+        layers.push(stripe_prefix_middleware);
+        self.at(&wildcard_path, Route::Service(layers))
+    }
+
+    /// Wraps the routes added so far with a middleware.
+    ///
+    /// Each call adds an outer layer, so the last one runs first. Routes added later, `any`
+    /// handlers and the [`catch`](Self::catch) fallback are not wrapped.
+    ///
+    /// ```ignore
+    /// Router::new().at("/", get(home)).wrap(auth).wrap(log); // log, then auth, then home
+    /// ```
+    pub fn wrap<M>(mut self, mw: impl IntoMiddleware<M>) -> Self {
+        let shared: Rc<dyn Middleware> = Rc::new(mw.into_middleware());
+
+        self.routes.iter_mut().for_each(|route| match route {
+            Route::MethodRoute(mr) => mr.map.iter_mut().for_each(|(_, layers)| {
+                layers.push(Rc::clone(&shared));
+            }),
+            Route::Service(layers) => {
+                layers.push(Rc::clone(&shared));
+            }
+        });
+
+        self
+    }
+
+    pub fn catch<M>(mut self, handler: impl IntoHandler<M>) -> Self {
+        self.fallback = Some(Rc::new(handler.into_handler()));
+        self
+    }
+
+    /// Checks that `states` has every state this router's handlers and middlewares need.
+    ///
+    /// The server runs this at startup. Call it to catch a missing state earlier, e.g. in a test.
+    /// The error lists each missing state and what needs it.
+    pub fn validate(&self, states: &States) -> Result<(), String> {
+        let problems = self.missing(states);
+        if problems.is_empty() {
+            Ok(())
+        } else {
+            Err(report_missing(problems, states))
+        }
+    }
+
+    /// Missing states, as (what needs it, the state).
+    pub(crate) fn missing(&self, states: &States) -> Vec<(String, &'static str)> {
+        // Without repeats: a middleware is shared by many routes.
+        let mut problems: Vec<(String, &'static str)> = Vec::new();
+
+        let check_handler = |problems: &mut Vec<(String, &'static str)>,
+                             handler: &Rc<dyn Handler>| {
+            let mut needs = Vec::new();
+            handler.need(&mut needs);
+            record(problems, states, "handler", handler.name(), needs);
+        };
+
+        if let Some(fallback) = &self.fallback {
+            check_handler(&mut problems, fallback);
+        }
+        for route in &self.routes {
+            let mut layers_of_route: Vec<&Layers> = Vec::new();
+            match route {
+                Route::Service(layers) => layers_of_route.push(layers),
+                Route::MethodRoute(mr) => {
+                    if let Some(fallback) = &mr.fallback {
+                        check_handler(&mut problems, fallback);
+                    }
+                    layers_of_route.extend(mr.map.values());
+                }
+            }
+            for layers in layers_of_route {
+                let shared = layers.0.borrow();
+                check_handler(&mut problems, &shared.handler);
+                for middleware in &shared.middlewares {
+                    let mut needs = Vec::new();
+                    middleware.need(&mut needs);
+                    record(
+                        &mut problems,
+                        states,
+                        "middleware",
+                        middleware.name(),
+                        needs,
+                    );
+                }
+            }
+        }
+
+        problems
+    }
+
+    fn add_route(&mut self, path: &str, route: Route) {
+        let new_route_id = self.routes.len();
+
+        self.matcher.insert(path, new_route_id).expect(NEVER_FAIL);
+        self.routes.push(route);
+        self.id_to_path.insert(new_route_id, path.into());
+    }
+}
+
+impl Layers {
+    pub(crate) fn new(handler: impl Handler) -> Self {
+        Layers(Rc::new(RefCell::new(SharedLayers {
+            handler: Rc::new(handler),
+            middlewares: Default::default(),
+        })))
+    }
+
+    pub(crate) fn push(&mut self, m: Rc<dyn Middleware>) {
+        self.0.borrow_mut().middlewares.push(m.clone());
+    }
+}
+
+impl<'a> Next<'a> {
+    pub(crate) fn new(layers: &Layers, states: &'a States) -> Self {
+        Self {
+            layers: Rc::clone(&layers.0),
+            states,
+            cursor: layers.0.borrow().middlewares.len(),
+        }
+    }
+
+    /// Runs the next middleware, or the handler if none are left.
+    pub async fn run(mut self, req: Request) -> Response {
+        let states = self.states;
+
+        if self.cursor > 0 {
+            self.cursor -= 1;
+            let mw: Rc<dyn Middleware> = self.layers.borrow().middlewares[self.cursor].clone();
+            mw.transform(states, req, self).await
+        } else {
+            let handler: Rc<dyn Handler> = self.layers.borrow().handler.clone();
+            handler.call(states, req).await
+        }
+    }
+}
+
+impl Route {
+    pub fn head<M>(self, handler: impl IntoHandler<M>) -> Self {
+        self.register(handler, Method::HEAD)
+    }
+
+    pub fn get<M>(self, handler: impl IntoHandler<M>) -> Self {
+        self.register(handler, Method::GET)
+    }
+
+    pub fn post<M>(self, handler: impl IntoHandler<M>) -> Self {
+        self.register(handler, Method::POST)
+    }
+
+    pub fn put<M>(self, handler: impl IntoHandler<M>) -> Self {
+        self.register(handler, Method::PUT)
+    }
+
+    pub fn patch<M>(self, handler: impl IntoHandler<M>) -> Self {
+        self.register(handler, Method::PATCH)
+    }
+
+    pub fn delete<M>(self, handler: impl IntoHandler<M>) -> Self {
+        self.register(handler, Method::DELETE)
+    }
+
+    pub fn connect<M>(self, handler: impl IntoHandler<M>) -> Self {
+        self.register(handler, Method::CONNECT)
+    }
+
+    pub fn options<M>(self, handler: impl IntoHandler<M>) -> Self {
+        self.register(handler, Method::OPTIONS)
+    }
+
+    pub fn trace<M>(self, handler: impl IntoHandler<M>) -> Self {
+        self.register(handler, Method::TRACE)
+    }
+
+    pub fn merge(&mut self, other: Route) {
+        if let &mut Route::MethodRoute(ref mut this) = self
+            && let Route::MethodRoute(ref other) = other
+        {
+            match (&this.fallback, &other.fallback) {
+                (Some(f), None) | (None, Some(f)) => this.fallback = Some(Rc::clone(f)),
+                (Some(_), Some(_)) => {
+                    panic!("Cannot merge two `Route`s of same path that both have a fallback")
+                }
+                (None, None) => (),
+            }
+            other.map.iter().for_each(|(method, chain)| {
+                match this.map.entry(method.clone()) {
+                    Entry::Vacant(e) => e.insert(chain.clone()),
+                    Entry::Occupied(_) => {
+                        panic!(
+                            "Overlapping route. Cannot add two handlers that both handle `{method}`"
+                        )
+                    }
+                };
+            });
+        }
+    }
+
+    pub fn register<M>(mut self, handler: impl IntoHandler<M>, method: Method) -> Self {
+        if let Route::MethodRoute(ref mut mr) = self {
+            mr.register(handler.into_handler(), method);
+        }
+        self
+    }
+
+    pub fn any<M>(mut self, handler: impl IntoHandler<M>) -> Self {
+        if let Route::MethodRoute(ref mut mr) = self {
+            mr.fallback = Some(Rc::new(handler.into_handler()));
+        }
+        self
+    }
+}
+
+impl MethodRoute {
+    pub fn new() -> Self {
+        Default::default()
+    }
+
+    pub fn fallback<M>(&mut self, handler: impl IntoHandler<M>) {
+        self.fallback = Some(Rc::new(handler.into_handler()));
+    }
+
+    fn register(&mut self, handler: impl Handler, method: Method) {
+        match self.map.entry(method.clone()) {
+            Entry::Vacant(e) => e.insert(Layers::new(handler)),
+            Entry::Occupied(_) => {
+                panic!(
+                    "Overlapping method route. Cannot add two methods that both handle `{method}`"
+                )
+            }
+        };
+    }
+}
+
+fn concat_path(prefix: &str, rest: &str) -> String {
+    debug_assert!(prefix.starts_with('/'));
+    debug_assert!(rest.starts_with('/'));
+
+    if prefix.ends_with('/') {
+        // If prefix ends with /, Remove all leading '/'s in the rest path
+        format!("{prefix}{}", rest.trim_start_matches('/'))
+    } else if rest == "/" {
+        prefix.to_string()
+    } else {
+        format!("{prefix}{rest}")
+    }
+}
+
+/// Records each state in `needs` that `states` lacks.
+fn record(
+    problems: &mut Vec<(String, &'static str)>,
+    states: &States,
+    kind: &str,
+    name: &str,
+    needs: Vec<StateMetadata>,
+) {
+    for need in needs {
+        if !states.contains_id(need.id) {
+            let problem = (format!("{kind} `{name}`"), need.name);
+            if !problems.contains(&problem) {
+                problems.push(problem);
+            }
+        }
+    }
+}
+
+/// Formats the startup error: one line per missing state, then the available states.
+pub(crate) fn report_missing(mut problems: Vec<(String, &'static str)>, states: &States) -> String {
+    problems.sort();
+    problems.dedup();
+
+    let mut message = String::from("missing state:\n");
+    for (who, state) in &problems {
+        message.push_str(&format!("  {who} needs the state `{state}`\n"));
+    }
+    message.push_str(&format!(
+        "the states of this worker are: [{}]\nadd the missing ones with `States::new().add(..)`",
+        states.names().join(", ")
+    ));
+    message
+}
