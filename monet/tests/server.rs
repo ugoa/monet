@@ -1,5 +1,3 @@
-//! The server: what a factory may return, how connections are accepted, and how it stops.
-
 use monet::{IntoApp, Router, States, server::AppFactory};
 
 struct Config(&'static str);
@@ -133,7 +131,7 @@ mod stopping {
     };
 
     use super::accepting::{connect, get_and_close};
-    use monet::{Request, Router, Server, ServerHandle, get, rt::time::sleep};
+    use monet::{Request, Router, Server, ShutdownHandle, get, rt::time::sleep};
 
     async fn ok(_req: Request) -> &'static str {
         "ok"
@@ -144,27 +142,25 @@ mod stopping {
         "slow done"
     }
 
-    async fn quit(_req: Request, server: &ServerHandle) -> &'static str {
-        server.stop();
+    async fn quit(_req: Request, shutdown: &ShutdownHandle) -> &'static str {
+        shutdown.start();
         "bye"
     }
 
     static WATCH_DONE: AtomicBool = AtomicBool::new(false);
 
-    /// Spawns a job that waits for the server to drain.
     async fn watch(_req: Request) -> &'static str {
-        monet::spawn(async |server: &ServerHandle| {
-            server.draining().await;
+        monet::spawn(async |shutdown: &ShutdownHandle| {
+            shutdown.started().await;
             WATCH_DONE.store(true, Ordering::SeqCst);
         });
         "watching"
     }
 
-    /// Spawns a job that stops the server.
     async fn stop_later(_req: Request) -> &'static str {
-        monet::spawn(async |server: &ServerHandle| {
+        monet::spawn(async |shutdown: &ShutdownHandle| {
             sleep(Duration::from_millis(100)).await;
-            server.stop();
+            shutdown.start();
         });
         "stopping soon"
     }
@@ -182,18 +178,17 @@ mod stopping {
     fn serve(
         port: u16,
         build: impl FnOnce(Server<fn() -> Router>) -> Server<fn() -> Router>,
-    ) -> (ServerHandle, mpsc::Receiver<()>) {
+    ) -> (ShutdownHandle, mpsc::Receiver<()>) {
         let server = build(Server::new(router as fn() -> Router).disable_signals());
-        let handle = server.handle();
+        let shutdown = server.shutdown_handle();
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             server.bind(("127.0.0.1", port)).workers(1).run();
             let _ = tx.send(());
         });
-        (handle, rx)
+        (shutdown, rx)
     }
 
-    /// Waits for `run` to return, and returns how long that took.
     fn stopped(rx: &mpsc::Receiver<()>, within: Duration) -> Duration {
         let start = Instant::now();
         rx.recv_timeout(within).expect("`run` didn't return");
@@ -213,7 +208,6 @@ mod stopping {
         response.split("\r\n\r\n").nth(1).unwrap().to_owned()
     }
 
-    /// Reads until the server closes the connection.
     fn read_all(stream: &mut TcpStream) -> String {
         stream
             .set_read_timeout(Some(Duration::from_secs(5)))
@@ -225,22 +219,22 @@ mod stopping {
 
     #[test]
     fn stop_ends_run_and_refuses_new_connections() {
-        let (handle, rx) = serve(39604, |s| s);
+        let (shutdown, rx) = serve(39604, |s| s);
         assert_eq!(get_and_close(connect(39604)), "ok");
 
-        handle.stop();
+        shutdown.start();
         stopped(&rx, Duration::from_secs(5));
         assert!(TcpStream::connect(("127.0.0.1", 39604)).is_err());
     }
 
     #[test]
     fn a_request_in_flight_finishes_with_connection_close() {
-        let (handle, rx) = serve(39605, |s| s);
+        let (shutdown, rx) = serve(39605, |s| s);
         let mut stream = connect(39605);
         send(&mut stream, "/slow");
         thread::sleep(Duration::from_millis(100));
 
-        handle.stop();
+        shutdown.start();
         let response = read_all(&mut stream);
         assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
         assert!(response.contains("connection: close"), "{response}");
@@ -250,13 +244,13 @@ mod stopping {
 
     #[test]
     fn an_idle_connection_closes_at_once() {
-        let (handle, rx) = serve(39606, |s| s);
+        let (shutdown, rx) = serve(39606, |s| s);
         let mut stream = connect(39606);
         send(&mut stream, "/");
         let mut buf = [0; 512];
         assert!(stream.read(&mut buf).unwrap() > 0);
 
-        handle.stop();
+        shutdown.start();
         assert_eq!(
             read_all(&mut stream),
             "",
@@ -288,7 +282,7 @@ mod stopping {
         let server = Server::new(forever_router as fn() -> Router)
             .disable_signals()
             .shutdown_timeout(Duration::from_millis(300));
-        let handle = server.handle();
+        let shutdown = server.shutdown_handle();
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             server.bind(("127.0.0.1", 39607)).workers(1).run();
@@ -298,14 +292,14 @@ mod stopping {
         send(&mut stream, "/");
         thread::sleep(Duration::from_millis(100));
 
-        handle.stop();
+        shutdown.start();
         let took = stopped(&rx, Duration::from_secs(5));
         assert!(took >= Duration::from_millis(250), "stopped after {took:?}");
         assert!(FOREVER_DROPPED.load(Ordering::SeqCst));
     }
 
     #[test]
-    fn stop_now_drops_everything_at_once() {
+    fn forcing_drops_everything_at_once() {
         static DROPPED: AtomicBool = AtomicBool::new(false);
         fn forever_router() -> Router {
             async fn forever(_req: Request) -> &'static str {
@@ -316,7 +310,7 @@ mod stopping {
             Router::new().at("/", get(forever))
         }
         let server = Server::new(forever_router as fn() -> Router).disable_signals();
-        let handle = server.handle();
+        let shutdown = server.shutdown_handle();
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             server.bind(("127.0.0.1", 39608)).workers(1).run();
@@ -326,35 +320,35 @@ mod stopping {
         send(&mut stream, "/");
         thread::sleep(Duration::from_millis(100));
 
-        handle.stop_now();
+        shutdown.force();
         assert!(stopped(&rx, Duration::from_secs(5)) < Duration::from_secs(2));
         assert!(DROPPED.load(Ordering::SeqCst));
     }
 
     #[test]
     fn a_job_finishes_early_when_the_server_drains() {
-        let (handle, rx) = serve(39609, |s| s);
+        let (shutdown, rx) = serve(39609, |s| s);
         let mut stream = connect(39609);
         send(&mut stream, "/watch");
         let mut buf = [0; 512];
         assert!(stream.read(&mut buf).unwrap() > 0);
 
         // Without the job finishing, the drain would wait for the 30s timeout.
-        handle.stop();
+        shutdown.start();
         assert!(stopped(&rx, Duration::from_secs(5)) < Duration::from_secs(2));
         assert!(WATCH_DONE.load(Ordering::SeqCst));
     }
 
     #[test]
     fn a_job_can_stop_the_server() {
-        let (_handle, rx) = serve(39614, |s| s);
+        let (_shutdown, rx) = serve(39614, |s| s);
         assert_eq!(get_and_close_path(39614, "/stop-later"), "stopping soon");
         stopped(&rx, Duration::from_secs(5));
     }
 
     #[test]
     fn a_handler_can_stop_the_server() {
-        let (_handle, rx) = serve(39610, |s| s);
+        let (_shutdown, rx) = serve(39610, |s| s);
         let mut stream = connect(39610);
         send(&mut stream, "/quit");
 
@@ -366,7 +360,7 @@ mod stopping {
     #[test]
     fn a_shutdown_signal_stops_the_server() {
         let (tx, rx_signal) = futures::channel::oneshot::channel::<()>();
-        let (_handle, rx) = serve(39612, |s| {
+        let (_shutdown, rx) = serve(39612, |s| {
             s.shutdown_signal(async move {
                 let _ = rx_signal.await;
             })
@@ -380,7 +374,7 @@ mod stopping {
     #[test]
     fn the_shutdown_signal_ends_when_the_server_stops_otherwise() {
         static DROPPED: AtomicBool = AtomicBool::new(false);
-        let (handle, rx) = serve(39613, |s| {
+        let (shutdown, rx) = serve(39613, |s| {
             s.shutdown_signal(async {
                 let _guard = SetOnDrop(&DROPPED);
                 pending::<()>().await;
@@ -388,7 +382,7 @@ mod stopping {
         });
         assert_eq!(get_and_close(connect(39613)), "ok");
 
-        handle.stop();
+        shutdown.start();
         stopped(&rx, Duration::from_secs(5));
         let start = Instant::now();
         while !DROPPED.load(Ordering::SeqCst) {
@@ -407,14 +401,14 @@ mod stopping {
             router()
         })
         .disable_signals();
-        let handle = server.handle();
+        let shutdown = server.shutdown_handle();
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             server.bind(("127.0.0.1", 39611)).workers(1).run();
             let _ = tx.send(());
         });
 
-        handle.stop();
+        shutdown.start();
         stopped(&rx, Duration::from_secs(5));
     }
 }

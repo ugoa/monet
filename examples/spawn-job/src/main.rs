@@ -72,7 +72,7 @@ async fn load_version() -> String {
 
 fn main() {
     // Finishes before the server starts. Both tasks run concurrently.
-    let (schema, version) = monet::block_on((migrate(), load_version()).join());
+    let (schema, _version) = monet::block_on((migrate(), load_version()).join());
 
     monet::Server::new(move || {
         let router = Router::new()

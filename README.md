@@ -131,23 +131,23 @@ requests finish, and each connection closes once it is idle. Each worker then st
 connections and background jobs are done, or when the shutdown timeout has passed (30 seconds by
 default). A second signal stops the server at once. `run()` returns after the server has stopped.
 
-A `ServerHandle` stops the server from code. Get one with `server.handle()` before calling `run`.
-Handlers and jobs can ask for it as a state, because every worker has it:
+A `ShutdownHandle` stops the server from code. Get one with `server.shutdown_handle()` before
+calling `run`. Handlers and jobs can ask for it as a state, because every worker has it:
 
 ```rust
-async fn quit(_req: Request, server: &ServerHandle) -> &'static str {
-    server.stop(); // or `stop_now()`
+async fn quit(_req: Request, shutdown: &ShutdownHandle) -> &'static str {
+    shutdown.start(); // or `force()`
     "stopping\n"
 }
 ```
 
 A job that loops forever would hold up a graceful stop until the timeout. It can wait for
-`server.draining()` instead, and finish early:
+`shutdown.started()` instead, and finish early:
 
 ```rust
-monet::spawn(async |server: &ServerHandle| {
+monet::spawn(async |shutdown: &ShutdownHandle| {
     let tick = async || { sleep(Duration::from_secs(5)).await; true };
-    let stop = async || { server.draining().await; false };
+    let stop = async || { shutdown.started().await; false };
     while (tick(), stop()).race().await {
         report();
     }

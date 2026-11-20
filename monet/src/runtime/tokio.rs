@@ -17,7 +17,6 @@ pub fn connection(stream: std::net::TcpStream) -> io::Result<TokioIo<TcpStream>>
     TcpStream::from_std(stream).map(TokioIo::new)
 }
 
-/// Waits for `duration` on this worker's runtime.
 pub async fn sleep(duration: std::time::Duration) {
     tokio::time::sleep(duration).await
 }

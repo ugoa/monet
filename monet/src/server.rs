@@ -25,7 +25,7 @@ use crate::{
     job::{JobFut, begin_factory, end_factory, has_queued_jobs, poll_jobs, set_worker_states},
     router::report_missing,
     runtime,
-    shutdown::{Control, ServerHandle},
+    shutdown::{Control, ShutdownHandle},
     state::States,
 };
 
@@ -141,8 +141,7 @@ where
 /// Before serving, each worker checks that its states cover every handler and middleware, and
 /// panics with the missing ones if not.
 ///
-/// SIGINT and SIGTERM stop the server gracefully, and a second signal stops it now. See
-/// [`ServerHandle`] for what a graceful stop does, and for stopping the server from code.
+/// SIGINT and SIGTERM stop the server gracefully, and a second signal stops it now.
 pub struct Server<F, A = Unbound, M = SyncFactory> {
     factory: Arc<F>,
     socket_addrs: A,
@@ -201,31 +200,25 @@ where
         self
     }
 
-    /// How long a graceful stop may take. Defaults to 30 seconds.
-    ///
-    /// When it has passed, each worker drops the connections and jobs that are still running.
+    /// How long a graceful stop may take before the rest is dropped. Defaults to 30 seconds.
     pub fn shutdown_timeout(mut self, timeout: Duration) -> Self {
         self.shutdown_timeout = timeout;
         self
     }
 
-    /// Leaves SIGINT and SIGTERM alone, for an app that handles signals itself. Stop the server
-    /// with a [`ServerHandle`] instead.
+    /// Leaves SIGINT and SIGTERM to the app.
     pub fn disable_signals(mut self) -> Self {
         self.signals = false;
         self
     }
 
-    /// Stops the server gracefully when `signal` resolves, instead of on SIGINT and SIGTERM.
-    ///
-    /// The future runs on a thread of its own, in a runtime of the selected kind, so it can use
-    /// [`rt`](crate::rt), such as tokio's signals. The thread ends when the future resolves or the
-    /// server stops, whichever comes first. Calling this again replaces the previous future.
+    /// Stops the server gracefully when `signal` resolves, instead of on SIGINT and SIGTERM. The
+    /// future runs on a thread and runtime of its own.
     ///
     /// ```ignore
     /// use monet::rt::signal::unix::{SignalKind, signal};
     ///
-    /// // Created inside the future, which runs in the runtime that tokio's signals need.
+    /// // tokio's signals must be created inside the future, where its runtime runs.
     /// let hangup = async { signal(SignalKind::hangup()).unwrap().recv().await; };
     /// Server::new(factory).bind(addr).shutdown_signal(hangup).run();
     /// ```
@@ -235,9 +228,9 @@ where
         self
     }
 
-    /// A handle to stop this server, from any thread. See [`ServerHandle`].
-    pub fn handle(&self) -> ServerHandle {
-        ServerHandle(Arc::clone(&self.control))
+    /// A handle to shut this server down.
+    pub fn shutdown_handle(&self) -> ShutdownHandle {
+        ShutdownHandle(Arc::clone(&self.control))
     }
 
     /// Runs the server, blocking until it has stopped.
@@ -267,11 +260,11 @@ where
         trace!("Listening on {:?}", listener.local_addr());
 
         if let Some(signal) = self.shutdown_signal {
-            let handle = ServerHandle(Arc::clone(&self.control));
+            let shutdown = ShutdownHandle(Arc::clone(&self.control));
             thread::spawn(move || {
-                let stopped = handle.draining();
+                let stopped = shutdown.started();
                 if runtime::block_on((signal.map(|_| true), stopped.map(|_| false)).race()) {
-                    handle.stop();
+                    shutdown.start();
                 }
             });
         }
@@ -282,13 +275,11 @@ where
             timeout: self.shutdown_timeout,
         };
         spawn_workers(core_ids, listener, &Arc::new(app_factory), &shutdown);
-        // Also when the server stopped because no worker was left: this ends what waits for it,
-        // such as the thread of a shutdown signal.
+        // Also when no worker was left, to end the `shutdown_signal` thread.
         shutdown.control.draining.fire();
     }
 }
 
-/// How a server stops.
 struct Shutdown {
     control: Arc<Control>,
     signals: bool,
@@ -327,7 +318,7 @@ fn spawn_workers<R, F>(
         // the channel disconnects, and the acceptor stops waiting.
         drop(ready_tx);
 
-        // Start to accept and dispatch connections, until the server stops.
+        // Start to accept and dispatch connections.
         acceptor.run(listener, ready_rx, &shutdown.control, shutdown.signals)
     });
 }
@@ -344,9 +335,8 @@ fn build_service<R>(
         // Runs inside the worker's runtime so per-core resources can be created here.
         begin_factory();
         let (router, mut states) = init.await.into_app();
-        // Every worker has a handle to its server, unless the factory added one itself.
-        if !states.contains::<ServerHandle>() {
-            states = states.add(ServerHandle(Arc::clone(&shutdown.control)));
+        if !states.contains::<ShutdownHandle>() {
+            states = states.add(ShutdownHandle(Arc::clone(&shutdown.control)));
         }
         end_factory();
 
@@ -364,11 +354,9 @@ fn build_service<R>(
         let mut jobs: FutureGroup<JobFut<'_>> = FutureGroup::new();
         let mut inflight_requests = FutureGroup::new();
 
-        // Fired when this worker starts to drain. Each connection then closes once it is idle.
         let (drain_tx, drain_rx) = oneshot::channel::<()>();
         let mut drain_tx = Some(drain_tx);
         let drain = drain_rx.shared();
-        // Set when the worker starts to drain. Once it passes, the worker stops.
         let mut deadline: Option<Pin<Box<dyn Future<Output = ()>>>> = None;
         let mut forced = pin!(shutdown.control.forced.wait());
 
@@ -388,7 +376,7 @@ fn build_service<R>(
             }
 
             let accept_fut = async {
-                // A closed inbox yields `None` again at once, so it isn't polled while draining.
+                // A closed inbox would yield `None` again at once.
                 if draining {
                     return pending().await;
                 }
@@ -452,8 +440,6 @@ fn build_service<R>(
                         let conn = pin!(conn);
                         match select(conn, drain).await {
                             Either::Left((result, _)) => result,
-                            // An idle connection closes at once. A busy one finishes its request,
-                            // with `Connection: close`, and then closes.
                             Either::Right((_, mut conn)) => {
                                 conn.as_mut().graceful_shutdown();
                                 conn.await

@@ -44,7 +44,7 @@ pub use crate::{
     router::{Next, Router, get, post},
     runtime::block_on,
     server::{IntoApp, ListenAddr, Server, Unbound},
-    shutdown::ServerHandle,
+    shutdown::ShutdownHandle,
     state::States,
     types::{Form, Json, Path},
 };

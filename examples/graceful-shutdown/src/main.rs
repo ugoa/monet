@@ -13,11 +13,10 @@ use std::{
     time::Duration,
 };
 
-use monet::{Error, Path, Request, Router, ServerHandle, States, get, rt::time::sleep};
+use monet::{Error, Path, Request, Router, ShutdownHandle, States, get, rt::time::sleep};
 use serde::Deserialize;
 use tracing_subscriber::filter::LevelFilter;
 
-/// Lines waiting to be written out. Shared by all workers.
 #[derive(Clone, Default)]
 struct LogStorage(Arc<Mutex<Vec<String>>>);
 
@@ -37,19 +36,18 @@ async fn log(req: Request, logs: &LogStorage) -> Result<&'static str, Error> {
     Ok("buffered\n")
 }
 
-// Every worker has the server's handle as a state.
-async fn quit(_req: Request, handle: &ServerHandle) -> &'static str {
-    handle.stop();
+async fn quit(_req: Request, shutdown: &ShutdownHandle) -> &'static str {
+    shutdown.start();
     "stopping\n"
 }
 
 fn main() {
-    // Shows monet's shutdown messages.
     tracing_subscriber::fmt()
         .with_max_level(LevelFilter::INFO)
         .init();
 
     let buffer = LogStorage::default();
+    let logs = buffer.clone();
     let server = monet::Server::new(move || {
         let router = Router::new()
             .at("/slow", get(slow))
@@ -61,13 +59,15 @@ fn main() {
     .workers(2)
     .shutdown_timeout(Duration::from_secs(10));
 
-    // A handle stops the server from any thread.
-    let handle = server.handle();
+    let shutdown = server.shutdown_handle();
     thread::spawn(move || {
         thread::sleep(Duration::from_secs(600));
-        handle.stop();
+        shutdown.start();
     });
 
     server.run();
     println!("the server has stopped");
+    for line in logs.0.lock().unwrap().iter() {
+        println!("log: {line}");
+    }
 }

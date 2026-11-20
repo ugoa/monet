@@ -49,7 +49,6 @@ async fn stop_trigger() {
 }
 
 fn main() {
-    // Shows monet's shutdown messages.
     tracing_subscriber::fmt()
         .with_max_level(LevelFilter::INFO)
         .init();

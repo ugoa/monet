@@ -1,4 +1,4 @@
-//! SIGINT and SIGTERM. A separate test binary, so that the signals reach no other test's server.
+//! A test binary of its own, so that the signals reach no other test's server.
 #![cfg(unix)]
 
 use std::{

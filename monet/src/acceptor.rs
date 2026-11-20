@@ -13,7 +13,7 @@ use polling::{Event, Events, Poller};
 use socket2::{Domain, Protocol, Socket, Type};
 use tracing::{error, trace};
 
-use crate::shutdown::{Control, ServerHandle, SignalGuard, watch_signals};
+use crate::shutdown::{Control, ShutdownHandle, SignalGuard, watch_signals};
 
 const BACKLOG: i32 = 1024;
 const LISTENER: usize = 0;
@@ -57,12 +57,9 @@ pub(super) fn channels(n: usize) -> (Acceptor, Vec<Inbox>) {
 }
 
 impl Acceptor {
-    /// Accepts connections once every worker is ready, until the server stops. Returns early when
-    /// a worker fails to start, or when no worker is left. Dropping the acceptor closes the
-    /// inboxes, which tells the workers to drain.
-    ///
-    /// With `signals`, the returned guard makes SIGINT and SIGTERM stop the server. Keep it until
-    /// the workers have stopped, so that a second signal can still force them.
+    /// Accepts connections once every worker is ready, until the server stops. Dropping the
+    /// acceptor closes the inboxes, so the workers drain. Hold the returned signal guard until the
+    /// workers have stopped.
     pub(super) fn run(
         mut self,
         listener: TcpListener,
@@ -81,12 +78,11 @@ impl Acceptor {
                 "{} of {n} workers failed to start; shutting down",
                 n - started
             );
-            // The workers that did start have nothing to finish, so they needn't drain.
-            ServerHandle(Arc::clone(control)).stop_now();
+            ShutdownHandle(Arc::clone(control)).force();
             return None;
         }
 
-        // Installed only now: a signal during startup ends the process, as it would without monet.
+        // After startup, so that a signal during startup ends the process as usual.
         let guard = signals.then(|| watch_signals(control));
         if let Err(e) = self.accept(&listener, control) {
             error!("cannot accept connections: {e}");
@@ -94,8 +90,6 @@ impl Acceptor {
         guard
     }
 
-    /// Accepts until the server stops. Waits for the listener to be readable, or for a stop request
-    /// to wake the poller.
     fn accept(&mut self, listener: &TcpListener, control: &Control) -> io::Result<()> {
         listener.set_nonblocking(true)?;
         if control.poller.get().is_none() {
@@ -108,7 +102,7 @@ impl Acceptor {
 
         let mut events = Events::new();
         let result = loop {
-            // Checked before each wait, so a stop requested before the poller existed isn't missed.
+            // Before each wait, so that a stop requested before the poller existed isn't missed.
             if control.draining.has_fired() {
                 break Ok(());
             }
@@ -118,14 +112,13 @@ impl Acceptor {
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                 Err(e) => break Err(e),
             }
-            // A wait that a stop request woke up has no event for the listener.
             if events.iter().all(|event| event.key != LISTENER) {
                 continue;
             }
             if !self.accept_ready(listener) {
                 break Ok(());
             }
-            // The poller reports an event once, so ask for the next one.
+            // The poller reports an event only once, so re-arm it.
             if let Err(e) = poller.modify(listener, Event::readable(LISTENER)) {
                 break Err(e);
             }
@@ -134,7 +127,6 @@ impl Acceptor {
         result
     }
 
-    /// Accepts every connection that is waiting. Returns `false` once no worker is left.
     fn accept_ready(&mut self, listener: &TcpListener) -> bool {
         loop {
             match listener.accept() {

@@ -50,7 +50,6 @@ pub(crate) fn end_factory() {
     IN_FACTORY.with(|flag| flag.set(false));
 }
 
-/// Whether this worker has jobs that were spawned but have not started yet.
 pub(crate) fn has_queued_jobs() -> bool {
     JOB_QUEUE.with(|queue| !queue.borrow().is_empty())
 }
