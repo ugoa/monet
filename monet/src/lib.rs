@@ -1,3 +1,4 @@
+mod acceptor;
 pub mod body;
 pub mod error;
 pub mod handler;
@@ -12,6 +13,26 @@ pub mod server;
 pub mod state;
 pub mod types;
 
+/// The runtime crate monet runs on: tokio (`tokio-rt`, the default) or compio (`compio-rt`), at the
+/// version the workers use. Each worker runs its own single-threaded runtime.
+#[cfg(all(feature = "compio-rt", not(feature = "tokio-rt")))]
+pub use ::compio as rt;
+/// [futures-concurrency](https://docs.rs/futures-concurrency), the version monet uses. It works on
+/// any runtime.
+///
+/// ```
+/// use monet::fc::prelude::*;
+///
+/// # async fn f() {
+/// let (a, b) = (async { 1 }, async { 2 }).join().await;
+/// # }
+/// ```
+pub use ::futures_concurrency as fc;
+/// The runtime crate monet runs on: tokio (`tokio-rt`, the default) or compio (`compio-rt`), at the
+/// version the workers use. Each worker runs its own single-threaded runtime.
+#[cfg(feature = "tokio-rt")]
+pub use ::tokio as rt;
+
 pub use crate::{
     error::{BodyError, BoxError, Error},
     handler::{Handler, serve_dir::ServeDir},
@@ -25,26 +46,5 @@ pub use crate::{
     state::States,
     types::{Form, Json, Path},
 };
-
-/// The runtime crate monet runs on: tokio (`tokio-rt`, the default) or compio (`compio-rt`), at the
-/// version the workers use. Each worker runs its own single-threaded runtime.
-#[cfg(all(feature = "compio-rt", not(feature = "tokio-rt")))]
-pub use ::compio as rt;
-/// The runtime crate monet runs on: tokio (`tokio-rt`, the default) or compio (`compio-rt`), at the
-/// version the workers use. Each worker runs its own single-threaded runtime.
-#[cfg(feature = "tokio-rt")]
-pub use ::tokio as rt;
-
-/// [futures-concurrency](https://docs.rs/futures-concurrency), the version monet uses. It works on
-/// any runtime.
-///
-/// ```
-/// use monet::fc::prelude::*;
-///
-/// # async fn f() {
-/// let (a, b) = (async { 1 }, async { 2 }).join().await;
-/// # }
-/// ```
-pub use ::futures_concurrency as fc;
 
 pub(crate) const NEVER_FAIL: &str = "Should never fail. Please file a bug if it does";

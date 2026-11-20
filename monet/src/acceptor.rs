@@ -1,4 +1,4 @@
-//! One thread accepts the connections and hands them to the workers, round-robin.
+//! One thread accepts the connections and hands them to the workers in round-robin fashion
 
 use std::{
     io,
@@ -63,7 +63,10 @@ impl Acceptor {
         let n = self.workers.len();
         let started = ready.iter().take(n).count();
         if started < n {
-            error!("{} of {n} workers failed to start; shutting down", n - started);
+            error!(
+                "{} of {n} workers failed to start; shutting down",
+                n - started
+            );
             return;
         }
         trace!("Accepting connections on {:?}", listener.local_addr());

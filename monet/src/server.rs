@@ -18,7 +18,7 @@ use hyper::{server::conn::http1, service::service_fn};
 use tracing::{error, trace};
 
 use crate::{
-    Router,
+    Router, acceptor,
     job::{
         IntoJob, JobFut, StartupJob, begin_factory, end_factory, one_worker_job, poll_jobs,
         queue_startup_jobs, set_worker_states,
@@ -27,8 +27,6 @@ use crate::{
     runtime,
     state::States,
 };
-
-mod accept;
 
 enum Event {
     NewConnection(TcpStream),
@@ -227,7 +225,7 @@ where
             .to_socket_addrs()
             .expect("should resolve the address passed to `bind`")
             .collect();
-        let listener = accept::bind_any(&addrs);
+        let listener = acceptor::bind_any(&addrs);
         trace!("Listening on {:?}", listener.local_addr());
 
         spawn_workers(core_ids, listener, &Arc::new(app_factory));
@@ -242,10 +240,10 @@ fn spawn_workers<R, F>(
     R: IntoApp,
     F: Send + Sync + 'static + AsyncFn() -> R,
 {
-    let (acceptor, inboxes) = accept::channels(core_ids.len());
+    let (acceptor, inboxes) = acceptor::channels(core_ids.len());
     // A startup barrier. Each worker gets a clone of the sender and reports through it once it is
     // ready to serve. The acceptor waits for every worker before it hands out any connection.
-    let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+    let (ready_tx, ready_rx) = mpsc::channel();
 
     thread::scope(|scope| {
         for (core_id, inbox) in core_ids.into_iter().zip(inboxes) {
@@ -271,7 +269,7 @@ fn spawn_workers<R, F>(
 
 fn build_service<R>(
     init: impl Future<Output = R>,
-    mut inbox: accept::Inbox,
+    mut inbox: acceptor::Inbox,
     ready: std::sync::mpsc::Sender<()>,
 ) where
     R: IntoApp,
