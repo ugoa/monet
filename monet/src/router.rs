@@ -215,6 +215,14 @@ impl Router {
 
             let new_path = concat_path(prefix, inner_path);
             self = self.at(&new_path, route);
+
+            match (&self.fallback, &other.fallback) {
+                (Some(f), None) | (None, Some(f)) => self.fallback = Some(Rc::clone(f)),
+                (None, None) => (),
+                (Some(_), Some(_)) => {
+                    panic!("Cannot merge two `Router`s that both have a fallback")
+                }
+            }
         }
 
         self
