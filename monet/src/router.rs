@@ -172,10 +172,8 @@ impl Router {
 
     pub fn at(mut self, path: &str, other: Route) -> Self {
         if let Some(route_id) = self.route_id(path) {
-            self.routes
-                .get_mut(route_id)
-                .expect("To never fail when Router::add_route() done correctly")
-                .merge(other)
+            let assert = "Shall never fail when Router::add_route() done correctly";
+            self.routes.get_mut(route_id).expect(assert).merge(other)
         } else {
             self.add_route(path, other)
         }
