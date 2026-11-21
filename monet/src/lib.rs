@@ -36,4 +36,4 @@ pub use crate::{
     worker::Worker,
 };
 
-pub(crate) const NEVER_FAIL: &str = "Should never fail. Please file a bug if it does";
+pub(crate) const NEVER_FAIL: &str = "Shall never fail. File a bug if it does";
