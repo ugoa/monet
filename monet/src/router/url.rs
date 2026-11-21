@@ -7,6 +7,7 @@ use crate::Request;
 pub(crate) const NEST_TAIL_PARAM: &str = "__private__monet_nest_tail_param";
 
 pub(crate) const FALLBACK_PARAM: &str = "__private__monet_fallback";
+pub(crate) const FALLBACK_PARAM_WILDCARD: &str = "/{*__private__monet_fallback}";
 
 pub(crate) const NEST_TAIL_PARAM_WILDCARD: &str = "/{*__private__monet_nest_tail_param}";
 

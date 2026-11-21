@@ -3,7 +3,7 @@ use http::{HeaderValue, StatusCode};
 use crate::{Next, Request, Response, Router, get, post};
 
 #[test]
-#[should_panic(expected = "Overlapping route. Cannot add two handlers that both handle `GET`")]
+#[should_panic(expected = "Cannot add two handlers that both handle `GET`")]
 fn merge_test1() {
     let app5 = Router::new().at("/hi", get(hello));
     let app6 = Router::new().at("/hi", get(hi));
@@ -11,7 +11,7 @@ fn merge_test1() {
 }
 
 #[test]
-#[should_panic(expected = "Cannot merge two `Route`s of same path that both have a fallback")]
+#[should_panic(expected = "Cannot merge two Routes on same path that both have a fallback")]
 fn merge_test2() {
     let app3 = Router::new().at("/hello", get(hello).fallback(no_support));
     let app4 = Router::new().at("/hello", post(hi).fallback(no_support));
@@ -551,6 +551,10 @@ mod fallbacks {
         "page"
     }
 
+    async fn site_fallback(req: Request) -> String {
+        format!("site fallback for {}", req.uri().path())
+    }
+
     async fn api_fallback(req: Request) -> String {
         format!("api fallback for {}", req.uri().path())
     }
@@ -607,5 +611,105 @@ mod fallbacks {
             .at("/any", fallback(page));
         assert_eq!(send(&router, Method::PUT, "/page").0, StatusCode::OK);
         assert_eq!(send(&router, Method::PUT, "/any").1, "page");
+    }
+
+    fn body(router: &Router, uri: &str) -> String {
+        send(router, Method::GET, uri).1
+    }
+
+    #[test]
+    fn a_real_route_wins_over_the_fallback_in_either_order() {
+        let router = Router::new()
+            .fallback(site_fallback)
+            .at("/", get(page))
+            .at("/{id}", get(page));
+        assert_eq!(body(&router, "/"), "page");
+        assert_eq!(body(&router, "/7"), "page");
+        assert_eq!(body(&router, "/7/deep"), "site fallback for /7/deep");
+        assert_eq!(
+            send(&router, Method::POST, "/").0,
+            StatusCode::METHOD_NOT_ALLOWED
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "A Router can only have 1 feedback")]
+    fn a_router_can_have_only_one_fallback() {
+        Router::new().fallback(api_fallback).fallback(site_fallback);
+    }
+
+    #[test]
+    fn a_nested_fallback_handles_unmatched_paths_under_its_prefix() {
+        let api = Router::new().at("/users", get(page)).fallback(api_fallback);
+        let router = Router::new()
+            .at("/", get(page))
+            .nest("/api", api)
+            .fallback(site_fallback);
+
+        assert_eq!(body(&router, "/api/users"), "page");
+        assert_eq!(body(&router, "/api/nope"), "api fallback for /api/nope");
+        assert_eq!(body(&router, "/api"), "api fallback for /api");
+        assert_eq!(body(&router, "/apix"), "site fallback for /apix");
+        assert_eq!(body(&router, "/nope"), "site fallback for /nope");
+    }
+
+    #[test]
+    fn a_nested_router_without_a_fallback_uses_the_outer_one() {
+        let api = Router::new().at("/users", get(page));
+        let router = Router::new().nest("/api", api).fallback(site_fallback);
+        assert_eq!(body(&router, "/api/nope"), "site fallback for /api/nope");
+    }
+
+    #[test]
+    fn the_most_specific_nested_fallback_wins() {
+        let v1 = Router::new().fallback(site_fallback);
+        let api = Router::new().nest("/v1", v1).fallback(api_fallback);
+        let router = Router::new().nest("/api", api);
+
+        assert_eq!(body(&router, "/api/v1/x"), "site fallback for /api/v1/x");
+        assert_eq!(body(&router, "/api/v2/x"), "api fallback for /api/v2/x");
+        assert_eq!(
+            send(&router, Method::GET, "/other").0,
+            StatusCode::NOT_FOUND
+        );
+    }
+
+    #[test]
+    fn a_nested_fallback_next_to_a_param_route_covers_only_the_prefix() {
+        let users = Router::new().at("/{id}", get(page)).fallback(api_fallback);
+        let router = Router::new().nest("/users", users).fallback(site_fallback);
+
+        assert_eq!(body(&router, "/users/7"), "page");
+        assert_eq!(body(&router, "/users"), "api fallback for /users");
+        assert_eq!(
+            body(&router, "/users/7/deep"),
+            "site fallback for /users/7/deep"
+        );
+    }
+
+    #[test]
+    fn merge_keeps_nested_fallbacks() {
+        let module = Router::new().nest("/api", Router::new().fallback(api_fallback));
+        let router = Router::new().at("/", get(page)).merge(module);
+        assert_eq!(body(&router, "/api/nope"), "api fallback for /api/nope");
+    }
+
+    #[test]
+    #[should_panic(expected = "Cannot merge two Routers that both have fallbacks")]
+    fn two_nested_fallbacks_at_one_prefix_panic() {
+        Router::new()
+            .nest("/api", Router::new().fallback(api_fallback))
+            .nest("/api", Router::new().fallback(site_fallback));
+    }
+
+    #[test]
+    fn validate_checks_nested_fallbacks() {
+        struct Missing;
+        async fn needs_state(_req: Request, _m: &Missing) -> &'static str {
+            "never"
+        }
+        let router = Router::new().nest("/api", Router::new().fallback(needs_state));
+        let message = router.validate(&States::new()).unwrap_err();
+        assert!(message.contains("Missing"), "{message}");
     }
 }
