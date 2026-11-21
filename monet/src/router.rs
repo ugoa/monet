@@ -13,6 +13,7 @@ use std::{
 };
 
 use http::{Method, StatusCode};
+use matchit::InsertError;
 
 use crate::{
     NEVER_FAIL, ServeDir,
@@ -20,7 +21,7 @@ use crate::{
     middleware::{IntoMiddleware, Middleware, strip_prefix::StripPrefix},
     request::Request,
     response::{IntoResponse, Response, ResponseFuture},
-    router::url::{NEST_TAIL_PARAM, insert_matched_params},
+    router::url::{FALLBACK_PARAM_WILDCARD, NEST_TAIL_PARAM, insert_matched_params},
     state::{StateMetadata, States},
 };
 
@@ -38,6 +39,7 @@ pub struct Router {
 pub enum Route {
     MethodRoute(MethodRoute),
     Service(Layers),
+    FallBack(Rc<dyn Handler>),
 }
 
 #[derive(Debug, Default)]
@@ -134,7 +136,7 @@ impl Router {
 
         let Ok(matched) = self.matcher.at(path.as_str()) else {
             return match &self.fallback {
-                Some(fallback_handler) => fallback_handler.call(states, req),
+                Some(h) => h.call(states, req),
                 None => Box::pin(ready(StatusCode::NOT_FOUND.into_response())),
             };
         };
@@ -147,11 +149,8 @@ impl Router {
         let method = req.method();
 
         let resp_fut = match route {
-            Route::Service(layers) => Next::new(layers, states).run(req),
-
             Route::MethodRoute(mr) => match mr.map.get(method) {
                 Some(layers) => Next::new(layers, states).run(req),
-
                 None => {
                     if method == Method::HEAD
                         && let Some(layers) = mr.map.get(&Method::GET)
@@ -165,6 +164,8 @@ impl Router {
                     }
                 }
             },
+            Route::Service(layers) => Next::new(layers, states).run(req),
+            Route::FallBack(h) => return h.call(states, req),
         };
 
         Box::pin(resp_fut)
@@ -177,7 +178,43 @@ impl Router {
                 .expect(NEVER_FAIL)
                 .merge(other)
         } else {
-            self.add_route(path, other)
+            // self.add_route(path, other)
+            let new_route_id = self.routes.len();
+            // self.matcher.insert(path, new_route_id).expect(NEVER_FAIL);
+            // self.routes.push(other);
+            // self.id_to_path.insert(new_route_id, path.into());
+
+            // When 2 paths are different but they can be mapped to the same uri,
+            // Conflict happens. For example, /users/{*id} and /users/{uuid} are
+            // 2 different paths, but they both can map to /users/18. matchit can't
+            // decide which is expected, so it throws error.
+            match self.matcher.insert(path, new_route_id) {
+                Ok(()) => {
+                    self.routes.push(other);
+                    self.id_to_path.insert(new_route_id, path.into());
+                }
+                Err(InsertError::Conflict {
+                    with: existing_path,
+                }) => {
+                    let route_id = self.route_id(&existing_path).expect(NEVER_FAIL);
+                    match (&self.routes[route_id], &other) {
+                        // (/{id}, /{*fallback_wildcard} ) -> do nothing, fallback shouldn't replace real route
+                        (_, Route::FallBack(_)) => (),
+                        // (/{*fallback_wildcard}, /{id}) ->  real route replace fallback
+                        (Route::FallBack(_), _) => {
+                            self.matcher.remove(existing_path);
+                            self.matcher
+                                .insert(path, route_id)
+                                // fallback is removed, but /{id} could still conflicts with pre-added /{name}
+                                .unwrap_or_else(|err| panic!("Invlid path `{path}`: `{err}`"));
+                        }
+                        // (/{name}, /{id}) -> both are real routes, can't decide
+                        _ => panic!("Invlid path `{path}`: conflicts with `{existing_path}`"),
+                    }
+                }
+                // panic when other InsertError happens.
+                Err(err) => panic!("Invaid path `{path}`: {err}"),
+            }
         }
         self
     }
@@ -239,13 +276,38 @@ impl Router {
             Route::Service(layers) => {
                 layers.push(Rc::clone(&shared));
             }
+            Route::FallBack(_) => (),
         });
 
         self
     }
 
     pub fn fallback<M>(mut self, handler: impl IntoHandler<M>) -> Self {
-        self.fallback = Some(Rc::new(handler.into_handler()));
+        assert!(self.fallback.is_none(), "A Router can only have 1 feedback");
+
+        let handler: Rc<dyn Handler> = Rc::new(handler.into_handler());
+        self.fallback = Some(Rc::clone(&handler));
+
+        /*
+         * Implicitly add 2 paths:
+         *
+         *  /{*__private__monet_fallback} -> matches /anything and /a/b/c, but not /
+         *  /                             -> matches the /
+         *
+         * However they are not used for global fallback, which is done though [Router::fallback],
+         *
+         * They are used for the nest(), so if the inner Router has registered fallback via
+         *
+         * fallback(), when it is being nested under "/api" for example, the new fallback would be:
+         *
+         *  /api/{*__private__monet_fallback} -> matches /api/anything and /api/a/b/c
+         *  /api                              -> matches the /api
+         *
+         */
+        for path in ["/", FALLBACK_PARAM_WILDCARD] {
+            self = self.at(path, Route::FallBack(Rc::clone(&handler)))
+        }
+
         self
     }
 
@@ -275,6 +337,7 @@ impl Router {
             let mut layers_of_route: Vec<&Layers> = Vec::new();
             match route {
                 Route::Service(layers) => layers_of_route.push(layers),
+                Route::FallBack(handler) => check_handler(&mut problems, handler),
                 Route::MethodRoute(mr) => {
                     if let Some(fallback) = &mr.method_fallback {
                         check_handler(&mut problems, fallback);
@@ -392,26 +455,34 @@ impl Route {
     }
 
     pub fn merge(&mut self, other: Route) {
-        if let &mut Route::MethodRoute(ref mut this) = self
-            && let Route::MethodRoute(ref other) = other
-        {
-            match (&this.method_fallback, &other.method_fallback) {
-                (Some(_), Some(_)) => {
-                    panic!("Cannot merge two `Route`s of same path that both have a fallback")
-                }
-                (None, None) => (),
-                (Some(f), None) | (None, Some(f)) => this.method_fallback = Some(Rc::clone(f)),
+        match (&self, &other) {
+            (Route::FallBack(_), Route::FallBack(_)) => {
+                panic!("Cannot merge two Routers that both have fallbacks")
             }
-            other.map.iter().for_each(|(method, chain)| {
-                match this.map.entry(method.clone()) {
-                    Entry::Vacant(e) => e.insert(chain.clone()),
-                    Entry::Occupied(_) => {
-                        panic!(
-                            "Overlapping route. Cannot add two handlers that both handle `{method}`"
-                        )
+            (Route::FallBack(_), _) => *self = other,
+            _ => {
+                if let &mut Route::MethodRoute(ref mut this) = self
+                    && let Route::MethodRoute(ref other) = other
+                {
+                    match (&this.method_fallback, &other.method_fallback) {
+                        (Some(_), Some(_)) => {
+                            panic!("Cannot merge two Routes on same path that both have a fallback")
+                        }
+                        (None, None) => (),
+                        (Some(f), None) | (None, Some(f)) => {
+                            this.method_fallback = Some(Rc::clone(f))
+                        }
                     }
-                };
-            });
+                    other.map.iter().for_each(|(method, chain)| {
+                        match this.map.entry(method.clone()) {
+                            Entry::Vacant(e) => e.insert(chain.clone()),
+                            Entry::Occupied(_) => {
+                                panic!("Cannot add two handlers that both handle `{method}`")
+                            }
+                        };
+                    });
+                }
+            }
         }
     }
 
