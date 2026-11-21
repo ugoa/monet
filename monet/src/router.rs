@@ -180,13 +180,6 @@ impl Router {
         self
     }
 
-    fn route_id(&self, path: &str) -> Option<RouteId> {
-        self.id_to_path
-            .iter()
-            .find(|&(_, v)| **v == *path)
-            .map(|(id, _)| *id)
-    }
-
     pub fn merge(mut self, other: Self) -> Self {
         match (&self.fallback, &other.fallback) {
             (Some(f), None) | (None, Some(f)) => self.fallback = Some(Rc::clone(f)),
@@ -313,6 +306,13 @@ impl Router {
         self.matcher.insert(path, new_route_id).expect(NEVER_FAIL);
         self.routes.push(route);
         self.id_to_path.insert(new_route_id, path.into());
+    }
+
+    fn route_id(&self, path: &str) -> Option<RouteId> {
+        self.id_to_path
+            .iter()
+            .find(|&(_, v)| **v == *path)
+            .map(|(id, _)| *id)
     }
 }
 
