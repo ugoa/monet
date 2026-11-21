@@ -43,7 +43,7 @@ pub enum Route {
 #[derive(Debug, Default)]
 pub struct MethodRoute {
     pub map: HashMap<Method, Layers>,
-    pub fallback: Option<Rc<dyn Handler>>,
+    pub method_fallback: Option<Rc<dyn Handler>>,
 }
 
 #[derive(Debug)]
@@ -158,7 +158,7 @@ impl Router {
                     {
                         Next::new(layers, states).run(req)
                     } else {
-                        return match &mr.fallback {
+                        return match &mr.method_fallback {
                             Some(fallback) => fallback.call(states, req),
                             None => Box::pin(ready(StatusCode::METHOD_NOT_ALLOWED.into_response())),
                         };
@@ -171,15 +171,22 @@ impl Router {
     }
 
     pub fn at(mut self, path: &str, other: Route) -> Self {
-        if let Some((route_id, _)) = self.id_to_path.iter().find(|&(_, v)| **v == *path) {
+        if let Some(route_id) = self.route_id(path) {
             self.routes
-                .get_mut(*route_id)
+                .get_mut(route_id)
                 .expect("To never fail when Router::add_route() done correctly")
                 .merge(other)
         } else {
             self.add_route(path, other)
         }
         self
+    }
+
+    fn route_id(&self, path: &str) -> Option<RouteId> {
+        self.id_to_path
+            .iter()
+            .find(|&(_, v)| **v == *path)
+            .map(|(id, _)| *id)
     }
 
     pub fn merge(mut self, other: Self) -> Self {
@@ -215,14 +222,6 @@ impl Router {
 
             let new_path = concat_path(prefix, inner_path);
             self = self.at(&new_path, route);
-
-            match (&self.fallback, &other.fallback) {
-                (Some(f), None) | (None, Some(f)) => self.fallback = Some(Rc::clone(f)),
-                (None, None) => (),
-                (Some(_), Some(_)) => {
-                    panic!("Cannot merge two `Router`s that both have a fallback")
-                }
-            }
         }
 
         self
@@ -257,58 +256,58 @@ impl Router {
         self
     }
 
-    pub fn validate(&self, states: &States) -> Result<(), String> {
-        let problems = self.missing(states);
-        if problems.is_empty() {
-            Ok(())
-        } else {
-            Err(report_missing(problems, states))
-        }
-    }
+    // pub fn validate(&self, states: &States) -> Result<(), String> {
+    //     let problems = self.missing(states);
+    //     if problems.is_empty() {
+    //         Ok(())
+    //     } else {
+    //         Err(report_missing(problems, states))
+    //     }
+    // }
 
-    pub(crate) fn missing(&self, states: &States) -> Vec<(String, &'static str)> {
-        let mut problems: Vec<(String, &'static str)> = Vec::new();
-
-        let check_handler = |problems: &mut Vec<(String, &'static str)>,
-                             handler: &Rc<dyn Handler>| {
-            let mut needs = Vec::new();
-            handler.need(&mut needs);
-            record(problems, states, "handler", handler.name(), needs);
-        };
-
-        if let Some(fallback) = &self.fallback {
-            check_handler(&mut problems, fallback);
-        }
-        for route in &self.routes {
-            let mut layers_of_route: Vec<&Layers> = Vec::new();
-            match route {
-                Route::Service(layers) => layers_of_route.push(layers),
-                Route::MethodRoute(mr) => {
-                    if let Some(fallback) = &mr.fallback {
-                        check_handler(&mut problems, fallback);
-                    }
-                    layers_of_route.extend(mr.map.values());
-                }
-            }
-            for layers in layers_of_route {
-                let shared = layers.0.borrow();
-                check_handler(&mut problems, &shared.handler);
-                for middleware in &shared.middlewares {
-                    let mut needs = Vec::new();
-                    middleware.need(&mut needs);
-                    record(
-                        &mut problems,
-                        states,
-                        "middleware",
-                        middleware.name(),
-                        needs,
-                    );
-                }
-            }
-        }
-
-        problems
-    }
+    // pub(crate) fn missing(&self, states: &States) -> Vec<(String, &'static str)> {
+    //     let mut problems: Vec<(String, &'static str)> = Vec::new();
+    //
+    //     let check_handler = |problems: &mut Vec<(String, &'static str)>,
+    //                          handler: &Rc<dyn Handler>| {
+    //         let mut needs = Vec::new();
+    //         handler.need(&mut needs);
+    //         record(problems, states, "handler", handler.name(), needs);
+    //     };
+    //
+    //     if let Some(fallback) = &self.fallback {
+    //         check_handler(&mut problems, fallback);
+    //     }
+    //     for route in &self.routes {
+    //         let mut layers_of_route: Vec<&Layers> = Vec::new();
+    //         match route {
+    //             Route::Service(layers) => layers_of_route.push(layers),
+    //             Route::MethodRoute(mr) => {
+    //                 if let Some(fallback) = &mr.method_fallback {
+    //                     check_handler(&mut problems, fallback);
+    //                 }
+    //                 layers_of_route.extend(mr.map.values());
+    //             }
+    //         }
+    //         for layers in layers_of_route {
+    //             let shared = layers.0.borrow();
+    //             check_handler(&mut problems, &shared.handler);
+    //             for middleware in &shared.middlewares {
+    //                 let mut needs = Vec::new();
+    //                 middleware.need(&mut needs);
+    //                 record(
+    //                     &mut problems,
+    //                     states,
+    //                     "middleware",
+    //                     middleware.name(),
+    //                     needs,
+    //                 );
+    //             }
+    //         }
+    //     }
+    //
+    //     problems
+    // }
 
     fn add_route(&mut self, path: &str, route: Route) {
         let new_route_id = self.routes.len();
@@ -396,8 +395,8 @@ impl Route {
         if let &mut Route::MethodRoute(ref mut this) = self
             && let Route::MethodRoute(ref other) = other
         {
-            match (&this.fallback, &other.fallback) {
-                (Some(f), None) | (None, Some(f)) => this.fallback = Some(Rc::clone(f)),
+            match (&this.method_fallback, &other.method_fallback) {
+                (Some(f), None) | (None, Some(f)) => this.method_fallback = Some(Rc::clone(f)),
                 (Some(_), Some(_)) => {
                     panic!("Cannot merge two `Route`s of same path that both have a fallback")
                 }
@@ -425,7 +424,7 @@ impl Route {
 
     pub fn fallback<M>(mut self, handler: impl IntoHandler<M>) -> Self {
         if let Route::MethodRoute(ref mut mr) = self {
-            mr.fallback = Some(Rc::new(handler.into_handler()));
+            mr.method_fallback = Some(Rc::new(handler.into_handler()));
         }
         self
     }
@@ -437,7 +436,7 @@ impl MethodRoute {
     }
 
     pub fn fallback<M>(&mut self, handler: impl IntoHandler<M>) {
-        self.fallback = Some(Rc::new(handler.into_handler()));
+        self.method_fallback = Some(Rc::new(handler.into_handler()));
     }
 
     fn register(&mut self, handler: impl Handler, method: Method) {

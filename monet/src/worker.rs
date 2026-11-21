@@ -229,10 +229,10 @@ pub fn run<R>(
         let (worker, queue) = Worker::new();
         let states = states.add(worker);
 
-        let problems = router.missing(&states);
-        if !problems.is_empty() {
-            panic!("{}", report_missing(problems, &states));
-        }
+        // let problems = router.missing(&states);
+        // if !problems.is_empty() {
+        //     panic!("{}", report_missing(problems, &states));
+        // }
 
         queue.set_states(&states);
 
