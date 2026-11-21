@@ -13,16 +13,16 @@ fn merge_test1() {
 #[test]
 #[should_panic(expected = "Cannot merge two `Route`s of same path that both have a fallback")]
 fn merge_test2() {
-    let app3 = Router::new().at("/hello", get(hello).any(no_support));
-    let app4 = Router::new().at("/hello", post(hi).any(no_support));
+    let app3 = Router::new().at("/hello", get(hello).fallback(no_support));
+    let app4 = Router::new().at("/hello", post(hi).fallback(no_support));
     app3.merge(app4);
 }
 
 #[test]
 #[should_panic(expected = "Cannot merge two `Router`s that both have a fallback")]
 fn merge_test3() {
-    let app1 = Router::new().at("/hello", get(hello)).catch(notfound);
-    let app2 = Router::new().at("/hi", get(hi)).catch(notfound);
+    let app1 = Router::new().at("/hello", get(hello)).fallback(notfound);
+    let app2 = Router::new().at("/hi", get(hi)).fallback(notfound);
     app1.merge(app2);
 }
 
@@ -56,7 +56,7 @@ async fn middleware_api(req: Request, next: Next<'_>) -> Response {
 
 #[test]
 fn nest_route_ok() {
-    let app1 = Router::new().at("/world", get(hello)).catch(notfound);
+    let app1 = Router::new().at("/world", get(hello)).fallback(notfound);
     Router::new().nest("/hello", app1);
 }
 
@@ -259,7 +259,7 @@ mod states {
         let router = Router::new()
             .at("/banner", get(banner))
             .nest("/auth", auth_router())
-            .catch(fallback)
+            .fallback(fallback)
             .wrap(AuditMw)
             .wrap(count_visits);
 
@@ -531,5 +531,81 @@ mod path_errors {
     fn path_params_missing_outside_the_router_is_a_server_error() {
         let resp = crate::runtime::block_on(user(request("/users/7")));
         assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    }
+}
+
+mod fallbacks {
+    use bytes::Bytes;
+    use http::{HeaderMap, Method, StatusCode, Version};
+    use http_body_util::{BodyExt, Full};
+
+    use crate::{
+        Request, Router, States,
+        body::Body,
+        get,
+        request::{Extensions, Parts},
+        router::{fallback, post},
+    };
+
+    async fn page(_req: Request) -> &'static str {
+        "page"
+    }
+
+    async fn api_fallback(req: Request) -> String {
+        format!("api fallback for {}", req.uri().path())
+    }
+
+    fn request(method: Method, uri: &str) -> Request {
+        Request {
+            body: Body::new(Full::new(Bytes::new())),
+            head: Parts {
+                method,
+                uri: uri.parse().unwrap(),
+                version: Version::HTTP_11,
+                headers: HeaderMap::new(),
+            },
+            extensions: Extensions::default(),
+        }
+    }
+
+    fn send(router: &Router, method: Method, uri: &str) -> (StatusCode, String) {
+        crate::runtime::block_on(async {
+            let resp = router.dispatch(&States::new(), request(method, uri)).await;
+            let status = resp.status();
+            let body = resp.into_body().collect().await.unwrap().to_bytes();
+            (status, String::from_utf8(body.to_vec()).unwrap())
+        })
+    }
+
+    #[test]
+    fn an_unmatched_path_gets_a_404_without_a_fallback() {
+        let router = Router::new().at("/page", get(page));
+        assert_eq!(
+            send(&router, Method::GET, "/nowhere").0,
+            StatusCode::NOT_FOUND
+        );
+    }
+
+    #[test]
+    fn an_unhandled_method_gets_a_405_without_a_fallback() {
+        let router = Router::new().at("/page", get(page)).at("/form", post(page));
+        assert_eq!(
+            send(&router, Method::DELETE, "/page").0,
+            StatusCode::METHOD_NOT_ALLOWED
+        );
+        assert_eq!(
+            send(&router, Method::GET, "/form").0,
+            StatusCode::METHOD_NOT_ALLOWED
+        );
+        assert_eq!(send(&router, Method::HEAD, "/page").0, StatusCode::OK);
+    }
+
+    #[test]
+    fn a_route_fallback_handles_every_method_that_the_route_does_not() {
+        let router = Router::new()
+            .at("/page", get(page).fallback(api_fallback))
+            .at("/any", fallback(page));
+        assert_eq!(send(&router, Method::PUT, "/page").0, StatusCode::OK);
+        assert_eq!(send(&router, Method::PUT, "/any").1, "page");
     }
 }

@@ -48,7 +48,7 @@ curl 0.0.0.0:9527/item
 curl -X POST 0.0.0.0:9527/item
 curl -X DELETE 0.0.0.0:9527/item
 curl -X PATCH 0.0.0.0:9527/item       # added by a second `.at("/item", ..)`
-curl -X PUT 0.0.0.0:9527/item         # 405, from `.any(..)`
+curl -X PUT 0.0.0.0:9527/item         # 405, from the route's `.fallback(..)`
 curl -X POST 0.0.0.0:9527/anything
 
 curl 0.0.0.0:9527/public/hello
@@ -62,7 +62,7 @@ curl 0.0.0.0:9527/api/v2/proxy/users/7/posts
 
 curl 0.0.0.0:9527/assets/hello.html
 
-curl 0.0.0.0:9527/nowhere             # 404, from `.catch(..)`
+curl 0.0.0.0:9527/nowhere             # 404, from the router's `.fallback(..)`
 ```
 
 ## graceful-shutdown

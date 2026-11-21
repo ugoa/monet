@@ -6,19 +6,20 @@ use core::panic;
 use std::{
     cell::RefCell,
     collections::{HashMap, hash_map::Entry},
+    future::ready,
     path::Path,
     rc::Rc,
     sync::Arc,
 };
 
-use http::Method;
+use http::{Method, StatusCode};
 
 use crate::{
     NEVER_FAIL, ServeDir,
     handler::{Handler, IntoHandler},
     middleware::{IntoMiddleware, Middleware, strip_prefix::StripPrefix},
     request::Request,
-    response::{Response, ResponseFuture},
+    response::{IntoResponse, Response, ResponseFuture},
     router::url::{NEST_TAIL_PARAM, insert_matched_params},
     state::{StateMetadata, States},
 };
@@ -110,7 +111,7 @@ pub fn options<M>(handler: impl IntoHandler<M>) -> Route {
     on(handler, Method::OPTIONS)
 }
 
-pub fn any<M>(handler: impl IntoHandler<M>) -> Route {
+pub fn fallback<M>(handler: impl IntoHandler<M>) -> Route {
     let mut mr = MethodRoute::new();
     mr.fallback(handler);
     Route::MethodRoute(mr)
@@ -132,10 +133,10 @@ impl Router {
         let path = req.uri().path().to_string();
 
         let Ok(matched) = self.matcher.at(path.as_str()) else {
-            match &self.fallback {
-                Some(fallback_handler) => return fallback_handler.call(states, req),
-                None => panic!("Path {} not found", path),
-            }
+            return match &self.fallback {
+                Some(fallback_handler) => fallback_handler.call(states, req),
+                None => Box::pin(ready(StatusCode::NOT_FOUND.into_response())),
+            };
         };
         let route_id: RouteId = *matched.value;
 
@@ -157,10 +158,10 @@ impl Router {
                     {
                         Next::new(layers, states).run(req)
                     } else {
-                        match &mr.fallback {
-                            Some(handler) => return handler.call(states, req),
-                            None => panic!("No handler for `{}` at Path `{}`", method, path),
-                        }
+                        return match &mr.fallback {
+                            Some(fallback) => fallback.call(states, req),
+                            None => Box::pin(ready(StatusCode::METHOD_NOT_ALLOWED.into_response())),
+                        };
                     }
                 }
             },
@@ -243,7 +244,7 @@ impl Router {
         self
     }
 
-    pub fn catch<M>(mut self, handler: impl IntoHandler<M>) -> Self {
+    pub fn fallback<M>(mut self, handler: impl IntoHandler<M>) -> Self {
         self.fallback = Some(Rc::new(handler.into_handler()));
         self
     }
@@ -414,7 +415,7 @@ impl Route {
         self
     }
 
-    pub fn any<M>(mut self, handler: impl IntoHandler<M>) -> Self {
+    pub fn fallback<M>(mut self, handler: impl IntoHandler<M>) -> Self {
         if let Route::MethodRoute(ref mut mr) = self {
             mr.fallback = Some(Rc::new(handler.into_handler()));
         }

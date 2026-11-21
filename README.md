@@ -166,14 +166,16 @@ started through `monet::rt`, such as `tokio::spawn`, are not part of a graceful 
 ### Routing
 
 - `Router::new().at(path, route)` adds a route. A route is built from `get`, `post`, `put`, `patch`,
-  `delete`, `head`, `options`, `trace` and `connect`, chained as `get(a).post(b)`. `any` handles
-  every other method.
+  `delete`, `head`, `options`, `trace` and `connect`, chained as `get(a).post(b)`.
+  `get(a).fallback(b)` handles every other method with `b`; without a fallback, the route answers
+  405. `fallback(handler)` on its own handles every method.
 - Paths support named parameters, such as `/users/{id}`, and catch-all wildcards, such as
   `/files/{*rest}`.
 - `nest(prefix, router)` mounts a sub-router, and `merge(router)` combines two routers.
 - `serve_dir(path, dir)` serves static files. It detects MIME types, serves `index.html` for
   directories, and supports `Last-Modified` and conditional requests.
-- `catch(handler)` handles every path that no route matches.
+- `Router::fallback(handler)` handles every path that no route matches; without one, the router
+  answers 404.
 
 ### Handlers
 
@@ -214,9 +216,7 @@ request, such as the authenticated user: `req.insert_ext(user)` and `req.ext::<U
 ## Status
 
 monet is at an early stage, and its API is still changing. It does not yet support HTTP/2, HTTP/3,
-TLS or range requests. A request to a path with no matching route, or with a method that the route
-does not handle, currently closes the connection instead of returning a 404 or a 405. To avoid
-this, add a `catch` handler to the router, or an `any` handler to the route.
+TLS or range requests.
 
 ## License
 

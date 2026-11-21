@@ -1,7 +1,7 @@
 use http::StatusCode;
 use monet::{
     Error, Path, Request, Router, get, post,
-    router::{any, patch},
+    router::{fallback, patch},
 };
 use serde::Deserialize;
 
@@ -104,10 +104,10 @@ fn main() {
                 get(read)
                     .post(create)
                     .delete(remove)
-                    .any(method_not_allowed),
+                    .fallback(method_not_allowed),
             )
             .at("/item", patch(update))
-            .at("/anything", any(anything))
+            .at("/anything", fallback(anything))
             .nest("/public", public())
             .nest("/users/{user_id}", posts())
             .merge(users())
@@ -118,7 +118,7 @@ fn main() {
                 Router::new().at("/proxy/{*rest}", get(proxy)),
             )
             .serve_dir("/assets", assets)
-            .catch(not_found)
+            .fallback(not_found)
     })
     .bind("0.0.0.0:9527")
     .run();
