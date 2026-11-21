@@ -1,31 +1,9 @@
-//! curl 0.0.0.0:9527/item
-//! curl -X POST 0.0.0.0:9527/item
-//! curl -X DELETE 0.0.0.0:9527/item
-//! curl -X PATCH 0.0.0.0:9527/item       # added by a second `.at("/item", ..)`
-//! curl -X PUT 0.0.0.0:9527/item         # 405, from `.any(..)`
-//! curl -X POST 0.0.0.0:9527/anything
-//!
-//! curl 0.0.0.0:9527/public/hello
-//! curl 0.0.0.0:9527/users/35/posts/7
-//!
-//! curl 0.0.0.0:9527/users
-//! curl -X POST 0.0.0.0:9527/users
-//!
-//! curl 0.0.0.0:9527/files/docs/2024/report.pdf
-//! curl 0.0.0.0:9527/api/v2/proxy/users/7/posts
-//!
-//! curl 0.0.0.0:9527/assets/hello.html
-//!
-//! curl 0.0.0.0:9527/nowhere             # 404, from `.catch(..)`
-
 use http::StatusCode;
 use monet::{
     Error, Path, Request, Router, get, post,
     router::{any, patch},
 };
 use serde::Deserialize;
-
-// ---- methods and fallbacks ----
 
 async fn read(_req: Request) -> &'static str {
     "read"
@@ -56,8 +34,6 @@ async fn not_found(req: Request) -> (StatusCode, String) {
     (StatusCode::NOT_FOUND, format!("no route for {}", req.uri()))
 }
 
-// ---- nest ----
-
 async fn hello(_req: Request) -> &'static str {
     "hello from /public/hello"
 }
@@ -81,8 +57,6 @@ fn posts() -> Router {
     Router::new().at("/posts/{post_id}", get(post_of_user))
 }
 
-// ---- merge ----
-
 async fn list_users(_req: Request) -> &'static str {
     "all users"
 }
@@ -98,8 +72,6 @@ fn users() -> Router {
 fn admin() -> Router {
     Router::new().at("/users", post(create_user))
 }
-
-// ---- wildcards ----
 
 #[derive(Deserialize)]
 struct File {

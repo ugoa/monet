@@ -1,5 +1,3 @@
-//! Middlewares: steps that run around a route's handler.
-
 pub mod catch_panic;
 pub mod strip_prefix;
 
@@ -12,7 +10,6 @@ use crate::{
     state::{StateMetadata, States},
 };
 
-/// Runs around a handler, and can change the request or the response.
 pub trait Middleware: 'static {
     #[must_use]
     fn transform<'a>(
@@ -22,10 +19,6 @@ pub trait Middleware: 'static {
         next: Next<'a>,
     ) -> ResponseFuture<'a>;
 
-    /// Declares the states this middleware looks up, so missing ones are reported at startup.
-    ///
-    /// `async fn` middlewares do this automatically. Implement it for a type that calls
-    /// [`States::expect`] or [`States::get`].
     fn need(&self, _out: &mut Vec<StateMetadata>) {}
 
     fn name(&self) -> &str {
@@ -39,30 +32,13 @@ impl std::fmt::Debug for dyn Middleware {
     }
 }
 
-// ---------------------------------------------------------------------------------------
-// Closure / `async fn` support.
-//
-// A middleware takes the request first, `next` second, and then any number of states (up to
-// 16), each as `&T`, in whatever order you like:
-//
-//     async fn m(req: Request, next: Next<'_>) -> ..
-//     async fn n(req: Request, next: Next<'_>, visits: &Visits) -> ..
-//
-// As for handlers, registration goes through `IntoMiddleware<M>`, where the inferred marker `M`
-// tells the impls apart. See the `handler` module.
-// ---------------------------------------------------------------------------------------
-
-/// Marker: a type that implements [`Middleware`] itself.
 #[doc(hidden)]
 pub struct Custom;
-/// Marker: `async fn(Request, Next)`.
 #[doc(hidden)]
 pub struct Plain;
-/// Marker: `async fn(Request, Next, &A, ..)` with the states `T = (A, ..)`.
 #[doc(hidden)]
 pub struct WithStates<T>(PhantomData<fn() -> T>);
 
-/// Anything that can be registered as a middleware.
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
     message = "`{Self}` can't be used as a middleware",
@@ -87,7 +63,6 @@ impl<M: Middleware> IntoMiddleware<Custom> for M {
     }
 }
 
-/// Adapter for `AsyncFn(Request, Next)` middlewares.
 #[doc(hidden)]
 pub struct PlainFn<F>(F);
 
@@ -122,12 +97,9 @@ where
     }
 }
 
-/// Adapter for `AsyncFn(Request, Next, &A, ..)` middlewares.
 #[doc(hidden)]
 pub struct WithStatesFn<F, T>(F, PhantomData<fn() -> T>);
 
-/// Implements [`IntoMiddleware`] for middlewares that take the states `S1, ..`. One adapter type
-/// serves every arity; the state tuple tells the impls apart.
 macro_rules! state_forms {
     ($($s:ident),+) => {
         impl<F, Resp, $($s),+> Middleware for WithStatesFn<F, ($($s,)+)>

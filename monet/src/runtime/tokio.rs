@@ -11,7 +11,6 @@ pub fn block_on<F: Future>(future: F) -> F::Output {
         .block_on(future)
 }
 
-/// Registers an accepted connection with this worker's runtime.
 pub fn connection(stream: std::net::TcpStream) -> io::Result<TokioIo<TcpStream>> {
     stream.set_nonblocking(true)?;
     TcpStream::from_std(stream).map(TokioIo::new)

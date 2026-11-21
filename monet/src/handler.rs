@@ -8,14 +8,9 @@ use crate::{
     state::{StateMetadata, States},
 };
 
-/// Handles a request. `async fn`s become handlers automatically; implement this for a custom type.
 pub trait Handler: 'static {
     fn call<'a>(&'a self, states: &'a States, req: Request) -> ResponseFuture<'a>;
 
-    /// Declares the states this handler looks up, so missing ones are reported at startup.
-    ///
-    /// `async fn` handlers do this automatically. Implement it for a type that calls
-    /// [`States::expect`] or [`States::get`].
     fn need(&self, _out: &mut Vec<StateMetadata>) {}
 
     fn name(&self) -> &str {
@@ -29,37 +24,13 @@ impl std::fmt::Debug for dyn Handler {
     }
 }
 
-// ---------------------------------------------------------------------------------------
-// Closure / `async fn` support.
-//
-// A handler takes the request first, and then any number of states (up to 16), each as `&T`, in
-// whatever order you like:
-//
-//     async fn a(req: Request) -> ..                                   // the request only
-//     async fn b(req: Request, auth: &Auth) -> ..                      // one state
-//     async fn c(req: Request, cfg: &Config, visits: &Visits) -> ..    // several states
-//
-// A state is found by its type in the worker's `States`, so the order of the states in a
-// signature does not matter. The router knows which states each handler needs, so the server can
-// check them all at startup.
-//
-// These forms can't all be blanket-implemented for `Handler` directly (the impls would overlap),
-// so registration goes through `IntoHandler<M>`, where the marker `M` tells the impls apart. `M`
-// is always inferred; users never name it, so all of this machinery is `#[doc(hidden)]` and not
-// re-exported from the crate root.
-// ---------------------------------------------------------------------------------------
-
-/// Marker: a type that implements [`Handler`] itself.
 #[doc(hidden)]
 pub struct Custom;
-/// Marker: `async fn(Request)`.
 #[doc(hidden)]
 pub struct RequestOnly;
-/// Marker: `async fn(Request, &A, ..)` with the states `T = (A, ..)`.
 #[doc(hidden)]
 pub struct WithStates<T>(PhantomData<fn() -> T>);
 
-/// Anything that can be registered as a route's handler.
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
     message = "`{Self}` can't be used as a handler",
@@ -83,7 +54,6 @@ impl<H: Handler> IntoHandler<Custom> for H {
     }
 }
 
-/// Adapter for `AsyncFn(Request)` handlers.
 #[doc(hidden)]
 pub struct RequestOnlyFn<F>(F);
 
@@ -113,12 +83,9 @@ where
     }
 }
 
-/// Adapter for `AsyncFn(Request, &A, ..)` handlers.
 #[doc(hidden)]
 pub struct WithStatesFn<F, T>(F, PhantomData<fn() -> T>);
 
-/// Implements [`IntoHandler`] for handlers that take the states `S1, ..`. One adapter type serves
-/// every arity; the state tuple tells the impls apart.
 macro_rules! state_forms {
     ($($s:ident),+) => {
         impl<F, Resp, $($s),+> Handler for WithStatesFn<F, ($($s,)+)>

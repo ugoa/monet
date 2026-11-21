@@ -1,6 +1,3 @@
-//! A worker: the thread that serves connections and runs background jobs, with the states that
-//! they borrow.
-
 use std::{
     any::TypeId,
     cell::RefCell,
@@ -34,17 +31,12 @@ use crate::{
     state::{StateMetadata, States},
 };
 
-/// A running job. It may borrow the worker's states.
 pub(crate) type JobFut<'a> = Pin<Box<dyn Future<Output = ()> + 'a>>;
 
-/// A queued job. The worker loop calls it with the worker's states.
 type Job = Box<dyn for<'a> FnOnce(&'a States) -> JobFut<'a>>;
 
-/// The worker that runs the current request or job. Every worker has one as a state, so handlers,
-/// middlewares and jobs can ask for `&Worker` and spawn background jobs on it.
 pub struct Worker(Rc<Queue>);
 
-/// The jobs spawned on a worker and not yet started, shared by its `Worker` and its loop.
 #[derive(Default)]
 pub(crate) struct Queue {
     jobs: RefCell<Vec<Job>>,
@@ -58,25 +50,9 @@ impl Worker {
         (Self(Rc::clone(&queue)), queue)
     }
 
-    /// Runs a background job on this worker.
-    ///
-    /// A job is a future, or an async closure that borrows up to 16 of the worker's states. It runs
-    /// on this worker's thread, so it needn't be `Send`. A job that panics is logged and dropped.
-    ///
-    /// ```ignore
-    /// async fn refresh(_req: Request, worker: &Worker) -> &'static str {
-    ///     worker.spawn(async |db: &Db, cache: &Cache| cache.reload(db).await);
-    ///     "refreshing\n"
-    /// }
-    /// ```
-    ///
-    /// # Panics
-    ///
-    /// If the worker lacks one of the job's states.
     pub fn spawn<M>(&self, job_init: impl IntoJob<M>) {
         let PendingJob { run: job, needs } = job_init.into_job();
 
-        // Checked here, so that a missing state panics in the caller, not in the worker loop.
         let provided = self.0.states.borrow();
         let missing: Vec<&str> = needs
             .iter()
@@ -103,7 +79,6 @@ impl Worker {
 }
 
 impl Queue {
-    /// Records the worker's state types, which `spawn` checks.
     pub(crate) fn set_states(&self, states: &States) {
         *self.states.borrow_mut() = states.provided();
     }
@@ -112,22 +87,18 @@ impl Queue {
         self.jobs.borrow().is_empty()
     }
 
-    /// Starts the queued jobs, stores the loop's waker, and polls the running jobs. Ready when a
-    /// job finishes.
     pub(crate) fn poll<'a>(
         &self,
         cx: &mut Context<'_>,
         states: &'a States,
         jobs: &mut FutureGroup<JobFut<'a>>,
     ) -> Poll<()> {
-        // Remember the waker first: a job that queues another job while it runs must wake the loop.
         *self.waker.borrow_mut() = Some(cx.waker().clone());
 
         let queued = std::mem::take(&mut *self.jobs.borrow_mut());
         for make in queued {
             let job = make(states);
             jobs.insert(Box::pin(async move {
-                // A panic in a job must not take down the worker, like a panic in a request.
                 if AssertUnwindSafe(job).catch_unwind().await.is_err() {
                     tracing::error!("a background job panicked");
                 }
@@ -144,24 +115,19 @@ impl Queue {
     }
 }
 
-/// A queued job and the states it needs.
 #[doc(hidden)]
 pub struct PendingJob {
     run: Job,
     needs: Vec<StateMetadata>,
 }
 
-/// Marker: `async { .. }`.
 #[doc(hidden)]
 pub struct FutureJob;
-/// Marker: `async || { .. }`.
 #[doc(hidden)]
 pub struct NoStatesJob;
-/// Marker: `async |a: &A, ..| { .. }` with the states `T = (A, ..)`.
 #[doc(hidden)]
 pub struct StatesJob<T>(PhantomData<fn() -> T>);
 
-/// Anything that can run as a background job. See [`Worker::spawn`].
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
     message = "`{Self}` can't be used as a background job",
@@ -198,7 +164,6 @@ where
     }
 }
 
-/// Implements [`IntoJob`] for async closures that take the states `A, ..`.
 macro_rules! job_forms {
     ($($a:ident),+) => {
         impl<F, $($a),+> IntoJob<StatesJob<($($a,)+)>> for F
@@ -248,8 +213,6 @@ enum Event {
     DeadlinePassed,
 }
 
-/// Builds a worker's app with `init` and serves the connections from `inbox` until the server
-/// stops. Sends on `ready` once the worker's startup checks pass.
 pub fn run<R>(
     init: impl Future<Output = R>,
     mut inbox: acceptor::Inbox,
@@ -259,7 +222,6 @@ pub fn run<R>(
     R: IntoApp,
 {
     let app = async {
-        // Runs inside the worker's runtime so per-core resources can be created here.
         let (router, mut states) = init.await.into_app();
         if !states.contains::<ShutdownHandle>() {
             states = states.add(ShutdownHandle(Arc::clone(&shutdown.control)));
@@ -267,15 +229,11 @@ pub fn run<R>(
         let (worker, queue) = Worker::new();
         let states = states.add(worker);
 
-        // Fail before serving, with a list of everything that the handlers and middlewares need
-        // but the states lack.
         let problems = router.missing(&states);
         if !problems.is_empty() {
             panic!("{}", report_missing(problems, &states));
         }
 
-        // Owned by the worker for its whole life. Requests and background jobs both borrow them.
-        // The groups below are declared after them, so they are dropped before them.
         queue.set_states(&states);
 
         let mut jobs: FutureGroup<JobFut<'_>> = FutureGroup::new();
@@ -287,13 +245,7 @@ pub fn run<R>(
         let mut deadline: Option<Pin<Box<dyn Future<Output = ()>>>> = None;
         let mut forced = pin!(shutdown.control.forced.wait());
 
-        // Tell the acceptor that this worker is ready. A worker that fails the checks above panics
-        // before it gets here, and its sender is dropped without sending anything.
         let _ = ready.send(());
-        // Drop the sender now rather than at the end of the serving loop. If one worker fails to
-        // start while this one keeps its sender, the channel never disconnects. The acceptor would
-        // then wait forever for the missing worker, and this worker would wait forever for
-        // connections.
         drop(ready);
 
         loop {
@@ -303,7 +255,6 @@ pub fn run<R>(
             }
 
             let accept_fut = async {
-                // A closed inbox would yield `None` again at once.
                 if draining {
                     return pending().await;
                 }
@@ -431,7 +382,6 @@ mod tests {
     struct Counter(Cell<u32>);
     struct Label(&'static str);
 
-    /// Adds a `Worker` to `states`, as the server does.
     fn worker_with(states: States) -> (States, Rc<Queue>) {
         let (worker, queue) = Worker::new();
         let states = states.add(worker);
@@ -447,7 +397,7 @@ mod tests {
             let who = String::from("alice");
 
             worker.spawn(async move |counter: &Counter, worker: &Worker| {
-                assert_eq!(who, "alice"); // the job owns what it captured
+                assert_eq!(who, "alice");
                 counter.0.set(counter.0.get() + 1);
 
                 worker.spawn(async |counter: &Counter| counter.0.set(counter.0.get() + 10));
@@ -468,7 +418,6 @@ mod tests {
                 worker_with(States::new().add(Counter(Cell::new(0))).add(Label("monet")));
             let worker = states.expect::<Worker>();
 
-            // Two jobs, each for a different state of the same worker.
             worker.spawn(async |label: &Label| assert_eq!(label.0, "monet"));
             worker.spawn(async |counter: &Counter| counter.0.set(5));
 
@@ -495,7 +444,6 @@ mod tests {
         let waker = Waker::from(Arc::clone(&wakes));
         let mut jobs = FutureGroup::new();
 
-        // No job yet: pending, and the loop's waker is remembered.
         let polled = queue.poll(&mut Context::from_waker(&waker), &states, &mut jobs);
         assert!(polled.is_pending());
         assert_eq!(wakes.0.load(SeqCst), 0);
@@ -567,10 +515,9 @@ mod tests {
             );
             let worker = states.expect::<Worker>();
 
-            worker.spawn(async {}); // a plain future
-            worker.spawn(async || {}); // a closure without states
-            worker.spawn(async |c: &Counter| c.0.set(c.0.get() + 1)); // one state
-            // Two jobs that both wait while they hold `Label`, so they overlap on it.
+            worker.spawn(async {});
+            worker.spawn(async || {});
+            worker.spawn(async |c: &Counter| c.0.set(c.0.get() + 1));
             worker.spawn(async |c: &Counter, l: &Label| {
                 crate::rt::time::sleep(std::time::Duration::from_millis(2)).await;
                 c.0.set(c.0.get() + l.0.len() as u32);
@@ -579,23 +526,20 @@ mod tests {
                 crate::rt::time::sleep(std::time::Duration::from_millis(2)).await;
                 t.0.set(l.0.len() as u32);
             });
-            // Three and four states. Each job writes to its own place, so the order does not matter.
             worker.spawn(async |l: &Label, t: &Third, f: &Fourth| {
-                let _ = t; // taken, but not used
+                let _ = t;
                 f.0.set(l.0.len() as u32 + 7);
             });
             worker.spawn(async |c: &Counter, l: &Label, t: &Third, f: &Fourth| {
-                let _ = (l, t, f); // taken, but not used
+                let _ = (l, t, f);
                 c.0.set(c.0.get() + 100);
             });
 
             let mut jobs = FutureGroup::new();
             for _ in 0..7 {
-                // one wait for each of the 7 jobs
                 poll_fn(|cx| queue.poll(cx, &states, &mut jobs)).await;
             }
 
-            // 1 (one state) + 5 (two states) + 100 (four states), in any order.
             assert_eq!(states.expect::<Counter>().0.get(), 106);
             assert_eq!(states.expect::<Third>().0.get(), 5);
             assert_eq!(states.expect::<Fourth>().0.get(), 12);
@@ -633,7 +577,6 @@ mod tests {
             );
             let worker = states.expect::<Worker>();
 
-            // The states are listed from the last to the first.
             worker.spawn(
                 async |s16: &S16,
                        s15: &S15,

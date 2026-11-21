@@ -1,5 +1,3 @@
-//! One thread accepts the connections and hands them to the workers in round-robin fashion
-
 use std::{
     io,
     net::{SocketAddr, TcpListener, TcpStream},
@@ -18,7 +16,6 @@ use crate::shutdown::{Control, ShutdownHandle, SignalGuard, watch_signals};
 const BACKLOG: i32 = 1024;
 const LISTENER: usize = 0;
 
-/// Binds the first address that works.
 pub(super) fn bind_any(addrs: &[SocketAddr]) -> TcpListener {
     let mut last_err = None;
     for &addr in addrs {
@@ -42,7 +39,6 @@ fn bind(addr: SocketAddr) -> io::Result<TcpListener> {
     Ok(socket.into())
 }
 
-/// A worker's end of the hand-off. It ends when the acceptor stops.
 pub(super) type Inbox = futures_mpsc::UnboundedReceiver<TcpStream>;
 
 pub(super) struct Acceptor {
@@ -50,16 +46,12 @@ pub(super) struct Acceptor {
     next: usize,
 }
 
-/// An acceptor for `n` workers, and an inbox for each worker.
 pub(super) fn channels(n: usize) -> (Acceptor, Vec<Inbox>) {
     let (workers, inboxes) = (0..n).map(|_| futures_mpsc::unbounded()).unzip();
     (Acceptor { workers, next: 0 }, inboxes)
 }
 
 impl Acceptor {
-    /// Accepts connections once every worker is ready, until the server stops. Dropping the
-    /// acceptor closes the inboxes, so the workers drain. Hold the returned signal guard until the
-    /// workers have stopped.
     pub(super) fn run(
         mut self,
         listener: TcpListener,
@@ -67,10 +59,6 @@ impl Acceptor {
         control: &Arc<Control>,
         signals: bool,
     ) -> Option<SignalGuard> {
-        // Each worker sends once when its startup checks pass, then drops its sender. A worker that
-        // fails to start drops its sender without sending. Either way, the iterator ends after `n`
-        // messages or when every sender is gone, whichever comes first. Fewer than `n` messages
-        // means that a worker failed, so the server shuts down instead of serving.
         let n = self.workers.len();
         let started = ready.iter().take(n).count();
         if started < n {
@@ -82,10 +70,8 @@ impl Acceptor {
             return None;
         }
 
-        // Notify the main thread that the acceptor is ready to accept connections.
         control.ready.fire();
 
-        // After startup, so that a signal during startup ends the process as usual.
         let guard = signals.then(|| watch_signals(control));
         if let Err(e) = self.accept(&listener, control) {
             error!("cannot accept connections: {e}");
@@ -105,7 +91,6 @@ impl Acceptor {
 
         let mut events = Events::new();
         let result = loop {
-            // Before each wait, so that a stop requested before the poller existed isn't missed.
             if control.draining.has_fired() {
                 break Ok(());
             }
@@ -121,7 +106,6 @@ impl Acceptor {
             if !self.accept_ready(listener) {
                 break Ok(());
             }
-            // The poller reports an event only once, so re-arm it.
             if let Err(e) = poller.modify(listener, Event::readable(LISTENER)) {
                 break Err(e);
             }
@@ -141,7 +125,6 @@ impl Acceptor {
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => return true,
                 Err(e) if is_transient(&e) => (),
                 Err(e) => {
-                    // Such as running out of file descriptors: wait for some to be freed.
                     error!("accept error: {e}");
                     thread::sleep(Duration::from_millis(500));
                     return true;
@@ -150,7 +133,6 @@ impl Acceptor {
         }
     }
 
-    /// Sends `stream` to the next worker. Returns `false` once no worker is left.
     fn dispatch(&mut self, mut stream: TcpStream) -> bool {
         while !self.workers.is_empty() {
             let i = self.next % self.workers.len();
@@ -160,7 +142,6 @@ impl Acceptor {
                     return true;
                 }
                 Err(e) => {
-                    // The worker has stopped. The next one takes its place at `i`.
                     stream = e.into_inner();
                     self.workers.remove(i);
                     self.next = i;

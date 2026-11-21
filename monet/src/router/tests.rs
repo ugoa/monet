@@ -74,7 +74,6 @@ fn handler_forms_ok() {
     async fn two_states(_req: Request, _auth: &Auth, _cfg: &Config) -> &'static str {
         "two states"
     }
-    // The same two states, in the other order.
     async fn two_states_swapped(_req: Request, _cfg: &Config, _auth: &Auth) -> &'static str {
         "two states, swapped"
     }
@@ -119,12 +118,10 @@ mod states {
     async fn who(_req: Request, auth: &Auth) -> String {
         format!("{} login(s)", auth.0.get())
     }
-    // Two states in one handler.
     async fn banner(_req: Request, cfg: &Config, visits: &Visits) -> String {
         format!("{} after {} visit(s)", cfg.0, visits.0.get())
     }
 
-    // Middleware `async fn`s: one with a state, one with two. `next` comes right after the request.
     async fn count_visits(req: Request, next: Next<'_>, visits: &Visits) -> Response {
         visits.0.set(visits.0.get() + 1);
         next.run(req).await
@@ -137,7 +134,6 @@ mod states {
         resp
     }
 
-    // A middleware type: it looks its state up itself, and says so in `need`.
     struct AuditMw;
     impl Middleware for AuditMw {
         fn transform<'a>(
@@ -158,7 +154,6 @@ mod states {
         }
     }
 
-    // A module is an ordinary function that returns a `Router`.
     fn auth_router() -> Router {
         Router::new().at("/login", get(login)).at("/who", get(who))
     }
@@ -213,10 +208,10 @@ mod states {
         let router = Router::new()
             .at("/banner", get(banner))
             .nest("/auth", auth_router())
-            .wrap(count_visits) // a middleware with one state
-            .wrap(tag) // a middleware with two states
-            .wrap(AuditMw) // a middleware type
-            .wrap(CatchPanic); // a built-in middleware, and no states at all
+            .wrap(count_visits)
+            .wrap(tag)
+            .wrap(AuditMw)
+            .wrap(CatchPanic);
         let states = all_states();
         router.validate(&states).expect("all states are there");
 
@@ -235,7 +230,6 @@ mod states {
                 seen.push((String::from_utf8(body.to_vec()).unwrap(), tag));
             }
 
-            // The handler of the first request already sees the visit that the middleware counted.
             assert_eq!(
                 seen[0],
                 ("hello after 1 visit(s)".to_string(), "hello-1".to_string())
@@ -252,7 +246,7 @@ mod states {
         let router = Router::new()
             .merge(Router::new().at("/banner", get(banner)))
             .nest("/a", auth_router())
-            .nest("/b", auth_router()); // the same module twice, under two prefixes
+            .nest("/b", auth_router());
         router.validate(&all_states()).unwrap();
     }
 
@@ -263,13 +257,12 @@ mod states {
         }
 
         let router = Router::new()
-            .at("/banner", get(banner)) // needs Config and Visits
-            .nest("/auth", auth_router()) // needs Auth, on two routes
-            .catch(fallback) // needs Config
-            .wrap(AuditMw) // needs Audit, shared by every route
-            .wrap(count_visits); // needs Visits
+            .at("/banner", get(banner))
+            .nest("/auth", auth_router())
+            .catch(fallback)
+            .wrap(AuditMw)
+            .wrap(count_visits);
 
-        // Only `Auth` is there.
         let states = States::new().add(Auth(Cell::new(0)));
         let message = router.validate(&states).unwrap_err();
 
@@ -292,18 +285,14 @@ mod states {
                 "`{expected}` is missing from:\n{message}"
             );
         }
-        // `Auth` is there, so no handler is reported for it.
         assert!(!message.contains("`login` needs"), "{message}");
-        // A middleware that wraps many routes is reported once.
         assert_eq!(message.matches("AuditMw").count(), 1, "{message}");
 
-        // With every state present there is nothing to report.
         router.validate(&all_states()).unwrap();
     }
 
     #[test]
     fn the_order_of_the_states_does_not_matter() {
-        // The same two states, listed in both orders, by a handler and by a middleware.
         async fn forward(_req: Request, auth: &Auth, cfg: &Config) -> String {
             format!("{}:{}", auth.0.get(), cfg.0)
         }
@@ -346,7 +335,6 @@ mod states {
         });
     }
 
-    // 16 different state types.
     macro_rules! sixteen_states {
         ($($name:ident),+) => { $(struct $name(u32);)+ };
     }
@@ -374,7 +362,6 @@ mod states {
             .add(P16(16))
     }
 
-    // A handler with 16 states.
     #[allow(clippy::too_many_arguments)]
     async fn sum_of_sixteen(
         _req: Request,
@@ -414,7 +401,6 @@ mod states {
         sum.to_string()
     }
 
-    // A middleware with 16 states, in the opposite order.
     #[allow(clippy::too_many_arguments)]
     async fn product_of_sixteen_sums(
         req: Request,
@@ -468,7 +454,7 @@ mod states {
 
         crate::runtime::block_on(async {
             let resp = router.dispatch(&states, request("/sum")).await;
-            assert_eq!(resp.headers().get("x-sum").unwrap(), "136"); // 1 + 2 + .. + 16
+            assert_eq!(resp.headers().get("x-sum").unwrap(), "136");
             let body = resp.into_body().collect().await.unwrap().to_bytes();
             assert_eq!(body, "136".as_bytes());
         });

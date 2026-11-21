@@ -66,14 +66,12 @@ pub struct BodyError {
 pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
 impl BodyError {
-    /// Create a new `Error` from a boxable error.
     pub fn new(error: impl Into<BoxError>) -> Self {
         Self {
             inner: error.into(),
         }
     }
 
-    /// Convert an `Error` back into the underlying boxed trait object.
     #[must_use]
     pub fn into_inner(self) -> BoxError {
         self.inner

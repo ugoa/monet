@@ -25,55 +25,24 @@ impl Middleware for StripPrefix {
 fn strip_prefix(uri: &Uri, prefix: &str) -> Option<Uri> {
     let path_and_query = uri.path_and_query()?;
 
-    // Check whether the prefix matches the path and if so how long the matching prefix is.
-    //
-    // For example:
-    //
-    // prefix = /api
-    // path   = /api/users
-    //          ^^^^ this much is matched and the length is 4. Thus if we chop off the first 4
-    //          characters we get the remainder
-    //
-    // prefix = /api/{version}
-    // path   = /api/v0/users
-    //          ^^^^^^^ this much is matched and the length is 7.
     let mut matching_prefix_length = Some(0);
     for item in zip_longest(segments(path_and_query.path()), segments(prefix)) {
-        // count the `/`
         *matching_prefix_length.as_mut().unwrap() += 1;
 
         match item {
             Item::Both(path_segment, prefix_segment) => {
                 if is_capture(prefix_segment) || path_segment == prefix_segment {
-                    // the prefix segment is either a param, which matches anything, or
-                    // it actually matches the path segment
                     *matching_prefix_length.as_mut().unwrap() += path_segment.len();
                 } else if prefix_segment.is_empty() {
-                    // the prefix ended in a `/` so we got a match.
-                    //
-                    // For example:
-                    //
-                    // prefix = /foo/
-                    // path   = /foo/bar
-                    //
-                    // The prefix matches and the new path should be `/bar`
                     break;
                 } else {
-                    // the prefix segment didn't match so there is no match
                     matching_prefix_length = None;
                     break;
                 }
             }
-            // the path had more segments than the prefix but we got a match.
-            //
-            // For example:
-            //
-            // prefix = /foo
-            // path   = /foo/bar
             Item::First(_) => {
                 break;
             }
-            // the prefix had more segments than the path so there is no match
             Item::Second(_) => {
                 matching_prefix_length = None;
                 break;
@@ -81,9 +50,6 @@ fn strip_prefix(uri: &Uri, prefix: &str) -> Option<Uri> {
         }
     }
 
-    // if the prefix matches it will always do so up until a `/`, it cannot match only
-    // part of a segment. Therefore this will always be at a char boundary and `split_at` won't
-    // panic
     let after_prefix = uri.path().split_at(matching_prefix_length?).1;
 
     let new_path_and_query = match (after_prefix.starts_with('/'), path_and_query.query()) {
@@ -105,10 +71,7 @@ fn segments(s: &str) -> impl Iterator<Item = &str> {
         "path didn't start with '/'. axum should have caught this higher up."
     );
 
-    s.split('/')
-        // skip one because paths always start with `/` so `/a/b` would become ["", "a", "b"]
-        // otherwise
-        .skip(1)
+    s.split('/').skip(1)
 }
 
 fn zip_longest<I, I2>(a: I, b: I2) -> impl Iterator<Item = Item<I::Item>>

@@ -17,7 +17,6 @@ use crate::{
     state::States,
 };
 
-// default capacity 64KiB
 const DEFAULT_CAPACITY: usize = 65536;
 
 #[derive(Clone, Debug)]
@@ -26,9 +25,6 @@ pub struct ServeDir {
     buf_chunk_size: usize,
     append_index_html_on_directory: bool,
 }
-
-// TODO: Support precompressed_variants
-// precompressed_variants: Option<PrecompressedVariants>,
 
 impl ServeDir {
     pub fn new<P>(path: P) -> Self
@@ -70,7 +66,6 @@ impl Handler for ServeDir {
 }
 
 async fn build_response(output: FileOpened) -> Response {
-    // Load file all at once into buffer, not good for big files. Room for improve to use stream
     let mut resp = if let Some(file) = output.file {
         let buffer = file.read_to_end(output.buf_size).await.unwrap();
 
@@ -83,9 +78,6 @@ async fn build_response(output: FileOpened) -> Response {
     let headers = resp.headers_mut();
     headers.insert(header::CONTENT_TYPE, output.mime);
     headers.insert(header::CONTENT_LENGTH, output.size.into());
-
-    // TODO support partial request with ranges
-    // headers.insert(header::ACCEPT_RANGES, "bytes");
 
     if let Some(last_modified) = output.last_modified {
         headers.insert(
@@ -122,7 +114,6 @@ pub(super) async fn open_file(
     } else {
         let file = match File::open(&file_path).await {
             Ok(file) => file,
-            // Only applies to NULL bytes
             Err(err) if err.kind() == std::io::ErrorKind::InvalidInput => {
                 return Ok(OpenFileOutput::InvalidFilename);
             }
@@ -134,9 +125,6 @@ pub(super) async fn open_file(
     };
 
     let last_modified: Option<SystemTime> = metadata.modified().ok();
-
-    // Client requested content to be unmodified since time T,
-    // but if the content has been modified before T, return PreconditionFailed
 
     if let Some(since) = req
         .headers()
@@ -166,12 +154,10 @@ pub(super) async fn open_file(
 }
 
 async fn maybe_append(path: &mut PathBuf, uri: &Uri, append_index: bool) -> Option<OpenFileOutput> {
-    // Check if the path exists and is a Dir, return if false
     if !fs::metadata(path).await.is_ok_and(|m| m.is_dir()) {
         return None;
     }
 
-    // Found dir, but we are not allowed to give out the index.html within, so return file not found
     if !append_index {
         return Some(OpenFileOutput::FileNotFound);
     }
@@ -236,7 +222,6 @@ fn build_and_validate_path(base_path: &Path, requested_path: &str) -> Option<Pat
     for component in path_decoded.components() {
         match component {
             Component::Normal(comp) => {
-                // protect against paths like `/foo/c:/bar/baz` (#204)
                 if Path::new(&comp)
                     .components()
                     .all(|c| matches!(c, Component::Normal(_)))

@@ -25,10 +25,6 @@ use crate::{
 
 type RouteId = usize;
 
-/// Routes requests to handlers.
-///
-/// At startup the server checks that the worker's [`States`] cover every handler and middleware.
-/// [`Router::validate`] runs the same check, e.g. in a test.
 #[derive(Debug, Default)]
 pub struct Router {
     matcher: matchit::Router<RouteId>,
@@ -52,7 +48,6 @@ pub struct MethodRoute {
 #[derive(Debug)]
 pub struct Layers(Rc<RefCell<SharedLayers>>);
 
-// Manual impl: deriving would wrongly require `S: Clone`.
 impl Clone for Layers {
     fn clone(&self) -> Self {
         Layers(Rc::clone(&self.0))
@@ -65,7 +60,6 @@ pub struct SharedLayers {
     pub middlewares: Vec<Rc<dyn Middleware>>,
 }
 
-/// The remaining middlewares and handler of a request.
 pub struct Next<'a> {
     layers: Rc<RefCell<SharedLayers>>,
     states: &'a States,
@@ -158,13 +152,11 @@ impl Router {
                 Some(layers) => Next::new(layers, states).run(req),
 
                 None => {
-                    // If no handler for HEAD, try handler for GET instead
                     if method == Method::HEAD
                         && let Some(layers) = mr.map.get(&Method::GET)
                     {
                         Next::new(layers, states).run(req)
                     } else {
-                        // TODO: Add allowed method in 405 response
                         match &mr.fallback {
                             Some(handler) => return handler.call(states, req),
                             None => panic!("No handler for `{}` at Path `{}`", method, path),
@@ -178,7 +170,6 @@ impl Router {
     }
 
     pub fn at(mut self, path: &str, other: Route) -> Self {
-        // find() is O(n) operation, but acceptable because it only runs during launching period
         if let Some((route_id, _)) = self.id_to_path.iter().find(|&(_, v)| **v == *path) {
             self.routes
                 .get_mut(*route_id)
@@ -191,7 +182,6 @@ impl Router {
     }
 
     pub fn merge(mut self, other: Self) -> Self {
-        // Merge fallback
         match (&self.fallback, &other.fallback) {
             (Some(f), None) | (None, Some(f)) => self.fallback = Some(Rc::clone(f)),
             (None, None) => (),
@@ -238,14 +228,6 @@ impl Router {
         self.at(&wildcard_path, Route::Service(layers))
     }
 
-    /// Wraps the routes added so far with a middleware.
-    ///
-    /// Each call adds an outer layer, so the last one runs first. Routes added later, `any`
-    /// handlers and the [`catch`](Self::catch) fallback are not wrapped.
-    ///
-    /// ```ignore
-    /// Router::new().at("/", get(home)).wrap(auth).wrap(log); // log, then auth, then home
-    /// ```
     pub fn wrap<M>(mut self, mw: impl IntoMiddleware<M>) -> Self {
         let shared: Rc<dyn Middleware> = Rc::new(mw.into_middleware());
 
@@ -266,10 +248,6 @@ impl Router {
         self
     }
 
-    /// Checks that `states` has every state this router's handlers and middlewares need.
-    ///
-    /// The server runs this at startup. Call it to catch a missing state earlier, e.g. in a test.
-    /// The error lists each missing state and what needs it.
     pub fn validate(&self, states: &States) -> Result<(), String> {
         let problems = self.missing(states);
         if problems.is_empty() {
@@ -279,9 +257,7 @@ impl Router {
         }
     }
 
-    /// Missing states, as (what needs it, the state).
     pub(crate) fn missing(&self, states: &States) -> Vec<(String, &'static str)> {
-        // Without repeats: a middleware is shared by many routes.
         let mut problems: Vec<(String, &'static str)> = Vec::new();
 
         let check_handler = |problems: &mut Vec<(String, &'static str)>,
@@ -356,7 +332,6 @@ impl<'a> Next<'a> {
         }
     }
 
-    /// Runs the next middleware, or the handler if none are left.
     pub async fn run(mut self, req: Request) -> Response {
         let states = self.states;
 
@@ -473,7 +448,6 @@ fn concat_path(prefix: &str, rest: &str) -> String {
     debug_assert!(rest.starts_with('/'));
 
     if prefix.ends_with('/') {
-        // If prefix ends with /, Remove all leading '/'s in the rest path
         format!("{prefix}{}", rest.trim_start_matches('/'))
     } else if rest == "/" {
         prefix.to_string()
@@ -482,7 +456,6 @@ fn concat_path(prefix: &str, rest: &str) -> String {
     }
 }
 
-/// Records each state in `needs` that `states` lacks.
 fn record(
     problems: &mut Vec<(String, &'static str)>,
     states: &States,
@@ -500,7 +473,6 @@ fn record(
     }
 }
 
-/// Formats the startup error: one line per missing state, then the available states.
 pub(crate) fn report_missing(mut problems: Vec<(String, &'static str)>, states: &States) -> String {
     problems.sort();
     problems.dedup();

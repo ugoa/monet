@@ -1,5 +1,3 @@
-//! Stopping a server.
-
 use std::{
     future::Future,
     sync::{
@@ -23,35 +21,26 @@ pub struct Shutdown {
     pub timeout: Duration,
 }
 
-/// Shuts a server down, or waits for its shutdown. Get one from
-/// [`Server::shutdown_handle`](crate::Server::shutdown_handle), or ask for `&ShutdownHandle` as a
-/// state: every worker has it.
 #[derive(Clone)]
 pub struct ShutdownHandle(pub(crate) Arc<Control>);
 
 impl ShutdownHandle {
-    /// Starts a graceful shutdown. The server stops accepting, lets in-flight requests and jobs
-    /// finish, and stops by the [shutdown timeout](crate::Server::shutdown_timeout). During startup,
-    /// it takes effect once every worker has started.
     pub fn start(&self) {
         self.0.draining.fire();
         self.0.wake_acceptor();
     }
 
-    /// Forces the shutdown: the server stops at once and drops every connection and job.
     pub fn force(&self) {
         self.0.forced.fire();
         self.start();
     }
 
-    /// Resolves once the server has started to stop, so that long-running jobs can finish early.
     pub fn started(&self) -> impl Future<Output = ()> + Send + 'static {
         self.0.draining.wait()
     }
 }
 
 pub(crate) struct Control {
-    /// Fired once every worker has started.
     pub(crate) ready: Signal,
     pub(crate) draining: Signal,
     pub(crate) forced: Signal,
@@ -137,7 +126,6 @@ fn servers() -> std::sync::MutexGuard<'static, Vec<Weak<Control>>> {
 fn on_signal() {
     let running: Vec<_> = servers().iter().filter_map(Weak::upgrade).collect();
     if running.is_empty() {
-        // No server is running, so exit as the default handler would.
         std::process::exit(130);
     }
     for control in running {

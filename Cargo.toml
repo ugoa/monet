@@ -15,7 +15,6 @@ authors = [
 [workspace.dependencies]
 monet = { path = "monet" }
 
-# Used by the examples
 bytes = "1.11.1"
 http = "1.4.0"
 serde = { version = "1.0.228", features = ["derive"] }
@@ -23,5 +22,3 @@ serde_json = "1.0.149"
 
 [workspace.lints.clippy]
 macro_use_imports = "warn"
-
-

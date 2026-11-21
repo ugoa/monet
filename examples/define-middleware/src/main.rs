@@ -1,12 +1,3 @@
-//! curl -i 0.0.0.0:9527/order            # stdout: GET /order, outer >, inner >, handler, inner <, outer <
-//! curl -i 0.0.0.0:9527/order/skipped    # stdout: GET /order/skipped, handler
-//!
-//! curl 0.0.0.0:9527/private             # 401
-//! curl -H 'token: secret' 0.0.0.0:9527/private
-//! curl -H 'token: secret' 0.0.0.0:9527/private/stats
-//!
-//! curl -i 0.0.0.0:9527/panic            # 500, and the worker keeps serving
-
 use std::cell::{Cell, RefCell};
 
 use http::{HeaderValue, StatusCode};
@@ -19,8 +10,6 @@ async fn log(req: Request, next: Next<'_>) -> Response {
     println!("{} {}", req.method(), req.uri());
     next.run(req).await
 }
-
-// ---- order ----
 
 async fn handler(_req: Request) -> &'static str {
     println!("handler");
@@ -50,8 +39,6 @@ fn order() -> Router {
         .wrap(outer)
         .at("/order/skipped", get(handler))
 }
-
-// ---- with states, and as a type ----
 
 #[derive(Default)]
 struct Hits(Cell<u64>);
@@ -112,8 +99,6 @@ fn private_router() -> Router {
         .wrap(count)
         .wrap(RequireToken)
 }
-
-// ---- built-in ----
 
 async fn panics(_req: Request) -> String {
     panic!("boom")

@@ -1,21 +1,14 @@
-//! Per-worker application state.
-//!
-//! [`States`] holds at most one value per type. Each worker builds its own in the server factory,
-//! and handlers, middlewares and jobs borrow the ones they need by type, e.g. `async fn(&Config)`.
-
 use std::{
     any::{Any, TypeId, type_name},
     collections::HashMap,
     hash::{BuildHasherDefault, Hasher},
 };
 
-/// Hasher for `TypeId` keys, which are already hashes.
 #[derive(Default)]
 struct IdHasher(u64);
 
 impl Hasher for IdHasher {
     fn write(&mut self, bytes: &[u8]) {
-        // `TypeId` hashes itself with `write_u64`; this is only a safe fallback.
         for byte in bytes {
             self.0 = self.0.rotate_left(8) ^ u64::from(*byte);
         }
@@ -37,14 +30,6 @@ struct Slot {
     value: Box<dyn Any>,
 }
 
-/// A worker's states, keyed by type.
-///
-/// ```ignore
-/// let states = States::new().add(Config::load()).add(Visits::default());
-/// ```
-///
-/// Each type may be added once; use newtypes for several values of one type. States may be `!Send`.
-/// Handlers get `&T`, so mutate through `Cell` or `RefCell`.
 #[derive(Default)]
 pub struct States {
     slots: HashMap<TypeId, Slot, BuildHasherDefault<IdHasher>>,
@@ -55,11 +40,6 @@ impl States {
         Self::default()
     }
 
-    /// Adds a state.
-    ///
-    /// # Panics
-    ///
-    /// If a state of the same type was already added.
     pub fn add<T: 'static>(mut self, value: T) -> Self {
         let name = type_name::<T>();
         let slot = Slot {
@@ -72,15 +52,6 @@ impl States {
         self
     }
 
-    /// Adds all states of `other`, so each part of an app can define its own.
-    ///
-    /// ```ignore
-    /// let states = States::new().add(Config::load()).merge(auth::states());
-    /// ```
-    ///
-    /// # Panics
-    ///
-    /// If both have a state of the same type. The message lists every such type.
     pub fn merge(mut self, other: States) -> Self {
         let mut twice: Vec<&str> = other
             .slots
@@ -100,19 +71,12 @@ impl States {
         self
     }
 
-    /// Returns the state of type `T`, if any.
     pub fn get<T: 'static>(&self) -> Option<&T> {
         self.slots
             .get(&TypeId::of::<T>())
             .and_then(|slot| slot.value.downcast_ref())
     }
 
-    /// Returns the state of type `T`.
-    ///
-    /// # Panics
-    ///
-    /// If there is none. Startup checks cover the states that handlers and middlewares declare, so
-    /// this only happens for undeclared lookups.
     pub fn expect<T: 'static>(&self) -> &T {
         self.get::<T>().unwrap_or_else(|| {
             panic!(
@@ -139,14 +103,12 @@ impl States {
         self.slots.contains_key(&id)
     }
 
-    /// State type names, sorted.
     pub(crate) fn names(&self) -> Vec<&'static str> {
         let mut names: Vec<_> = self.slots.values().map(|slot| slot.name).collect();
         names.sort_unstable();
         names
     }
 
-    /// State type ids and names.
     pub(crate) fn provided(&self) -> Vec<(TypeId, &'static str)> {
         self.slots
             .iter()
@@ -161,7 +123,6 @@ impl std::fmt::Debug for States {
     }
 }
 
-/// A state that a handler or middleware needs, checked at startup.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct StateMetadata {
     pub(crate) id: TypeId,
