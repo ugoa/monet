@@ -181,9 +181,11 @@ impl Router {
             let new_route_id = self.routes.len();
 
             // When 2 paths are different but they can be mapped to the same uri,
-            // Conflict happens. For example, /users/{*id} and /users/{uuid} are
-            // 2 different paths, but they both can map to /users/18. matchit can't
-            // decide which is expected, so it throws error.
+            // conflict happens.
+            //
+            // For example, /users/{id} and /users/{uuid} are 2 different paths,
+            // but they both can map to /users/18. matchit can't decide which is expected,
+            // so it throws error.
             match self.matcher.insert(path, new_route_id) {
                 Ok(()) => {
                     self.routes.push(other);
@@ -194,14 +196,16 @@ impl Router {
                 }) => {
                     let existing_route_id = self.route_id(&existing_path).expect(NEVER_FAIL);
                     match (&self.routes[existing_route_id], &other) {
-                        // (/{id}, /{*fallback_wildcard} ) -> do nothing, fallback shouldn't replace real route
+                        // (/{id}, /{*fallback_wildcard} )
+                        //      -> do nothing, fallback shouldn't replace real route
                         (_, Route::FallBack(_)) => (),
-                        // (/{*fallback_wildcard}, /{id}) ->  real route replace fallback
+                        // (/{*fallback_wildcard}, /{id})
+                        //      -> real route replace fallback
                         (Route::FallBack(_), _) => {
                             self.matcher.remove(existing_path);
                             self.matcher
                                 .insert(path, existing_route_id)
-                                // fallback is removed, but /{id} could still conflicts with pre-added /{name}
+                                // fallback is removed, but /{id} could still conflict with pre-added /{name}
                                 .unwrap_or_else(|err| panic!("Invlid path `{path}`: `{err}`"));
                             self.routes[existing_route_id] = other;
                             self.id_to_path.insert(existing_route_id, path.into());
@@ -210,7 +214,7 @@ impl Router {
                         _ => panic!("Invalid path `{path}`: conflicts with `{existing_path}`"),
                     }
                 }
-                // panic when other InsertError happens.
+                // panic when other InsertError variants happens.
                 Err(err) => panic!("Invalid path `{path}`: {err}"),
             }
         }
