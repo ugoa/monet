@@ -22,4 +22,3 @@ refer to code that no longer exists, and some excuse a shortcut, which then spre
 
 - monet has no rustdoc on docs.rs. The README, `examples/README.md` and these ADRs are its
   documentation.
-- Doctests became ordinary tests.

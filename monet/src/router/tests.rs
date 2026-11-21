@@ -473,3 +473,63 @@ mod states {
         }
     }
 }
+
+mod path_errors {
+    use bytes::Bytes;
+    use http::{HeaderMap, Method, StatusCode, Version};
+    use http_body_util::Full;
+    use serde::Deserialize;
+
+    use crate::{
+        IntoResponse, Request, Response, Router, States,
+        body::Body,
+        get,
+        request::{Extensions, Parts},
+        types::Path,
+    };
+
+    #[derive(Deserialize)]
+    struct User {
+        id: u32,
+    }
+
+    async fn user(req: Request) -> Response {
+        match req.path::<User>() {
+            Ok(Path(user)) => user.id.to_string().into_response(),
+            Err(e) => e.into_response(),
+        }
+    }
+
+    fn request(uri: &str) -> Request {
+        Request {
+            body: Body::new(Full::new(Bytes::new())),
+            head: Parts {
+                method: Method::GET,
+                uri: uri.parse().unwrap(),
+                version: Version::HTTP_11,
+                headers: HeaderMap::new(),
+            },
+            extensions: Extensions::default(),
+        }
+    }
+
+    fn status(router: &Router, uri: &str) -> StatusCode {
+        crate::runtime::block_on(router.dispatch(&States::new(), request(uri))).status()
+    }
+
+    #[test]
+    fn bad_path_values_are_client_errors() {
+        let router = Router::new()
+            .at("/users/{id}", get(user))
+            .at("/raw/{id}", get(user));
+        assert_eq!(status(&router, "/users/7"), StatusCode::OK);
+        assert_eq!(status(&router, "/users/abc"), StatusCode::BAD_REQUEST);
+        assert_eq!(status(&router, "/raw/%FF"), StatusCode::BAD_REQUEST);
+    }
+
+    #[test]
+    fn path_params_missing_outside_the_router_is_a_server_error() {
+        let resp = crate::runtime::block_on(user(request("/users/7")));
+        assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    }
+}

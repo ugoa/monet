@@ -16,6 +16,13 @@
 - A parameter that isn't valid UTF-8 after percent-decoding is recorded as an error, which
   extracting the path parameters reports. Nested routers add their parameters to those already
   recorded.
+- A path parameter that isn't valid UTF-8 or fails to deserialize gives a 400. The URL-encoded
+  deserializer reports a plain message, so a client's bad value, such as `abc` for a `u32`, can't
+  be told apart from a route that lacks a field that the type needs, which is the app's bug. A 400
+  for both is the simpler choice, and such a bug shows up the first time the route is tried. axum
+  separates the two with a deserializer of its own.
+- Missing path parameters give a 500. The router records parameters for every match, even an
+  empty list, so they are missing only when code runs without the router, which is the app's bug.
 
 ## Consequences
 

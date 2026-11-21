@@ -51,8 +51,8 @@ impl IntoResponse for Error {
             Self::FailedToDeserializeForm(_) => StatusCode::BAD_REQUEST,
             Self::FailedToDeserializeQuery(_) => StatusCode::BAD_REQUEST,
             Self::MissingPathParams => StatusCode::INTERNAL_SERVER_ERROR,
-            Self::InvalidUtf8InPathParam { key: _ } => StatusCode::INTERNAL_SERVER_ERROR,
-            Self::FailedToDeserializePathParams(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            Self::InvalidUtf8InPathParam { key: _ } => StatusCode::BAD_REQUEST,
+            Self::FailedToDeserializePathParams(_) => StatusCode::BAD_REQUEST,
         };
         (status_code, self.to_string()).into_response()
     }
