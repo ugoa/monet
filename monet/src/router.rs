@@ -178,11 +178,7 @@ impl Router {
                 .expect(NEVER_FAIL)
                 .merge(other)
         } else {
-            // self.add_route(path, other)
             let new_route_id = self.routes.len();
-            // self.matcher.insert(path, new_route_id).expect(NEVER_FAIL);
-            // self.routes.push(other);
-            // self.id_to_path.insert(new_route_id, path.into());
 
             // When 2 paths are different but they can be mapped to the same uri,
             // Conflict happens. For example, /users/{*id} and /users/{uuid} are
@@ -365,14 +361,6 @@ impl Router {
         }
 
         problems
-    }
-
-    fn add_route(&mut self, path: &str, route: Route) {
-        let new_route_id = self.routes.len();
-
-        self.matcher.insert(path, new_route_id).expect(NEVER_FAIL);
-        self.routes.push(route);
-        self.id_to_path.insert(new_route_id, path.into());
     }
 
     fn route_id(&self, path: &str) -> Option<RouteId> {
