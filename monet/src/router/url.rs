@@ -20,7 +20,6 @@ pub(super) fn insert_matched_params(req: &mut Request, params: &Params<'_, '_>) 
     let current_params: Option<&mut UrlParams> = req.ext_mut();
 
     if let Some(UrlParams::InvalidUtf8Param { .. }) = current_params {
-        // nothing to do here since an error was stored earlier
         return;
     }
 
@@ -36,15 +35,12 @@ pub(super) fn insert_matched_params(req: &mut Request, params: &Params<'_, '_>) 
         .collect();
 
     match (current_params, pair_params) {
-        // Brand new pair of key/value, set it
         (None, Ok(params)) => {
             req.insert_ext(UrlParams::PairParams(params));
         }
-        // both params exist and valid, extend it
         (Some(UrlParams::PairParams(current)), Ok(params)) => {
             current.extend(params);
         }
-        // If new params is invalid, set it as invalid
         (_, Err(invalid_key)) => {
             req.insert_ext(UrlParams::InvalidUtf8Param { key: invalid_key });
         }
@@ -54,9 +50,6 @@ pub(super) fn insert_matched_params(req: &mut Request, params: &Params<'_, '_>) 
     }
 }
 
-/*
- * assert_eq!(percent_decode(b"foo%20bar%3f").decode_utf8().unwrap(), "foo bar?");
- */
 fn percent_decode<S>(s: S) -> Option<Rc<str>>
 where
     S: AsRef<str>,

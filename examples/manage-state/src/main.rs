@@ -1,16 +1,3 @@
-//! curl 0.0.0.0:9527/
-//! curl 0.0.0.0:9527/visits                 # the visits of all workers
-//!
-//! curl -X PUT -d 'blue' 0.0.0.0:9527/kv/color
-//! curl 0.0.0.0:9527/kv/color
-//! curl 0.0.0.0:9527/kv/size             # 404
-//!
-//! curl 0.0.0.0:9527/auth/login
-//! curl 0.0.0.0:9527/auth/stats
-//! curl 0.0.0.0:9527/metrics
-//!
-//! curl 0.0.0.0:9527/stats
-
 use std::{
     cell::RefCell,
     collections::{BTreeMap, HashMap},
@@ -21,8 +8,6 @@ use std::{
 use http::StatusCode;
 use monet::{Error, Next, Path, Request, Response, Router, States, get};
 use serde::Deserialize;
-
-// ---- one state built with `.await` ----
 
 struct Config {
     name: &'static str,
@@ -38,11 +23,8 @@ impl Config {
     }
 }
 
-// ---- several independent states ----
-
 struct Greeting(&'static str);
 
-// Shared by all workers: each worker's states hold a clone of the same `Arc`.
 #[derive(Clone, Default)]
 struct Visits(Arc<Mutex<BTreeMap<String, u64>>>);
 
@@ -64,8 +46,6 @@ async fn track(req: Request, next: Next<'_>, visits: &Visits) -> Response {
         .or_default() += 1;
     next.run(req).await
 }
-
-// ---- data shared by all workers, next to data local to one worker ----
 
 struct Store {
     kv: Arc<RwLock<HashMap<String, String>>>,
@@ -106,8 +86,6 @@ async fn stats(_req: Request, config: &Config, visits: &Visits, store: &Store) -
         store.written_here.borrow(),
     )
 }
-
-// ---- modules that bring their own router and states ----
 
 mod auth {
     use std::cell::Cell;
@@ -190,7 +168,6 @@ fn main() {
             .merge(auth::states())
             .merge(metrics::states());
         (router, states)
-        // or (states, router)
     })
     .bind("0.0.0.0:9527")
     .run();

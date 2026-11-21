@@ -1,4 +1,3 @@
-//! A test binary of its own, so that the signals reach no other test's server.
 #![cfg(unix)]
 
 use std::{
@@ -64,7 +63,6 @@ fn the_first_signal_drains_and_the_second_stops_now() {
         let _ = tx.send(());
     });
 
-    // A response means that the server accepts, so its signal handler is installed.
     let mut response = String::new();
     request("/", true).read_to_string(&mut response).unwrap();
     assert!(response.ends_with("ok"), "{response}");

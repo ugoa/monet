@@ -1,15 +1,3 @@
-//! `monet::block_on` migrates the db before the server starts. Once every worker has started, four
-//! `on_ready` jobs announce the version, warm up, send a heartbeat every 5s until the server stops,
-//! and report how long startup took. See stdout.
-//!
-//! Each curl opens a connection, and connections go to the workers in turn. A job spawned by a
-//! handler runs on that worker, so check it over the same connection:
-//!
-//! curl 0.0.0.0:9527/status
-//! curl 0.0.0.0:9527/fire                                    # stdout after 1s: plain job done
-//! curl 0.0.0.0:9527/refresh 0.0.0.0:9527/status             # cache warmed: false, 1 queued, 0 done
-//! curl --rate 1/s 0.0.0.0:9527/refresh 0.0.0.0:9527/status  # cache warmed: true, 1 queued, 1 done
-
 use std::{
     cell::Cell,
     thread,
@@ -77,21 +65,15 @@ async fn load_version() -> String {
     String::from("v1.2.3")
 }
 
-// The three forms of an `on_ready` job. Each one runs on the thread that calls `run`, once every
-// worker has started, so it needn't be `Send`.
-
-/// A plain future: pass what calling it returns, `announce(version)`.
 async fn announce(version: String) {
     println!("[{:?}] serving {version}", thread::current().id());
 }
 
-/// No arguments: pass the function itself.
 async fn warm_up() {
     sleep(Duration::from_millis(500)).await;
     println!("warmed up");
 }
 
-/// With the server's handle: pass the function itself. A graceful stop waits for it.
 async fn heartbeat(shutdown: &ShutdownHandle) {
     let beats = Cell::new(0);
     let tick = async || {
@@ -112,7 +94,6 @@ async fn heartbeat(shutdown: &ShutdownHandle) {
 fn main() {
     let started = Instant::now();
 
-    // Finishes before the server starts. Both tasks run concurrently.
     let (schema, version) = monet::block_on((migrate(), load_version()).join());
 
     monet::Server::new(move || {
@@ -132,8 +113,6 @@ fn main() {
     .on_ready(announce(version))
     .on_ready(warm_up)
     .on_ready(heartbeat)
-    // A closure that borrows `started` from `main`. It needn't be `'static`, because `run` returns
-    // only once every job is done.
     .on_ready(async || println!("ready after {:?}", started.elapsed()))
     .run();
 

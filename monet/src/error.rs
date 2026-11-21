@@ -51,8 +51,8 @@ impl IntoResponse for Error {
             Self::FailedToDeserializeForm(_) => StatusCode::BAD_REQUEST,
             Self::FailedToDeserializeQuery(_) => StatusCode::BAD_REQUEST,
             Self::MissingPathParams => StatusCode::INTERNAL_SERVER_ERROR,
-            Self::InvalidUtf8InPathParam { key: _ } => StatusCode::INTERNAL_SERVER_ERROR,
-            Self::FailedToDeserializePathParams(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            Self::InvalidUtf8InPathParam { key: _ } => StatusCode::BAD_REQUEST,
+            Self::FailedToDeserializePathParams(_) => StatusCode::BAD_REQUEST,
         };
         (status_code, self.to_string()).into_response()
     }
@@ -66,14 +66,12 @@ pub struct BodyError {
 pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
 impl BodyError {
-    /// Create a new `Error` from a boxable error.
     pub fn new(error: impl Into<BoxError>) -> Self {
         Self {
             inner: error.into(),
         }
     }
 
-    /// Convert an `Error` back into the underlying boxed trait object.
     #[must_use]
     pub fn into_inner(self) -> BoxError {
         self.inner

@@ -8,7 +8,6 @@ use crate::{BoxError, Form, Json, body::Body, types::Html};
 
 pub type Response<T = Body> = HttpResponse<T>;
 
-/// A boxed, non-`Send` response future. It may borrow from its handler and the worker's states.
 pub type ResponseFuture<'a> = Pin<Box<dyn Future<Output = Response> + 'a>>;
 
 pub trait IntoResponse {
@@ -175,8 +174,6 @@ where
     T: Serialize,
 {
     fn into_response(self) -> Response {
-        // Use a small initial capacity of 128 bytes like serde_json::to_vec
-        // https://docs.rs/serde_json/1.0.82/src/serde_json/ser.rs.html#2189
         let mut buf = BytesMut::with_capacity(128).writer();
         let ser_result = serde_json::to_writer(&mut buf, &self.0);
         let buf = buf.into_inner();

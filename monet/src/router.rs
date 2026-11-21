@@ -6,29 +6,26 @@ use core::panic;
 use std::{
     cell::RefCell,
     collections::{HashMap, hash_map::Entry},
+    future::ready,
     path::Path,
     rc::Rc,
     sync::Arc,
 };
 
-use http::Method;
+use http::{Method, StatusCode};
 
 use crate::{
     NEVER_FAIL, ServeDir,
     handler::{Handler, IntoHandler},
     middleware::{IntoMiddleware, Middleware, strip_prefix::StripPrefix},
     request::Request,
-    response::{Response, ResponseFuture},
+    response::{IntoResponse, Response, ResponseFuture},
     router::url::{NEST_TAIL_PARAM, insert_matched_params},
     state::{StateMetadata, States},
 };
 
 type RouteId = usize;
 
-/// Routes requests to handlers.
-///
-/// At startup the server checks that the worker's [`States`] cover every handler and middleware.
-/// [`Router::validate`] runs the same check, e.g. in a test.
 #[derive(Debug, Default)]
 pub struct Router {
     matcher: matchit::Router<RouteId>,
@@ -46,13 +43,12 @@ pub enum Route {
 #[derive(Debug, Default)]
 pub struct MethodRoute {
     pub map: HashMap<Method, Layers>,
-    pub fallback: Option<Rc<dyn Handler>>,
+    pub method_fallback: Option<Rc<dyn Handler>>,
 }
 
 #[derive(Debug)]
 pub struct Layers(Rc<RefCell<SharedLayers>>);
 
-// Manual impl: deriving would wrongly require `S: Clone`.
 impl Clone for Layers {
     fn clone(&self) -> Self {
         Layers(Rc::clone(&self.0))
@@ -65,7 +61,6 @@ pub struct SharedLayers {
     pub middlewares: Vec<Rc<dyn Middleware>>,
 }
 
-/// The remaining middlewares and handler of a request.
 pub struct Next<'a> {
     layers: Rc<RefCell<SharedLayers>>,
     states: &'a States,
@@ -116,7 +111,7 @@ pub fn options<M>(handler: impl IntoHandler<M>) -> Route {
     on(handler, Method::OPTIONS)
 }
 
-pub fn any<M>(handler: impl IntoHandler<M>) -> Route {
+pub fn fallback<M>(handler: impl IntoHandler<M>) -> Route {
     let mut mr = MethodRoute::new();
     mr.fallback(handler);
     Route::MethodRoute(mr)
@@ -138,10 +133,10 @@ impl Router {
         let path = req.uri().path().to_string();
 
         let Ok(matched) = self.matcher.at(path.as_str()) else {
-            match &self.fallback {
-                Some(fallback_handler) => return fallback_handler.call(states, req),
-                None => panic!("Path {} not found", path),
-            }
+            return match &self.fallback {
+                Some(fallback_handler) => fallback_handler.call(states, req),
+                None => Box::pin(ready(StatusCode::NOT_FOUND.into_response())),
+            };
         };
         let route_id: RouteId = *matched.value;
 
@@ -158,17 +153,15 @@ impl Router {
                 Some(layers) => Next::new(layers, states).run(req),
 
                 None => {
-                    // If no handler for HEAD, try handler for GET instead
                     if method == Method::HEAD
                         && let Some(layers) = mr.map.get(&Method::GET)
                     {
                         Next::new(layers, states).run(req)
                     } else {
-                        // TODO: Add allowed method in 405 response
-                        match &mr.fallback {
-                            Some(handler) => return handler.call(states, req),
-                            None => panic!("No handler for `{}` at Path `{}`", method, path),
-                        }
+                        return match &mr.method_fallback {
+                            Some(fallback) => fallback.call(states, req),
+                            None => Box::pin(ready(StatusCode::METHOD_NOT_ALLOWED.into_response())),
+                        };
                     }
                 }
             },
@@ -178,11 +171,10 @@ impl Router {
     }
 
     pub fn at(mut self, path: &str, other: Route) -> Self {
-        // find() is O(n) operation, but acceptable because it only runs during launching period
-        if let Some((route_id, _)) = self.id_to_path.iter().find(|&(_, v)| **v == *path) {
+        if let Some(route_id) = self.route_id(path) {
             self.routes
-                .get_mut(*route_id)
-                .expect("To never fail when Router::add_route() done correctly")
+                .get_mut(route_id)
+                .expect(NEVER_FAIL)
                 .merge(other)
         } else {
             self.add_route(path, other)
@@ -191,7 +183,6 @@ impl Router {
     }
 
     pub fn merge(mut self, other: Self) -> Self {
-        // Merge fallback
         match (&self.fallback, &other.fallback) {
             (Some(f), None) | (None, Some(f)) => self.fallback = Some(Rc::clone(f)),
             (None, None) => (),
@@ -238,14 +229,6 @@ impl Router {
         self.at(&wildcard_path, Route::Service(layers))
     }
 
-    /// Wraps the routes added so far with a middleware.
-    ///
-    /// Each call adds an outer layer, so the last one runs first. Routes added later, `any`
-    /// handlers and the [`catch`](Self::catch) fallback are not wrapped.
-    ///
-    /// ```ignore
-    /// Router::new().at("/", get(home)).wrap(auth).wrap(log); // log, then auth, then home
-    /// ```
     pub fn wrap<M>(mut self, mw: impl IntoMiddleware<M>) -> Self {
         let shared: Rc<dyn Middleware> = Rc::new(mw.into_middleware());
 
@@ -261,15 +244,11 @@ impl Router {
         self
     }
 
-    pub fn catch<M>(mut self, handler: impl IntoHandler<M>) -> Self {
+    pub fn fallback<M>(mut self, handler: impl IntoHandler<M>) -> Self {
         self.fallback = Some(Rc::new(handler.into_handler()));
         self
     }
 
-    /// Checks that `states` has every state this router's handlers and middlewares need.
-    ///
-    /// The server runs this at startup. Call it to catch a missing state earlier, e.g. in a test.
-    /// The error lists each missing state and what needs it.
     pub fn validate(&self, states: &States) -> Result<(), String> {
         let problems = self.missing(states);
         if problems.is_empty() {
@@ -279,9 +258,7 @@ impl Router {
         }
     }
 
-    /// Missing states, as (what needs it, the state).
     pub(crate) fn missing(&self, states: &States) -> Vec<(String, &'static str)> {
-        // Without repeats: a middleware is shared by many routes.
         let mut problems: Vec<(String, &'static str)> = Vec::new();
 
         let check_handler = |problems: &mut Vec<(String, &'static str)>,
@@ -299,7 +276,7 @@ impl Router {
             match route {
                 Route::Service(layers) => layers_of_route.push(layers),
                 Route::MethodRoute(mr) => {
-                    if let Some(fallback) = &mr.fallback {
+                    if let Some(fallback) = &mr.method_fallback {
                         check_handler(&mut problems, fallback);
                     }
                     layers_of_route.extend(mr.map.values());
@@ -332,6 +309,13 @@ impl Router {
         self.routes.push(route);
         self.id_to_path.insert(new_route_id, path.into());
     }
+
+    fn route_id(&self, path: &str) -> Option<RouteId> {
+        self.id_to_path
+            .iter()
+            .find(|&(_, v)| **v == *path)
+            .map(|(id, _)| *id)
+    }
 }
 
 impl Layers {
@@ -356,7 +340,6 @@ impl<'a> Next<'a> {
         }
     }
 
-    /// Runs the next middleware, or the handler if none are left.
     pub async fn run(mut self, req: Request) -> Response {
         let states = self.states;
 
@@ -412,12 +395,12 @@ impl Route {
         if let &mut Route::MethodRoute(ref mut this) = self
             && let Route::MethodRoute(ref other) = other
         {
-            match (&this.fallback, &other.fallback) {
-                (Some(f), None) | (None, Some(f)) => this.fallback = Some(Rc::clone(f)),
+            match (&this.method_fallback, &other.method_fallback) {
                 (Some(_), Some(_)) => {
                     panic!("Cannot merge two `Route`s of same path that both have a fallback")
                 }
                 (None, None) => (),
+                (Some(f), None) | (None, Some(f)) => this.method_fallback = Some(Rc::clone(f)),
             }
             other.map.iter().for_each(|(method, chain)| {
                 match this.map.entry(method.clone()) {
@@ -439,9 +422,9 @@ impl Route {
         self
     }
 
-    pub fn any<M>(mut self, handler: impl IntoHandler<M>) -> Self {
+    pub fn fallback<M>(mut self, handler: impl IntoHandler<M>) -> Self {
         if let Route::MethodRoute(ref mut mr) = self {
-            mr.fallback = Some(Rc::new(handler.into_handler()));
+            mr.method_fallback = Some(Rc::new(handler.into_handler()));
         }
         self
     }
@@ -453,7 +436,7 @@ impl MethodRoute {
     }
 
     pub fn fallback<M>(&mut self, handler: impl IntoHandler<M>) {
-        self.fallback = Some(Rc::new(handler.into_handler()));
+        self.method_fallback = Some(Rc::new(handler.into_handler()));
     }
 
     fn register(&mut self, handler: impl Handler, method: Method) {
@@ -473,7 +456,6 @@ fn concat_path(prefix: &str, rest: &str) -> String {
     debug_assert!(rest.starts_with('/'));
 
     if prefix.ends_with('/') {
-        // If prefix ends with /, Remove all leading '/'s in the rest path
         format!("{prefix}{}", rest.trim_start_matches('/'))
     } else if rest == "/" {
         prefix.to_string()
@@ -482,7 +464,6 @@ fn concat_path(prefix: &str, rest: &str) -> String {
     }
 }
 
-/// Records each state in `needs` that `states` lacks.
 fn record(
     problems: &mut Vec<(String, &'static str)>,
     states: &States,
@@ -500,7 +481,6 @@ fn record(
     }
 }
 
-/// Formats the startup error: one line per missing state, then the available states.
 pub(crate) fn report_missing(mut problems: Vec<(String, &'static str)>, states: &States) -> String {
     problems.sort();
     problems.dedup();

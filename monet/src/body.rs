@@ -16,7 +16,6 @@ type BoxBody = http_body_util::combinators::UnsyncBoxBody<Bytes, BodyError>;
 pub struct Body(BoxBody);
 
 impl Body {
-    /// Create a new `Body` that wraps another [`http_body::Body`].
     pub fn new<B>(body: B) -> Self
     where
         B: http_body::Body<Data = Bytes> + Send + 'static,
@@ -25,7 +24,6 @@ impl Body {
         try_downcast(body).unwrap_or_else(|body| Self(boxed(body)))
     }
 
-    /// Create an empty body.
     pub fn empty() -> Self {
         Self::new(http_body_util::Empty::new())
     }

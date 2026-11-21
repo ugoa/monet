@@ -1,5 +1,3 @@
-//! Jobs registered with `Server::on_ready`. They run on the thread that calls `Server::run`.
-
 use std::{
     future::Future, marker::PhantomData, panic::AssertUnwindSafe, pin::Pin, sync::Arc,
     time::Duration,
@@ -16,9 +14,6 @@ use crate::{
 
 type JobFut<'h> = Pin<Box<dyn Future<Output = ()> + 'h>>;
 
-/// The jobs registered with [`Server::on_ready`](crate::Server::on_ready), each with its own
-/// type, so that a server is `Send` exactly when its jobs are. The jobs needn't be `'static`:
-/// they run inside `run`, which returns only once they are done or dropped.
 #[doc(hidden)]
 pub trait ReadyJobs {
     fn is_empty(&self) -> bool;
@@ -58,21 +53,16 @@ where
     }
 }
 
-/// A job and the form it takes. `fn() -> K` keeps the marker out of the auto traits.
 #[doc(hidden)]
 pub struct Ready<J, K>(pub(crate) J, pub(crate) PhantomData<fn() -> K>);
 
-/// Marker: `async { .. }`.
 #[doc(hidden)]
 pub struct FutureForm;
-/// Marker: `async || { .. }`.
 #[doc(hidden)]
 pub struct NoArgsForm;
-/// Marker: `async |shutdown: &ShutdownHandle| { .. }`.
 #[doc(hidden)]
 pub struct HandleForm;
 
-/// Anything that can run as an `on_ready` job. See [`Server::on_ready`](crate::Server::on_ready).
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
     message = "`{Self}` can't be used as an `on_ready` job",
@@ -129,13 +119,10 @@ enum End {
     Forced,
 }
 
-/// Runs the jobs on the current thread, from when every worker has started until they are done or
-/// the shutdown drops them.
 pub(crate) fn run(jobs: impl ReadyJobs, control: &Arc<Control>, timeout: Duration) {
     runtime::block_on(async {
         let ready = control.ready.wait().map(|_| true);
         let stopped = control.draining.wait().map(|_| false);
-        // A stop requested during startup fires both signals.
         if !(ready, stopped).race().await || control.draining.has_fired() {
             return;
         }

@@ -18,20 +18,14 @@ use crate::{
     types::{Form, Json, Path, Query, has_content_type},
 };
 
-// Custom Parts to remove the Extension due to its Send + Sync bound
-// Instead, we use Extensions which can store both Send and non-Send data
 #[derive(Clone)]
 pub struct Parts {
-    /// The request's method
     pub method: Method,
 
-    /// The request's URI
     pub uri: Uri,
 
-    /// The request's version
     pub version: Version,
 
-    /// The request's headers
     pub headers: HeaderMap<HeaderValue>,
 }
 
@@ -86,14 +80,6 @@ impl Request {
     where
         T: DeserializeOwned,
     {
-        /*
-         * Given route: `/user/{id}/{name}` and request path: `/user/23/david`
-         * The data transformation would be:
-         *
-         *    Vec[("id", "23"), ("name", "mike")]
-         *      -> id=23&name=mike
-         *      -> Path(T {id: 23, name: mike})
-         */
         match self.ext::<UrlParams>() {
             Some(UrlParams::PairParams(params)) => {
                 let mut serializer = form_urlencoded::Serializer::new(String::new());
@@ -127,7 +113,6 @@ impl Request {
             .map_err(Error::FailedToDeserializeQuery)
     }
 
-    // #[cfg(not(feature = "no-matched-path"))]
     pub fn matched_path(&self) -> Option<&Rc<str>> {
         use crate::router::url::MatchedPath;
 
@@ -183,9 +168,6 @@ impl Request {
         }
     }
 
-    /// Returns the request extension of type `T`, e.g. the authenticated user.
-    ///
-    /// Extensions are per request. Application state is passed to handlers as `&T`.
     pub fn ext<T: 'static>(&self) -> Option<&T> {
         self.extensions.get()
     }
@@ -222,7 +204,6 @@ impl From<http::Request<IncomingBody>> for Request {
 
 type AnyMap = HashMap<TypeId, Box<dyn Any>, BuildHasherDefault<IdHasher>>;
 
-/// Request-scoped type map. Values need not be `Clone`, `Send` or `Sync`.
 #[derive(Default)]
 pub struct Extensions(Option<Box<AnyMap>>);
 

@@ -71,7 +71,6 @@ mod accepting {
         }
     }
 
-    /// Sends a request on `stream` and returns the body. The server closes the connection.
     pub(super) fn get_and_close(mut stream: TcpStream) -> String {
         stream
             .write_all(b"GET / HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n")
@@ -174,7 +173,6 @@ mod stopping {
             .at("/stop-later", get(stop_later))
     }
 
-    /// Runs a server on `port`. The receiver gets a message when `run` returns.
     fn serve(
         port: u16,
         build: impl FnOnce(Server<fn() -> Router>) -> Server<fn() -> Router>,
@@ -333,7 +331,6 @@ mod stopping {
         let mut buf = [0; 512];
         assert!(stream.read(&mut buf).unwrap() > 0);
 
-        // Without the job finishing, the drain would wait for the 30s timeout.
         shutdown.start();
         assert!(stopped(&rx, Duration::from_secs(5)) < Duration::from_secs(2));
         assert!(WATCH_DONE.load(Ordering::SeqCst));
@@ -437,8 +434,6 @@ mod on_ready {
         Router::new().at("/", get(ok))
     }
 
-    /// Runs a server with one background job on a thread of its own. `make_job` runs on that
-    /// thread, so the job needn't be `Send`. The receiver gets a message when `run` returns.
     fn serve<J>(
         port: u16,
         timeout: Duration,
@@ -472,7 +467,7 @@ mod on_ready {
         let (seen_tx, seen_rx) = mpsc::channel();
         let (_shutdown, rx) = serve(39621, Duration::from_secs(30), move || {
             let caller = thread::current().id();
-            let runs = Rc::new(Cell::new(0)); // not `Send`
+            let runs = Rc::new(Cell::new(0));
             async move |shutdown: &ShutdownHandle| {
                 runs.set(runs.get() + 1);
                 seen_tx.send(thread::current().id() == caller).unwrap();
@@ -488,7 +483,6 @@ mod on_ready {
         let (body_tx, body_rx) = mpsc::channel();
         let (_shutdown, rx) = serve(39622, Duration::from_secs(30), move || {
             async move |shutdown: &ShutdownHandle| {
-                // Blocks this thread, which doesn't hold up the accept thread.
                 body_tx.send(get_and_close(connect(39622))).unwrap();
                 shutdown.start();
             }
@@ -508,7 +502,7 @@ mod on_ready {
                 FINISHED.store(true, Ordering::SeqCst);
             }
         });
-        get_and_close(connect(39623)); // the server has started
+        get_and_close(connect(39623));
         shutdown.start();
         stopped(&rx, Duration::from_secs(5));
         assert!(FINISHED.load(Ordering::SeqCst));
@@ -576,7 +570,6 @@ mod on_ready {
                 .disable_signals()
                 .bind(("127.0.0.1", 39629))
                 .workers(1)
-                // Not `move`: the job borrows `greeting` and `runs`.
                 .on_ready(async |shutdown: &ShutdownHandle| {
                     assert_eq!(greeting, "hello");
                     runs.set(runs.get() + 1);
