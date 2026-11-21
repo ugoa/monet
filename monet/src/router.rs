@@ -196,24 +196,26 @@ impl Router {
                 Err(InsertError::Conflict {
                     with: existing_path,
                 }) => {
-                    let route_id = self.route_id(&existing_path).expect(NEVER_FAIL);
-                    match (&self.routes[route_id], &other) {
+                    let existing_route_id = self.route_id(&existing_path).expect(NEVER_FAIL);
+                    match (&self.routes[existing_route_id], &other) {
                         // (/{id}, /{*fallback_wildcard} ) -> do nothing, fallback shouldn't replace real route
                         (_, Route::FallBack(_)) => (),
                         // (/{*fallback_wildcard}, /{id}) ->  real route replace fallback
                         (Route::FallBack(_), _) => {
                             self.matcher.remove(existing_path);
                             self.matcher
-                                .insert(path, route_id)
+                                .insert(path, existing_route_id)
                                 // fallback is removed, but /{id} could still conflicts with pre-added /{name}
                                 .unwrap_or_else(|err| panic!("Invlid path `{path}`: `{err}`"));
+                            self.routes[existing_route_id] = other;
+                            self.id_to_path.insert(existing_route_id, path.into());
                         }
                         // (/{name}, /{id}) -> both are real routes, can't decide
-                        _ => panic!("Invlid path `{path}`: conflicts with `{existing_path}`"),
+                        _ => panic!("Invalid path `{path}`: conflicts with `{existing_path}`"),
                     }
                 }
                 // panic when other InsertError happens.
-                Err(err) => panic!("Invaid path `{path}`: {err}"),
+                Err(err) => panic!("Invalid path `{path}`: {err}"),
             }
         }
         self
