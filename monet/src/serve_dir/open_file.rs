@@ -3,12 +3,11 @@ use std::{
     io::{self, ErrorKind, SeekFrom},
     ops::RangeInclusive,
     path::{Path, PathBuf},
-    time::Duration,
+    sync::atomic::{AtomicU64, Ordering},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use bytes::Bytes;
 use http::{HeaderValue, Method, Uri, header};
-use http_body_util::Empty;
 use tokio::io::AsyncSeekExt;
 
 use super::{
@@ -552,11 +551,6 @@ fn append_slash_on_path(uri: Uri, redirect_path_prefix: &str) -> Result<Uri, Ope
 }
 
 fn rate_limited(seconds: u64, path_str: String, message: &str) {
-    use std::{
-        sync::atomic::{AtomicU64, Ordering},
-        time::{Duration, SystemTime, UNIX_EPOCH},
-    };
-
     static NEXT_CALL: AtomicU64 = AtomicU64::new(0);
 
     let interval: Duration = std::time::Duration::from_secs(seconds);
