@@ -1,5 +1,5 @@
 mod backend;
-mod content_encoding;
+pub(crate) mod content_encoding;
 
 use std::{
     path::{Component, Path, PathBuf},
@@ -17,7 +17,7 @@ use percent_encoding::percent_decode;
 use crate::{
     Handler, IntoResponse, Request, Response, ResponseFuture,
     runtime::fs::{self, File},
-    serve_dir::{backend::TokioBackend, content_encoding::SupportedEncodings},
+    serve_dir::{backend::TokioBackend, content_encoding::PrecompressedVariants},
     state::States,
 };
 
@@ -231,7 +231,6 @@ fn append_slash_on_path(uri: Uri) -> Result<Uri, OpenFileOutput> {
     };
 
     uri_builder.build().map_err(|_err| {
-        #[cfg(not(feature = "no-tracing"))]
         tracing::error!(err = ?_err, "redirect uri failed to build");
 
         OpenFileOutput::InvalidRedirectUri
@@ -300,30 +299,4 @@ pub(crate) struct FileOpened {
 pub(crate) enum FileRequestExtent {
     Full(File, u64),
     Head(u64),
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-struct PrecompressedVariants {
-    gzip: bool,
-    deflate: bool,
-    br: bool,
-    zstd: bool,
-}
-
-impl SupportedEncodings for PrecompressedVariants {
-    fn gzip(&self) -> bool {
-        self.gzip
-    }
-
-    fn deflate(&self) -> bool {
-        self.deflate
-    }
-
-    fn br(&self) -> bool {
-        self.br
-    }
-
-    fn zstd(&self) -> bool {
-        self.zstd
-    }
 }
