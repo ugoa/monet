@@ -1129,6 +1129,7 @@ dependencies = [
  "mime",
  "mime_guess",
  "percent-encoding",
+ "pin-project-lite",
  "polling",
  "quickcheck",
  "quickcheck_macros",

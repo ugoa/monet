@@ -5,25 +5,28 @@ pub(crate) mod open_file;
 
 use std::{
     path::{Component, Path, PathBuf},
-    time::SystemTime,
+    pin::Pin,
+    task::{Context, Poll},
 };
 
 use bytes::Bytes;
+use futures_core::Stream;
 use http::{
-    HeaderValue, Method, StatusCode, Uri,
+    HeaderValue, Method, StatusCode,
     header::{self},
 };
-use http_body_util::{BodyExt, Empty};
-use httpdate::HttpDate;
 use percent_encoding::percent_decode;
+use pin_project_lite::pin_project;
+use tokio::io::{AsyncRead, AsyncReadExt, Take};
+use tokio_util::io::ReaderStream;
 
 use crate::{
-    Handler, IntoResponse, Request, Response, ResponseFuture,
+    Handler, IntoResponse, NEVER_FAIL, Request, Response, ResponseFuture,
     body::Body,
-    runtime::fs::{self, File},
     serve_dir::{
         backend::TokioBackend,
-        content_encoding::{PrecompressedVariants, encodings},
+        content_encoding::{Encoding, PrecompressedVariants, encodings},
+        open_file::{FileOpened, FileRequestExtent, OpenFileOutput, RangeError},
     },
     state::States,
 };
@@ -39,7 +42,6 @@ pub struct ServeDir<B = TokioBackend> {
     precompressed_variants: Option<PrecompressedVariants>,
     // This is used to specialize implementation for single files
     variant: ServeVariant,
-    call_fallback_on_method_not_allowed: bool,
     backend: B,
 }
 
@@ -123,7 +125,6 @@ impl ServeDir {
                 redirect_to_trailing_slash: true,
                 html_as_default_extension: false,
             },
-            call_fallback_on_method_not_allowed: false,
             backend: TokioBackend,
         }
     }
@@ -160,9 +161,7 @@ impl Handler for ServeDir {
             )
             .collect();
 
-            let (mut parts, body) = req.into_parts();
-            let req = Request::from_parts(parts, Body::empty());
-            let open_file_future = Box::pin(open_file::open_file(open_file::OpenFileRequest {
+            let open_file_output = open_file::open_file(open_file::OpenFileRequest {
                 variant: self.variant.clone(),
                 redirect_path_prefix,
                 path_to_file,
@@ -173,7 +172,13 @@ impl Handler for ServeDir {
                 ignore_multi_range_requests,
                 precompression_configured,
                 backend: self.backend.clone(),
-            }));
+            })
+            .await;
+
+            let resp: Response = match open_file_output {
+                Ok(OpenFileOutput::FileOpened(file_output)) => build_response(*file_output).await,
+                _ => todo!(),
+            };
 
             todo!()
         })
@@ -181,208 +186,132 @@ impl Handler for ServeDir {
 }
 
 async fn build_response(output: FileOpened) -> Response {
-    let mut resp = if let Some(file) = output.file {
-        let buffer = file.read_to_end(output.buf_size).await.unwrap();
-
-        let bytes: Bytes = buffer.into();
-        bytes.into_response()
-    } else {
-        ().into_response()
+    let (maybe_file, size) = match output.extent {
+        FileRequestExtent::Full(file, size) => (Some(file), size),
+        FileRequestExtent::Head(size) => (None, size),
     };
 
-    let headers = resp.headers_mut();
-    headers.insert(header::CONTENT_TYPE, output.mime);
-    headers.insert(header::CONTENT_LENGTH, output.size.into());
+    let mut builder = Response::builder()
+        .header(header::CONTENT_TYPE, output.mime_header_value)
+        .header(header::ACCEPT_RANGES, "bytes");
+
+    if let Some(encoding) = output
+        .maybe_encoding
+        .filter(|encoding| *encoding != Encoding::Identity)
+    {
+        builder = builder.header(header::CONTENT_ENCODING, encoding.into_header_value());
+    }
+
+    // Per RFC 9110 §12.5.3, Vary must be sent when the response could differ
+    // based on Accept-Encoding, even if this particular response is uncompressed.
+    if output.precompression_configured {
+        builder = builder.header(header::VARY, "accept-encoding");
+    }
 
     if let Some(last_modified) = output.last_modified {
-        headers.insert(
-            header::LAST_MODIFIED,
-            HeaderValue::from_str(&last_modified.to_string()).unwrap(),
-        );
-    }
-    resp
-}
-
-fn parse_to_systime(value: &HeaderValue) -> Option<SystemTime> {
-    std::str::from_utf8(value.as_bytes())
-        .ok()
-        .and_then(|value| httpdate::parse_http_date(value).ok())
-}
-
-pub(super) async fn open_file(
-    req: Request,
-    mut file_path: PathBuf,
-    buf_size: usize,
-    append: bool,
-) -> std::io::Result<OpenFileOutput> {
-    if let Some(output) = maybe_append(&mut file_path, req.uri(), append).await {
-        return Ok(output);
+        builder = builder.header(header::LAST_MODIFIED, last_modified.0.to_string());
     }
 
-    let mime = mime_guess::from_path(&file_path)
-        .first_raw()
-        .map(HeaderValue::from_static)
-        .unwrap_or_else(|| HeaderValue::from_static(mime::APPLICATION_OCTET_STREAM.as_ref()));
-
-    let (maybe_file, metadata) = if req.method() == Method::HEAD {
-        (None, fs::metadata(&file_path).await?)
-    } else {
-        let file = match File::open(&file_path).await {
-            Ok(file) => file,
-            Err(err) if err.kind() == std::io::ErrorKind::InvalidInput => {
-                return Ok(OpenFileOutput::InvalidFilename);
-            }
-            Err(err) => return Err(err),
-        };
-
-        let metadata = file.metadata().await?;
-        (Some(file), metadata)
-    };
-
-    let last_modified: Option<SystemTime> = metadata.modified().ok();
-
-    if let Some(since) = req
-        .headers()
-        .get(header::IF_UNMODIFIED_SINCE)
-        .and_then(parse_to_systime)
-        && last_modified.is_none_or(|this| this >= since)
-    {
-        return Ok(OpenFileOutput::PreconditionFailed);
+    if let Some(etag) = output.etag {
+        builder = builder.header(header::ETAG, etag.into_header_value());
     }
 
-    if let Some(since) = req
-        .headers()
-        .get(header::IF_MODIFIED_SINCE)
-        .and_then(parse_to_systime)
-        && last_modified.is_some_and(|this| this <= since)
-    {
-        return Ok(OpenFileOutput::NotModified);
-    }
+    match output.maybe_range {
+        Some(Ok(_)) => todo!(),
+        Some(Err(RangeError::MultipleRangesNotSupported)) => {
+            builder = builder.header(header::CONTENT_RANGE, format!("bytes */{}", size));
 
-    Ok(OpenFileOutput::FileOpened(Box::new(FileOpened {
-        file: maybe_file,
-        size: metadata.len(),
-        buf_size,
-        mime,
-        last_modified: last_modified.map(|time| time.into()),
-    })))
-}
+            let mut response = builder
+                .body(Body::new(http_body_util::Full::from(Bytes::from(
+                    "Cannot serve multipart range requests",
+                ))))
+                .expect(NEVER_FAIL);
 
-async fn maybe_append(path: &mut PathBuf, uri: &Uri, append_index: bool) -> Option<OpenFileOutput> {
-    if !fs::metadata(path).await.is_ok_and(|m| m.is_dir()) {
-        return None;
-    }
-
-    if !append_index {
-        return Some(OpenFileOutput::FileNotFound);
-    }
-
-    if uri.path().ends_with('/') {
-        path.push("index.html");
-        return None;
-    }
-
-    match append_slash_on_path(uri.clone()) {
-        Ok(uri) => Some(OpenFileOutput::Redirect(uri.to_string())),
-        Err(err) => Some(err),
-    }
-}
-
-fn append_slash_on_path(uri: Uri) -> Result<Uri, OpenFileOutput> {
-    let http::uri::Parts {
-        scheme,
-        authority,
-        path_and_query,
-        ..
-    } = uri.into_parts();
-
-    let mut uri_builder = Uri::builder();
-
-    if let Some(scheme) = scheme {
-        uri_builder = uri_builder.scheme(scheme);
-    }
-
-    if let Some(authority) = authority {
-        uri_builder = uri_builder.authority(authority);
-    }
-
-    let uri_builder = if let Some(path_and_query) = path_and_query {
-        if let Some(query) = path_and_query.query() {
-            uri_builder.path_and_query(format!("{}/?{}", path_and_query.path(), query))
-        } else {
-            uri_builder.path_and_query(format!("{}/", path_and_query.path()))
+            response.headers_mut().remove(header::CONTENT_TYPE);
+            response.headers_mut().remove(header::CONTENT_ENCODING);
+            *response.status_mut() = StatusCode::RANGE_NOT_SATISFIABLE;
+            response
         }
-    } else {
-        uri_builder.path_and_query("/")
-    };
 
-    uri_builder.build().map_err(|_err| {
-        tracing::error!(err = ?_err, "redirect uri failed to build");
+        Some(Err(RangeError::Unsatisfiable)) => {
+            let mut response = builder.body(Body::empty()).expect(NEVER_FAIL);
 
-        OpenFileOutput::InvalidRedirectUri
-    })
-}
+            response.headers_mut().insert(
+                header::CONTENT_RANGE,
+                format!("bytes */{}", size).parse().expect(NEVER_FAIL),
+            );
+            response.headers_mut().remove(header::CONTENT_TYPE);
+            response.headers_mut().remove(header::CONTENT_ENCODING);
+            *response.status_mut() = StatusCode::RANGE_NOT_SATISFIABLE;
 
-fn build_and_validate_path(base_path: &Path, requested_path: &str) -> Option<PathBuf> {
-    let path = requested_path.trim_start_matches('/');
+            response
+        }
 
-    dbg!(&base_path);
-    dbg!(&requested_path);
-
-    let path_decoded = percent_decode(path.as_ref()).decode_utf8().ok()?;
-    let path_decoded = Path::new(&*path_decoded);
-
-    let mut path_to_file = base_path.to_path_buf();
-    for component in path_decoded.components() {
-        match component {
-            Component::Normal(comp) => {
-                if Path::new(&comp)
-                    .components()
-                    .all(|c| matches!(c, Component::Normal(_)))
-                {
-                    #[cfg(windows)]
-                    {
-                        use std::os::windows::ffi::OsStrExt;
-                        if is_reserved_dos_name(|| comp.encode_wide()) {
-                            return None;
-                        }
-                    }
-
-                    path_to_file.push(comp)
-                } else {
-                    return None;
-                }
-            }
-            Component::CurDir => {}
-            Component::Prefix(_) | Component::RootDir | Component::ParentDir => {
-                return None;
-            }
+        // Not a range request
+        None => {
+            let mut response = if let Some(mut reader) = maybe_file {
+                let mut buffer: Vec<u8> = Vec::new();
+                reader.read_to_end(&mut buffer).await.unwrap();
+                buffer.into_response()
+            } else {
+                ().into_response()
+            };
+            response
+                .headers_mut()
+                .insert(header::CONTENT_LENGTH, size.into());
+            response
         }
     }
-    Some(path_to_file)
 }
 
-pub(crate) enum OpenFileOutput {
-    FileOpened(Box<FileOpened>),
-    #[allow(dead_code)]
-    Redirect(String),
-    FileNotFound,
-    PreconditionFailed,
-    NotModified,
-    InvalidRedirectUri,
-    InvalidFilename,
+pin_project! {
+    // NOTE: This could potentially be upstreamed to `http-body`.
+    /// Adapter that turns an [`impl AsyncRead`][tokio::io::AsyncRead] to an [`impl Body`][http_body::Body].
+    #[derive(Debug)]
+    pub struct AsyncReadBody<T> {
+        #[pin]
+        reader: ReaderStream<T>,
+    }
 }
 
-pub(crate) struct FileOpened {
-    pub(super) file: Option<File>,
-    pub(super) size: u64,
-    pub(super) buf_size: usize,
-    pub(super) mime: HeaderValue,
-    pub(super) last_modified: Option<HttpDate>,
+impl<T> AsyncReadBody<T>
+where
+    T: AsyncRead,
+{
+    /// Create a new [`AsyncReadBody`] wrapping the given reader,
+    /// with a specific read buffer capacity
+    pub fn with_capacity(read: T, capacity: usize) -> Self {
+        Self {
+            reader: ReaderStream::with_capacity(read, capacity),
+        }
+    }
+
+    fn with_capacity_limited(
+        read: T,
+        capacity: usize,
+        max_read_bytes: u64,
+    ) -> AsyncReadBody<Take<T>> {
+        AsyncReadBody {
+            reader: ReaderStream::with_capacity(read.take(max_read_bytes), capacity),
+        }
+    }
 }
 
-#[allow(dead_code)]
-pub(crate) enum FileRequestExtent {
-    Full(File, u64),
-    Head(u64),
+impl<T> http_body::Body for AsyncReadBody<T>
+where
+    T: AsyncRead,
+{
+    type Data = Bytes;
+    type Error = std::io::Error;
+
+    fn poll_frame(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<http_body::Frame<Self::Data>, Self::Error>>> {
+        match std::task::ready!(self.project().reader.poll_next(cx)) {
+            Some(Ok(chunk)) => Poll::Ready(Some(Ok(http_body::Frame::data(chunk)))),
+            Some(Err(err)) => Poll::Ready(Some(Err(err))),
+            None => Poll::Ready(None),
+        }
+    }
 }
