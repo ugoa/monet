@@ -1,5 +1,7 @@
 mod backend;
 pub(crate) mod content_encoding;
+pub(crate) mod headers;
+pub(crate) mod open_file;
 
 use std::{
     path::{Component, Path, PathBuf},
@@ -17,7 +19,10 @@ use percent_encoding::percent_decode;
 use crate::{
     Handler, IntoResponse, Request, Response, ResponseFuture,
     runtime::fs::{self, File},
-    serve_dir::{backend::TokioBackend, content_encoding::PrecompressedVariants},
+    serve_dir::{
+        backend::TokioBackend,
+        content_encoding::{PrecompressedVariants, encodings},
+    },
     state::States,
 };
 
@@ -46,6 +51,54 @@ enum ServeVariant {
     SingleFile {
         mime: HeaderValue,
     },
+}
+
+impl ServeVariant {
+    fn build_and_validate_path(&self, base_path: &Path, requested_path: &str) -> Option<PathBuf> {
+        match self {
+            ServeVariant::Directory {
+                append_index_html_on_directories: _,
+                redirect_to_trailing_slash: _,
+                html_as_default_extension: _,
+            } => {
+                let path = requested_path.trim_start_matches('/');
+
+                let path_decoded = percent_decode(path.as_ref()).decode_utf8().ok()?;
+                let path_decoded = Path::new(&*path_decoded);
+
+                let mut path_to_file = base_path.to_path_buf();
+                for component in path_decoded.components() {
+                    match component {
+                        Component::Normal(comp) => {
+                            // protect against paths like `/foo/c:/bar/baz` (#204)
+                            if Path::new(&comp)
+                                .components()
+                                .all(|c| matches!(c, Component::Normal(_)))
+                            {
+                                #[cfg(windows)]
+                                {
+                                    use std::os::windows::ffi::OsStrExt;
+                                    if is_reserved_dos_name(|| comp.encode_wide()) {
+                                        return None;
+                                    }
+                                }
+
+                                path_to_file.push(comp)
+                            } else {
+                                return None;
+                            }
+                        }
+                        Component::CurDir => {}
+                        Component::Prefix(_) | Component::RootDir | Component::ParentDir => {
+                            return None;
+                        }
+                    }
+                }
+                Some(path_to_file)
+            }
+            ServeVariant::SingleFile { mime: _ } => Some(base_path.to_path_buf()),
+        }
+    }
 }
 
 impl ServeDir {
@@ -81,9 +134,29 @@ impl Handler for ServeDir {
                 return StatusCode::METHOD_NOT_ALLOWED.into_response();
             }
 
-            let Some(path) = build_and_validate_path(&self.base, req.uri().path()) else {
+            let Some(path_to_file) = self
+                .variant
+                .build_and_validate_path(&self.base, req.uri().path())
+            else {
                 return StatusCode::NOT_FOUND.into_response();
             };
+
+            let redirect_path_prefix = self.redirect_path_prefix.clone();
+
+            let buf_chunk_size = self.buf_chunk_size;
+            let ignore_multi_range_requests = self.ignore_multi_range_requests;
+            let range_header = req
+                .headers()
+                .get(header::RANGE)
+                .and_then(|value| value.to_str().ok())
+                .map(|s| s.to_owned());
+
+            let precompression_configured = self.precompressed_variants.is_some();
+            let negotiated_encodings: Vec<_> = encodings(
+                req.headers(),
+                self.precompressed_variants.unwrap_or_default(),
+            )
+            .collect();
 
             todo!()
         })
