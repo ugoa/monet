@@ -24,7 +24,7 @@ use crate::{
 const DEFAULT_CAPACITY: usize = 65536;
 
 #[derive(Clone, Debug)]
-pub struct MyServeDir<B = TokioBackend> {
+pub struct ServeDir<B = TokioBackend> {
     base: PathBuf,
     redirect_path_prefix: String,
     buf_chunk_size: usize,
@@ -34,13 +34,6 @@ pub struct MyServeDir<B = TokioBackend> {
     variant: ServeVariant,
     call_fallback_on_method_not_allowed: bool,
     backend: B,
-}
-
-#[derive(Clone, Debug)]
-pub struct ServeDir {
-    base: PathBuf,
-    buf_chunk_size: usize,
-    append_index_html_on_directory: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -56,6 +49,7 @@ enum ServeVariant {
 }
 
 impl ServeDir {
+    /// Create a new [`ServeDir`].
     pub fn new<P>(path: P) -> Self
     where
         P: AsRef<Path>,
@@ -65,8 +59,17 @@ impl ServeDir {
 
         Self {
             base,
+            redirect_path_prefix: String::new(),
             buf_chunk_size: DEFAULT_CAPACITY,
-            append_index_html_on_directory: true,
+            ignore_multi_range_requests: false,
+            precompressed_variants: None,
+            variant: ServeVariant::Directory {
+                append_index_html_on_directories: true,
+                redirect_to_trailing_slash: true,
+                html_as_default_extension: false,
+            },
+            call_fallback_on_method_not_allowed: false,
+            backend: TokioBackend,
         }
     }
 }
@@ -82,14 +85,7 @@ impl Handler for ServeDir {
                 return StatusCode::NOT_FOUND.into_response();
             };
 
-            let buf_size = self.buf_chunk_size;
-            let append = self.append_index_html_on_directory;
-
-            match open_file(req, path, buf_size, append).await {
-                Ok(OpenFileOutput::FileOpened(file_output)) => build_response(*file_output).await,
-                Err(e) => panic!("normal error {e}"),
-                _ => panic!("fetal error"),
-            }
+            todo!()
         })
     }
 }
