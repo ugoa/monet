@@ -3,10 +3,11 @@ use std::{
     io::{self, ErrorKind, SeekFrom},
     ops::RangeInclusive,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 use bytes::Bytes;
-use http::{HeaderValue, Method, Request, Uri, header};
+use http::{HeaderValue, Method, Uri, header};
 use http_body_util::Empty;
 use tokio::io::AsyncSeekExt;
 
@@ -18,6 +19,7 @@ use super::{
         ETag, IfMatch, IfModifiedSince, IfNoneMatch, IfRange, IfUnmodifiedSince, LastModified,
     },
 };
+use crate::Request;
 
 pub(super) enum OpenFileOutput {
     FileOpened(Box<FileOpened>),
@@ -59,7 +61,7 @@ pub(super) struct OpenFileRequest<B> {
     pub(super) variant: ServeVariant,
     pub(super) redirect_path_prefix: String,
     pub(super) path_to_file: PathBuf,
-    pub(super) req: Request<Empty<Bytes>>,
+    pub(super) req: Request,
     pub(super) negotiated_encodings: Vec<(Encoding, QValue)>,
     pub(super) range_header: Option<String>,
     pub(super) buf_chunk_size: usize,
@@ -154,10 +156,8 @@ pub(super) async fn open_file<B: Backend>(
 
         #[cfg(feature = "tracing")]
         if etag.is_none() {
-            rate_limited!(
-                std::time::Duration::from_secs(60),
-                tracing::warn!(path = %_path_str, "ETag generation failed (mtime unavailable or pre-epoch)")
-            );
+            let error = "ETag generation failed (mtime unavailable or pre-epoch)";
+            rate_limited(60, _path_str, error);
         }
 
         if let Some(output) = preconditions.check(etag.as_ref(), last_modified.as_ref()) {
@@ -204,10 +204,8 @@ pub(super) async fn open_file<B: Backend>(
 
         #[cfg(feature = "tracing")]
         if etag.is_none() {
-            rate_limited!(
-                std::time::Duration::from_secs(60),
-                tracing::warn!(path = %_path_str, "ETag generation failed (mtime unavailable or pre-epoch)")
-            );
+            let error = "ETag generation failed (mtime unavailable or pre-epoch)";
+            rate_limited(60, _path_str, error);
         }
 
         if let Some(output) = preconditions.check(etag.as_ref(), last_modified.as_ref()) {
@@ -551,6 +549,31 @@ fn append_slash_on_path(uri: Uri, redirect_path_prefix: &str) -> Result<Uri, Ope
 
         OpenFileOutput::InvalidRedirectUri
     })
+}
+
+fn rate_limited(seconds: u64, path_str: String, message: &str) {
+    use std::{
+        sync::atomic::{AtomicU64, Ordering},
+        time::{Duration, SystemTime, UNIX_EPOCH},
+    };
+
+    static NEXT_CALL: AtomicU64 = AtomicU64::new(0);
+
+    let interval: Duration = std::time::Duration::from_secs(seconds);
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or(Duration::ZERO)
+        .as_secs();
+    let next = NEXT_CALL.load(Ordering::Relaxed);
+    if now >= next {
+        let new_next = now.saturating_add(interval.as_secs());
+        if NEXT_CALL
+            .compare_exchange(next, new_next, Ordering::Relaxed, Ordering::Relaxed)
+            .is_ok()
+        {
+            tracing::warn!(path = %path_str, message)
+        }
+    }
 }
 
 #[test]

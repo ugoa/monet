@@ -13,11 +13,13 @@ use http::{
     HeaderValue, Method, StatusCode, Uri,
     header::{self},
 };
+use http_body_util::{BodyExt, Empty};
 use httpdate::HttpDate;
 use percent_encoding::percent_decode;
 
 use crate::{
     Handler, IntoResponse, Request, Response, ResponseFuture,
+    body::Body,
     runtime::fs::{self, File},
     serve_dir::{
         backend::TokioBackend,
@@ -157,6 +159,21 @@ impl Handler for ServeDir {
                 self.precompressed_variants.unwrap_or_default(),
             )
             .collect();
+
+            let (mut parts, body) = req.into_parts();
+            let req = Request::from_parts(parts, Body::empty());
+            let open_file_future = Box::pin(open_file::open_file(open_file::OpenFileRequest {
+                variant: self.variant.clone(),
+                redirect_path_prefix,
+                path_to_file,
+                req,
+                negotiated_encodings,
+                range_header,
+                buf_chunk_size,
+                ignore_multi_range_requests,
+                precompression_configured,
+                backend: self.backend.clone(),
+            }));
 
             todo!()
         })

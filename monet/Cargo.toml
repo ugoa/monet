@@ -9,7 +9,8 @@ repository = "https://github.com/ugoa/monet"
 readme = "../README.md"
 
 [features]
-default = ["tokio-rt"]
+default = ["tokio-rt", "tracing"]
+tracing = []
 tokio-rt = ["dep:tokio", "dep:hyper-util", "fs", "compression-full"]
 compio-rt = ["dep:compio", "dep:send_wrapper"]
 matched-path = []

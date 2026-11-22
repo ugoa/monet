@@ -72,6 +72,20 @@ impl Request {
     }
 
     #[inline]
+    pub fn into_parts(self) -> (Parts, Body) {
+        (self.head, self.body)
+    }
+
+    #[inline]
+    pub fn from_parts(parts: Parts, body: Body) -> Request {
+        Request {
+            head: parts,
+            body,
+            extensions: Extensions::new(),
+        }
+    }
+
+    #[inline]
     pub fn headers_mut(&mut self) -> &mut HeaderMap {
         &mut self.head.headers
     }
@@ -208,6 +222,11 @@ type AnyMap = HashMap<TypeId, Box<dyn Any>, BuildHasherDefault<IdHasher>>;
 pub struct Extensions(Option<Box<AnyMap>>);
 
 impl Extensions {
+    #[inline]
+    pub fn new() -> Extensions {
+        Extensions(None)
+    }
+
     fn insert<T: 'static>(&mut self, val: T) -> Option<T> {
         self.0
             .get_or_insert_with(Box::default)
