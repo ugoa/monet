@@ -249,6 +249,19 @@ impl Router {
             panic!("Invalid route: nested routes cannot contain wildcards (*)");
         }
 
+        // Register the inner fallback at below path:
+        //
+        // /api/{*__private__monet_fallback} -> catch /api/anything and /api/a/b/c
+        // /api                              -> catch the /api
+        if let Some(handler) = other.fallback {
+            for path in ["/", FALLBACK_PARAM_WILDCARD] {
+                self = self.at(
+                    &concat_path(prefix, path),
+                    Route::FallBack(Rc::clone(&handler)),
+                )
+            }
+        }
+
         for (id, route) in other.routes.into_iter().enumerate() {
             let inner_path = other.id_to_path.get(&id).expect(NEVER_FAIL);
 
@@ -287,29 +300,7 @@ impl Router {
     pub fn fallback<M>(mut self, handler: impl IntoHandler<M>) -> Self {
         assert!(self.fallback.is_none(), "A Router can only have 1 feedback");
 
-        let handler: Rc<dyn Handler> = Rc::new(handler.into_handler());
-        self.fallback = Some(Rc::clone(&handler));
-
-        /*
-         * Implicitly add 2 paths:
-         *
-         *  /{*__private__monet_fallback} -> matches /anything and /a/b/c, but not /
-         *  /                             -> matches the /
-         *
-         * However they are not used for global fallback, which is done though [Router::fallback],
-         *
-         * They are used for the nest(), so if the inner Router has registered fallback via
-         *
-         * fallback(), when it is being nested under "/api" for example, the new fallback would be:
-         *
-         *  /api/{*__private__monet_fallback} -> matches /api/anything and /api/a/b/c
-         *  /api                              -> matches the /api
-         *
-         */
-        for path in ["/", FALLBACK_PARAM_WILDCARD] {
-            self = self.at(path, Route::FallBack(Rc::clone(&handler)))
-        }
-
+        self.fallback = Some(Rc::new(handler.into_handler()));
         self
     }
 
