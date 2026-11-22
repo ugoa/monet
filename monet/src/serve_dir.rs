@@ -186,8 +186,8 @@ impl Handler for ServeDir {
 }
 
 async fn build_response(output: FileOpened) -> Response {
-    let (maybe_file, size) = match output.extent {
-        FileRequestExtent::Full(file, size) => (Some(file), size),
+    let (maybe_reader, size) = match output.extent {
+        FileRequestExtent::Full(reader, size) => (Some(reader), size),
         FileRequestExtent::Head(size) => (None, size),
     };
 
@@ -249,8 +249,8 @@ async fn build_response(output: FileOpened) -> Response {
 
         // Not a range request
         None => {
-            let mut response = if let Some(mut reader) = maybe_file {
-                let mut buffer: Vec<u8> = Vec::new();
+            let mut response = if let Some(mut reader) = maybe_reader {
+                let mut buffer: Vec<u8> = Vec::with_capacity(size as usize);
                 reader.read_to_end(&mut buffer).await.unwrap();
                 buffer.into_response()
             } else {
