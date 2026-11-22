@@ -249,10 +249,10 @@ impl Router {
             panic!("Invalid route: nested routes cannot contain wildcards (*)");
         }
 
-        // Register the inner fallback at below path:
+        // Register the inner fallback at these paths, for a prefix such as `/api`:
         //
-        // /api/{*__private__monet_fallback} -> catch /api/anything and /api/a/b/c
-        // /api                              -> catch the /api
+        // /api/{*__private__monet_fallback} -> catches unmatched paths, such as /api/a and /api/a/b
+        // /api                              -> catches /api itself
         if let Some(handler) = other.fallback {
             for path in ["/", FALLBACK_PARAM_WILDCARD] {
                 let fallback = Route::FallBack(Rc::clone(&handler));
@@ -296,7 +296,10 @@ impl Router {
     }
 
     pub fn fallback<M>(mut self, handler: impl IntoHandler<M>) -> Self {
-        assert!(self.fallback.is_none(), "A Router can only have 1 feedback");
+        assert!(
+            self.fallback.is_none(),
+            "A `Router` can have only one fallback"
+        );
 
         self.fallback = Some(Rc::new(handler.into_handler()));
         self

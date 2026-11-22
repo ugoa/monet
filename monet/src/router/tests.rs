@@ -633,7 +633,7 @@ mod fallbacks {
     }
 
     #[test]
-    #[should_panic(expected = "A Router can only have 1 feedback")]
+    #[should_panic(expected = "A `Router` can have only one fallback")]
     fn a_router_can_have_only_one_fallback() {
         Router::new().fallback(api_fallback).fallback(site_fallback);
     }
