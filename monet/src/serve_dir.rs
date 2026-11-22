@@ -175,12 +175,47 @@ impl Handler for ServeDir {
             })
             .await;
 
-            let resp: Response = match open_file_output {
+            match open_file_output {
                 Ok(OpenFileOutput::FileOpened(file_output)) => build_response(*file_output).await,
-                _ => todo!(),
-            };
 
-            todo!()
+                Ok(OpenFileOutput::Redirect { location }) => {
+                    let mut resp = StatusCode::TEMPORARY_REDIRECT.into_response();
+                    resp.headers_mut().insert(http::header::LOCATION, location);
+                    resp
+                }
+
+                Ok(OpenFileOutput::FileNotFound | OpenFileOutput::InvalidFilename) => {
+                    StatusCode::NOT_FOUND.into_response()
+                }
+
+                Ok(OpenFileOutput::PreconditionFailed) => {
+                    StatusCode::PRECONDITION_FAILED.into_response()
+                }
+
+                Ok(OpenFileOutput::NotModified {
+                    etag,
+                    last_modified,
+                }) => {
+                    let mut resp = StatusCode::NOT_MODIFIED.into_response();
+                    if let Some(etag) = etag {
+                        resp.headers_mut()
+                            .insert(header::ETAG, etag.into_header_value());
+                    }
+                    if let Some(last_modified) = last_modified {
+                        resp.headers_mut().insert(
+                            header::LAST_MODIFIED,
+                            HeaderValue::from_str(&last_modified.0.to_string()).unwrap(),
+                        );
+                    }
+                    resp
+                }
+
+                Ok(OpenFileOutput::InvalidRedirectUri) => {
+                    StatusCode::INTERNAL_SERVER_ERROR.into_response()
+                }
+
+                Err(_err) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+            }
         })
     }
 }
@@ -217,7 +252,26 @@ async fn build_response(output: FileOpened) -> Response {
     }
 
     match output.maybe_range {
-        Some(Ok(_)) => todo!(),
+        Some(Ok(range)) => {
+            let (body, content_length): (Body, u64) = if let Some(mut reader) = maybe_reader {
+                let range_size = range.end() - range.start() + 1;
+                let mut buffer: Vec<u8> = Vec::with_capacity(range_size as usize);
+                reader.read_to_end(&mut buffer).await.unwrap();
+                (Body::new(http_body_util::Full::from(buffer)), range_size)
+            } else {
+                (Body::empty(), 0)
+            };
+
+            builder
+                .header(
+                    header::CONTENT_RANGE,
+                    format!("bytes {}-{}/{}", range.start(), range.end(), size),
+                )
+                .header(header::CONTENT_LENGTH, content_length)
+                .status(StatusCode::PARTIAL_CONTENT)
+                .body(body)
+                .unwrap()
+        }
         Some(Err(RangeError::MultipleRangesNotSupported)) => {
             builder = builder.header(header::CONTENT_RANGE, format!("bytes */{}", size));
 
