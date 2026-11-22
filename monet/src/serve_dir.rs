@@ -1,3 +1,6 @@
+mod backend;
+mod content_encoding;
+
 use std::{
     path::{Component, Path, PathBuf},
     time::SystemTime,
@@ -14,16 +17,42 @@ use percent_encoding::percent_decode;
 use crate::{
     Handler, IntoResponse, Request, Response, ResponseFuture,
     runtime::fs::{self, File},
+    serve_dir::{backend::TokioBackend, content_encoding::SupportedEncodings},
     state::States,
 };
 
 const DEFAULT_CAPACITY: usize = 65536;
 
 #[derive(Clone, Debug)]
+pub struct MyServeDir<B = TokioBackend> {
+    base: PathBuf,
+    redirect_path_prefix: String,
+    buf_chunk_size: usize,
+    ignore_multi_range_requests: bool,
+    precompressed_variants: Option<PrecompressedVariants>,
+    // This is used to specialize implementation for single files
+    variant: ServeVariant,
+    call_fallback_on_method_not_allowed: bool,
+    backend: B,
+}
+
+#[derive(Clone, Debug)]
 pub struct ServeDir {
     base: PathBuf,
     buf_chunk_size: usize,
     append_index_html_on_directory: bool,
+}
+
+#[derive(Clone, Debug)]
+enum ServeVariant {
+    Directory {
+        append_index_html_on_directories: bool,
+        redirect_to_trailing_slash: bool,
+        html_as_default_extension: bool,
+    },
+    SingleFile {
+        mime: HeaderValue,
+    },
 }
 
 impl ServeDir {
@@ -45,7 +74,7 @@ impl ServeDir {
 impl Handler for ServeDir {
     fn call<'a>(&'a self, _states: &'a States, req: Request) -> ResponseFuture<'a> {
         Box::pin(async move {
-            if req.method() != Method::GET && req.method() != Method::HEAD {
+            if [Method::GET, Method::HEAD].contains(req.method()) {
                 return StatusCode::METHOD_NOT_ALLOWED.into_response();
             }
 
@@ -271,4 +300,30 @@ pub(crate) struct FileOpened {
 pub(crate) enum FileRequestExtent {
     Full(File, u64),
     Head(u64),
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct PrecompressedVariants {
+    gzip: bool,
+    deflate: bool,
+    br: bool,
+    zstd: bool,
+}
+
+impl SupportedEncodings for PrecompressedVariants {
+    fn gzip(&self) -> bool {
+        self.gzip
+    }
+
+    fn deflate(&self) -> bool {
+        self.deflate
+    }
+
+    fn br(&self) -> bool {
+        self.br
+    }
+
+    fn zstd(&self) -> bool {
+        self.zstd
+    }
 }

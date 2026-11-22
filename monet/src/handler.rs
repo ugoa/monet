@@ -1,5 +1,3 @@
-pub mod serve_dir;
-pub mod serve_file;
 use std::{any::type_name, marker::PhantomData};
 
 use crate::{
