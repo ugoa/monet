@@ -255,10 +255,8 @@ impl Router {
         // /api                              -> catch the /api
         if let Some(handler) = other.fallback {
             for path in ["/", FALLBACK_PARAM_WILDCARD] {
-                self = self.at(
-                    &concat_path(prefix, path),
-                    Route::FallBack(Rc::clone(&handler)),
-                )
+                let fallback = Route::FallBack(Rc::clone(&handler));
+                self = self.at(&concat_path(prefix, path), fallback);
             }
         }
 
