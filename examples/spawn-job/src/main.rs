@@ -1,3 +1,30 @@
+//! `monet::block_on` migrates the db before the server starts. Once every worker has started, four
+//! `on_ready` jobs announce the version, warm up, send a heartbeat every 5s until the server stops,
+//! and report how long startup took. See stdout.
+//!
+//! Run it with `cargo run -p spawn-job`. It listens on `0.0.0.0:9527`.
+//!
+//! Each curl opens a connection, and connections go to the workers in turn. A job spawned by a
+//! handler runs on that worker, so check it over the same connection:
+//!
+//! ```sh
+//! curl 0.0.0.0:9527/status
+//! curl 0.0.0.0:9527/fire                                    # stdout after 1s: plain job done
+//! curl 0.0.0.0:9527/refresh 0.0.0.0:9527/status             # cache warmed: false, 1 queued, 0 done
+//! curl --rate 1/s 0.0.0.0:9527/refresh 0.0.0.0:9527/status  # cache warmed: true, 1 queued, 1 done
+//! ```
+//!
+//! An `on_ready` job takes one of three forms. Each one runs on the thread that calls `run`,
+//! once every worker has started, so it needn't be `Send`:
+//!
+//! - A plain future: pass what calling the function returns, as in `.on_ready(announce(version))`.
+//! - An async function without arguments: pass the function itself, as in `.on_ready(warm_up)`.
+//! - An async function that takes the server's handle: pass the function itself, as in
+//!   `.on_ready(heartbeat)`. A graceful stop waits for it.
+//!
+//! A closure may also borrow from `main`, as the one that reports how long startup took does. It
+//! needn't be `'static`, because `run` returns only once every job is done.
+
 use std::{
     cell::Cell,
     thread,

@@ -1,3 +1,28 @@
+//! States shared by all workers, states that each worker owns, and states that a module brings
+//! along with its router.
+//!
+//! Run it with `cargo run -p manage-state`, then try these in another terminal. It listens on
+//! `0.0.0.0:9527`.
+//!
+//! ```sh
+//! curl 0.0.0.0:9527/
+//! curl 0.0.0.0:9527/visits              # the visits of all workers
+//!
+//! curl -X PUT -d 'blue' 0.0.0.0:9527/kv/color
+//! curl 0.0.0.0:9527/kv/color
+//! curl 0.0.0.0:9527/kv/size             # 404
+//!
+//! curl 0.0.0.0:9527/metrics             # each worker counts its own reports
+//! curl 0.0.0.0:9527/stats               # the keys of all workers, and the ones this worker wrote
+//! ```
+//!
+//! Each curl opens a connection, and connections go to the workers in turn. The login counter
+//! belongs to each worker, so check it over the same connection:
+//!
+//! ```sh
+//! curl 0.0.0.0:9527/auth/login 0.0.0.0:9527/auth/stats    # login #1, then 1 login(s)
+//! ```
+
 use std::{
     cell::RefCell,
     collections::{BTreeMap, HashMap},

@@ -1,0 +1,4 @@
+0123456789abcdef
+These notes are long enough to show range requests.
+A client can ask for a part of the file with the Range header,
+and the server answers 206 Partial Content with just those bytes.

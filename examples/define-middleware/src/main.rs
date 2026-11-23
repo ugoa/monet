@@ -1,3 +1,20 @@
+//! The ways to define a middleware, the order in which middleware runs, and the routes each one
+//! wraps.
+//!
+//! Run it with `cargo run -p define-middleware`, then try these in another terminal. It listens on
+//! `0.0.0.0:9527`.
+//!
+//! ```sh
+//! curl -i 0.0.0.0:9527/order            # stdout: GET /order, outer >, inner >, handler, inner <, outer <
+//! curl -i 0.0.0.0:9527/order/skipped    # stdout: GET /order/skipped, handler
+//!
+//! curl 0.0.0.0:9527/private             # 401
+//! curl -H 'token: secret' 0.0.0.0:9527/private
+//! curl -H 'token: secret' 0.0.0.0:9527/private/stats
+//!
+//! curl -i 0.0.0.0:9527/panic            # 500, and the worker keeps serving
+//! ```
+
 use std::cell::{Cell, RefCell};
 
 use http::{HeaderValue, StatusCode};

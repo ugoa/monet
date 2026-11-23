@@ -1630,6 +1630,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "serve-static-dir"
+version = "0.0.0"
+dependencies = [
+ "http",
+ "monet",
+ "serde",
+]
+
+[[package]]
 name = "sharded-slab"
 version = "0.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"

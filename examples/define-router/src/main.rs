@@ -1,6 +1,32 @@
+//! The ways to build a router: method routes, path parameters, catch-alls, `nest`, `merge`,
+//! `serve_dir` and fallbacks.
+//!
+//! Run it with `cargo run -p define-router`, then try these in another terminal. It listens on
+//! `0.0.0.0:9527`.
+//!
+//! ```sh
+//! curl 0.0.0.0:9527/item
+//! curl -X POST 0.0.0.0:9527/item
+//! curl -X DELETE 0.0.0.0:9527/item
+//! curl -X PATCH 0.0.0.0:9527/item       # added by a second `.at("/item", ..)`
+//! curl -X PUT 0.0.0.0:9527/item         # 405, from the route's `.fallback(..)`
+//! curl -X POST 0.0.0.0:9527/anything
+//!
+//! curl 0.0.0.0:9527/public/hello
+//! curl 0.0.0.0:9527/users/35/posts/7
+//!
+//! curl 0.0.0.0:9527/users
+//! curl -X POST 0.0.0.0:9527/users
+//!
+//! curl 0.0.0.0:9527/files/docs/2024/report.pdf
+//! curl 0.0.0.0:9527/api/v2/proxy/users/7/posts
+//!
+//! curl 0.0.0.0:9527/nowhere             # 404, from the router's `.fallback(..)`
+//! ```
+
 use http::StatusCode;
 use monet::{
-    Error, Path, Request, Router, ServeDir, get, post,
+    Error, Path, Request, Router, get, post,
     router::{fallback, patch},
 };
 use serde::Deserialize;
@@ -95,8 +121,6 @@ async fn proxy(req: Request) -> Result<String, Error> {
 }
 
 fn main() {
-    let assets = concat!(env!("CARGO_MANIFEST_DIR"), "/assets");
-
     monet::Server::new(move || {
         Router::new()
             .at(
@@ -117,7 +141,6 @@ fn main() {
                 "/api/{version}",
                 Router::new().at("/proxy/{*rest}", get(proxy)),
             )
-            .serve_dir("/assets", ServeDir::new(assets))
             .fallback(not_found)
     })
     .bind("0.0.0.0:9527")
