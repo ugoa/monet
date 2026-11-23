@@ -39,18 +39,6 @@ fn public(path: &str) -> String {
     format!("{PUBLIC}/{path}")
 }
 
-// A static site at the root. `/about` serves `about.html`, and `style.css` is also served from
-// `style.css.br` or `style.css.gz` when the client accepts that encoding.
-fn site() -> Router {
-    let site = ServeDir::new(public("site"))
-        .html_as_default_extension(true)
-        .precompressed_br()
-        .precompressed_gzip();
-
-    // `wrap` applies to the routes added so far, so only the site's files get the header.
-    Router::new().serve_dir("/", site).wrap(cache_for_an_hour)
-}
-
 // A 304 must carry the same caching headers as the 200 it stands for.
 async fn cache_for_an_hour(req: Request, next: Next<'_>) -> Response {
     let mut resp = next.run(req).await;
@@ -61,12 +49,6 @@ async fn cache_for_an_hour(req: Request, next: Next<'_>) -> Response {
         );
     }
     resp
-}
-
-// The same folder serves every version of the docs. It is mounted at the root of a router that is
-// nested under a prefix with a parameter.
-fn docs() -> Router {
-    Router::new().serve_dir("/", ServeDir::new(public("docs")).fallback(missing_doc))
 }
 
 #[derive(Deserialize)]
@@ -101,14 +83,27 @@ fn main() {
             .append_index_html_on_directories(false)
             .fallback(missing_download);
 
+        let docs =
+            Router::new().serve_dir("/", ServeDir::new(public("docs")).fallback(missing_doc));
+
+        let site = Router::new()
+            .serve_dir(
+                "/",
+                ServeDir::new(public("site"))
+                    .html_as_default_extension(true)
+                    .precompressed_br()
+                    .precompressed_gzip(),
+            )
+            .wrap(cache_for_an_hour);
+
         Router::new()
             .at("/api/health", get(health))
             // ServeFile serves one file, and works like any other handler.
             .at("/robots.txt", get(ServeFile::new(public("robots.txt"))))
             .serve_dir("/app", app)
             .serve_dir("/downloads", downloads)
-            .nest("/docs/{version}", docs())
-            .merge(site())
+            .nest("/docs/{version}", docs)
+            .merge(site)
     })
     .bind("0.0.0.0:9527")
     .run();
