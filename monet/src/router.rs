@@ -273,7 +273,7 @@ impl Router {
     pub fn serve_dir(self, path: &str, dir: impl AsRef<Path>) -> Self {
         let wildcard_path = format!("{}/{{*{}}}", path.trim_end_matches('/'), NEST_TAIL_PARAM);
 
-        let mut layers = Layers::new(ServeDir::new(dir));
+        let mut layers = Layers::new(ServeDir::new(dir).redirect_path_prefix(path));
         let stripe_prefix_middleware = Rc::new(StripPrefix(Arc::new(path.to_string())));
         layers.push(stripe_prefix_middleware);
         self.at(&wildcard_path, Route::Service(layers))

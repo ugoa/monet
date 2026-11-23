@@ -324,13 +324,37 @@ impl Handler for ServeDir {
                 }
 
                 Err(err) => {
-                    #[cfg(feature = "tracing")]
-                    tracing::error!(error = %err, "Failed to read file");
-                    StatusCode::INTERNAL_SERVER_ERROR.into_response()
+                    if should_return_not_found(&err) {
+                        StatusCode::NOT_FOUND.into_response()
+                    } else {
+                        #[cfg(feature = "tracing")]
+                        tracing::error!(error = %err, "Failed to read file");
+                        StatusCode::INTERNAL_SERVER_ERROR.into_response()
+                    }
                 }
             }
         })
     }
+}
+
+fn should_return_not_found(err: &std::io::Error) -> bool {
+    #[cfg(unix)]
+    // `ENOTDIR` means a path component that should be a directory is a file,
+    // and `ENAMETOOLONG` means a path component exceeds the filesystem limit.
+    // Neither can refer to a resource that can be served.
+    // When `io_error_more` lands, this can be changed
+    // to checking for `io::ErrorKind::NotADirectory` and
+    // `io::ErrorKind::InvalidFilename`.
+    // https://github.com/rust-lang/rust/issues/86442
+    let error_is_invalid_path =
+        matches!(err.raw_os_error(), Some(libc::ENOTDIR | libc::ENAMETOOLONG));
+    #[cfg(not(unix))]
+    let error_is_invalid_path = false;
+
+    matches!(
+        err.kind(),
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied
+    ) || error_is_invalid_path
 }
 
 async fn build_response(output: FileOpened) -> Response {
