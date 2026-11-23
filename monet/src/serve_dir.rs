@@ -128,6 +128,123 @@ impl ServeDir {
             backend: TokioBackend,
         }
     }
+
+    pub fn precompressed_gzip(mut self) -> Self {
+        self.precompressed_variants
+            .get_or_insert(Default::default())
+            .gzip = true;
+        self
+    }
+
+    pub fn precompressed_br(mut self) -> Self {
+        self.precompressed_variants
+            .get_or_insert(Default::default())
+            .br = true;
+        self
+    }
+
+    pub fn precompressed_deflate(mut self) -> Self {
+        self.precompressed_variants
+            .get_or_insert(Default::default())
+            .deflate = true;
+        self
+    }
+
+    pub fn precompressed_zstd(mut self) -> Self {
+        self.precompressed_variants
+            .get_or_insert(Default::default())
+            .zstd = true;
+        self
+    }
+
+    /// Configure whether syntactically valid multi-range requests should be ignored.
+    ///
+    /// When enabled, a request containing multiple byte ranges is served as a normal full
+    /// response with status `200 OK`, as if the `Range` header were absent. This check happens
+    /// before semantic range validation, so overlapping, reversed, or otherwise unsatisfiable
+    /// multi-range requests are also ignored. Malformed range headers and unsatisfiable
+    /// single-range requests still result in `416 Range Not Satisfiable`.
+    ///
+    /// Defaults to `false`.
+    pub fn ignore_multi_range_requests(mut self, ignore: bool) -> Self {
+        self.ignore_multi_range_requests = ignore;
+        self
+    }
+
+    /// If the requested path is a directory append `index.html`.
+    ///
+    /// This is useful for static sites.
+    ///
+    /// Defaults to `true`.
+    pub fn append_index_html_on_directories(mut self, append: bool) -> Self {
+        match &mut self.variant {
+            ServeVariant::Directory {
+                append_index_html_on_directories,
+                ..
+            } => {
+                *append_index_html_on_directories = append;
+                self
+            }
+            ServeVariant::SingleFile { mime: _ } => self,
+        }
+    }
+
+    /// Whether to redirect directory requests without a trailing slash.
+    ///
+    /// When enabled, a request to `/dir` redirects to `/dir/`. When disabled,
+    /// `/dir/index.html` is served directly at `/dir` if
+    /// [`append_index_html_on_directories`](Self::append_index_html_on_directories) is enabled.
+    ///
+    /// Defaults to `true`.
+    pub fn redirect_to_trailing_slash(mut self, redirect: bool) -> Self {
+        match &mut self.variant {
+            ServeVariant::Directory {
+                redirect_to_trailing_slash,
+                ..
+            } => {
+                *redirect_to_trailing_slash = redirect;
+                self
+            }
+            ServeVariant::SingleFile { mime: _ } => self,
+        }
+    }
+
+    /// If the requested path doesn't specify a file extension, append `.html`.
+    ///
+    /// Defaults to `false`.
+    pub fn html_as_default_extension(mut self, append: bool) -> Self {
+        match &mut self.variant {
+            ServeVariant::Directory {
+                html_as_default_extension,
+                ..
+            } => {
+                *html_as_default_extension = append;
+                self
+            }
+            ServeVariant::SingleFile { mime: _ } => self,
+        }
+    }
+
+    /// Sets a path to be prepended when performing a trailing slash redirect.
+    ///
+    /// This is useful when you want to serve the files at another location than `/`, for example
+    /// when you are using multiple services and want this instance to handle `/static/<path>`.
+    /// In that example, you should pass in `/static` so that a trailing slash redirect does not
+    /// redirect to `/<path>/` but instead to `/static/<path>/`
+    ///
+    /// The default is the empty string.
+    pub fn redirect_path_prefix(mut self, prefix: impl Into<String>) -> Self {
+        self.redirect_path_prefix = prefix.into();
+        self
+    }
+
+    /// Set a specific read buffer chunk size.
+    ///
+    /// The default capacity is 64kb.
+    pub fn with_buf_chunk_size(mut self, chunk_size: usize) -> Self {
+        self.buf_chunk_size = chunk_size;
+        self
+    }
 }
 
 impl Handler for ServeDir {

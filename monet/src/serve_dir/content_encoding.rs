@@ -1,9 +1,9 @@
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct PrecompressedVariants {
-    gzip: bool,
-    deflate: bool,
-    br: bool,
-    zstd: bool,
+pub(super) struct PrecompressedVariants {
+    pub(super) gzip: bool,
+    pub(super) deflate: bool,
+    pub(super) br: bool,
+    pub(super) zstd: bool,
 }
 
 impl SupportedEncodings for PrecompressedVariants {

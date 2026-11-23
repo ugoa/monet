@@ -42,6 +42,7 @@ pub(super) enum RangeError {
 
 pub(super) struct FileOpened {
     pub(super) extent: FileRequestExtent,
+    // Not used. Since we read file as whole for now.
     pub(super) chunk_size: usize,
     pub(super) mime_header_value: HeaderValue,
     pub(super) maybe_encoding: Option<Encoding>,
