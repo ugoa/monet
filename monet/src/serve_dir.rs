@@ -2,10 +2,14 @@ mod backend;
 pub(crate) mod content_encoding;
 pub(crate) mod headers;
 pub(crate) mod open_file;
+mod serve_file;
+#[cfg(all(test, feature = "tokio-rt"))]
+mod tests;
 
 use std::{
     path::{Component, Path, PathBuf},
     pin::Pin,
+    rc::Rc,
     task::{Context, Poll},
 };
 
@@ -20,9 +24,12 @@ use pin_project_lite::pin_project;
 use tokio::io::{AsyncRead, AsyncReadExt, Take};
 use tokio_util::io::ReaderStream;
 
+pub use self::serve_file::ServeFile;
 use crate::{
     Handler, IntoResponse, NEVER_FAIL, Request, Response, ResponseFuture,
     body::Body,
+    handler::IntoHandler,
+    router::{method_not_allowed, url::MatchedNestedPath},
     serve_dir::{
         backend::TokioBackend,
         content_encoding::{Encoding, PrecompressedVariants, encodings},
@@ -36,7 +43,8 @@ const DEFAULT_CAPACITY: usize = 65536;
 #[derive(Clone, Debug)]
 pub struct ServeDir<B = TokioBackend> {
     base: PathBuf,
-    redirect_path_prefix: String,
+    mounted: bool,
+    fallback: Option<Rc<dyn Handler>>,
     buf_chunk_size: usize,
     ignore_multi_range_requests: bool,
     precompressed_variants: Option<PrecompressedVariants>,
@@ -108,7 +116,8 @@ impl ServeDir {
 
         Self {
             base,
-            redirect_path_prefix: String::new(),
+            mounted: false,
+            fallback: None,
             buf_chunk_size: DEFAULT_CAPACITY,
             ignore_multi_range_requests: false,
             precompressed_variants: None,
@@ -119,6 +128,32 @@ impl ServeDir {
             },
             backend: TokioBackend,
         }
+    }
+
+    pub(crate) fn new_single_file<P>(path: P, mime: HeaderValue) -> Self
+    where
+        P: AsRef<Path>,
+    {
+        Self {
+            base: path.as_ref().to_owned(),
+            mounted: false,
+            fallback: None,
+            buf_chunk_size: DEFAULT_CAPACITY,
+            ignore_multi_range_requests: false,
+            precompressed_variants: None,
+            variant: ServeVariant::SingleFile { mime },
+            backend: TokioBackend,
+        }
+    }
+
+    pub(crate) fn mounted(mut self) -> Self {
+        self.mounted = true;
+        self
+    }
+
+    pub fn fallback<M>(mut self, handler: impl IntoHandler<M>) -> Self {
+        self.fallback = Some(Rc::new(handler.into_handler()));
+        self
     }
 
     pub fn precompressed_gzip(mut self) -> Self {
@@ -217,19 +252,6 @@ impl ServeDir {
         }
     }
 
-    /// Sets a path to be prepended when performing a trailing slash redirect.
-    ///
-    /// This is useful when you want to serve the files at another location than `/`, for example
-    /// when you are using multiple services and want this instance to handle `/static/<path>`.
-    /// In that example, you should pass in `/static` so that a trailing slash redirect does not
-    /// redirect to `/<path>/` but instead to `/static/<path>/`
-    ///
-    /// The default is the empty string.
-    pub fn redirect_path_prefix(mut self, prefix: impl Into<String>) -> Self {
-        self.redirect_path_prefix = prefix.into();
-        self
-    }
-
     /// Set a specific read buffer chunk size.
     ///
     /// The default capacity is 64kb.
@@ -240,20 +262,24 @@ impl ServeDir {
 }
 
 impl Handler for ServeDir {
-    fn call<'a>(&'a self, _states: &'a States, req: Request) -> ResponseFuture<'a> {
+    fn call<'a>(&'a self, states: &'a States, req: Request) -> ResponseFuture<'a> {
         Box::pin(async move {
             if ![Method::GET, Method::HEAD].contains(req.method()) {
-                return StatusCode::METHOD_NOT_ALLOWED.into_response();
+                return method_not_allowed(HeaderValue::from_static("GET, HEAD"));
             }
+
+            let requested_path = if self.mounted {
+                req.ext::<MatchedNestedPath>().map_or("", |tail| &tail.0)
+            } else {
+                req.uri().path()
+            };
 
             let Some(path_to_file) = self
                 .variant
-                .build_and_validate_path(&self.base, req.uri().path())
+                .build_and_validate_path(&self.base, requested_path)
             else {
-                return StatusCode::NOT_FOUND.into_response();
+                return self.call_fallback(states, req).await;
             };
-
-            let redirect_path_prefix = self.redirect_path_prefix.clone();
 
             let buf_chunk_size = self.buf_chunk_size;
             let ignore_multi_range_requests = self.ignore_multi_range_requests;
@@ -272,9 +298,8 @@ impl Handler for ServeDir {
 
             let open_file_output = open_file::open_file(open_file::OpenFileRequest {
                 variant: self.variant.clone(),
-                redirect_path_prefix,
                 path_to_file,
-                req,
+                req: &req,
                 negotiated_encodings,
                 range_header,
                 buf_chunk_size,
@@ -294,7 +319,7 @@ impl Handler for ServeDir {
                 }
 
                 Ok(OpenFileOutput::FileNotFound | OpenFileOutput::InvalidFilename) => {
-                    StatusCode::NOT_FOUND.into_response()
+                    self.call_fallback(states, req).await
                 }
 
                 Ok(OpenFileOutput::PreconditionFailed) => {
@@ -323,17 +348,24 @@ impl Handler for ServeDir {
                     StatusCode::INTERNAL_SERVER_ERROR.into_response()
                 }
 
+                Err(err) if should_return_not_found(&err) => self.call_fallback(states, req).await,
+
                 Err(err) => {
-                    if should_return_not_found(&err) {
-                        StatusCode::NOT_FOUND.into_response()
-                    } else {
-                        #[cfg(feature = "tracing")]
-                        tracing::error!(error = %err, "Failed to read file");
-                        StatusCode::INTERNAL_SERVER_ERROR.into_response()
-                    }
+                    #[cfg(feature = "tracing")]
+                    tracing::error!(error = %err, "Failed to read file");
+                    StatusCode::INTERNAL_SERVER_ERROR.into_response()
                 }
             }
         })
+    }
+}
+
+impl ServeDir {
+    async fn call_fallback(&self, states: &States, req: Request) -> Response {
+        match &self.fallback {
+            Some(fallback) => fallback.call(states, req).await,
+            None => StatusCode::NOT_FOUND.into_response(),
+        }
     }
 }
 

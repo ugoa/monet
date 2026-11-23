@@ -5,22 +5,53 @@
 
 ## Decision
 
+- `ServeDir` and `ServeFile` are ported from tower-http and adapted to monet: they are handlers
+  rather than tower services, and they read each file whole.
+- `Router::serve_dir(prefix, serve_dir)` registers `{prefix}`, `{prefix}/` and `{prefix}/{*tail}`
+  as `GET` routes, so `/assets` and `/assets/` reach the directory as well as the files under it.
+  A trailing slash on the prefix is ignored, and a prefix of `/` registers `/` and `/{*tail}`. The
+  router handles the method as for any route: `HEAD` is served by `GET`, and other methods get a
+  405 with `Allow: GET, HEAD`.
+- A mounted `ServeDir` takes the file path from the matched tail, and a `ServeDir` used directly as
+  a handler takes it from the full URI path. The URI is never rewritten, so the trailing-slash
+  redirect is built from the full request path and query, and stays correct at any nesting depth
+  and with parameters in the prefix.
 - Each decoded segment of a request path must consist only of normal path components, which
   rejects `..`, roots and Windows prefixes such as `/foo/c:/bar`. This follows the fix for the same
   problem in tower-http.
 - Opening a path that contains a NUL byte fails with `InvalidInput`, which is the only case in
   which it does. That case is reported as an invalid file name.
-- A request for a directory is meant to serve its `index.html` only when appending `index.html` is
-  turned on, and to be reported as not found otherwise.
-- Responses carry `Last-Modified`, and the handler evaluates `If-Modified-Since` and
-  `If-Unmodified-Since`.
-- Only `GET` and `HEAD` are allowed; other methods get a 405, and a path that fails validation gets
-  a 404.
+- A request for a directory serves its `index.html` when appending `index.html` is turned on, and
+  is reported as not found otherwise. Without a trailing slash, the request is redirected to the
+  path with one, unless that redirect is turned off.
+- Responses carry `ETag` and `Last-Modified`. Preconditions are evaluated in the order that RFC 9110
+  §13.2.2 gives: `If-Match`, `If-Unmodified-Since`, `If-None-Match` and `If-Modified-Since`. A
+  failed `If-Match` or `If-Unmodified-Since` gives a 412, and a matching `If-None-Match` or an
+  unmodified `If-Modified-Since` gives a 304.
+- A single byte range gives a 206, and `If-Range` drops the range when its validator doesn't match.
+  Multiple ranges give a 416 unless they are configured to be ignored, in which case the whole file
+  is served. An unsatisfiable range gives a 416 with `Content-Range: bytes */<size>`.
+- Precompressed files are opt-in per encoding. The encoding is negotiated from `Accept-Encoding`,
+  the uncompressed file is served when no precompressed variant exists, and `Vary:
+  accept-encoding` is sent whenever precompression is configured.
+- A missing file, a path that fails validation, an invalid file name, and the I/O errors
+  `NotFound`, `PermissionDenied`, `ENOTDIR` and `ENAMETOOLONG` go to the `ServeDir`'s fallback, or
+  get a 404 without one. The fallback is a monet handler: it receives the original request and the
+  worker's states. Redirects, 304, 412, 416 and other I/O errors, which get a 500, never reach it.
+- The router's own fallback never handles a path under a mount, because the mount's route has
+  already matched. An app that wants the same response in both places passes the same handler to
+  both.
+- `ServeDir` answers methods other than `GET` and `HEAD` with a 405 and `Allow: GET, HEAD` itself,
+  for when it is used directly as a handler.
 
 ## Consequences
 
-- Today, every outcome other than a served file panics and closes the connection: a missing file,
-  a directory without an index, a 304, a 412 and an invalid file name. This and the other known
-  gaps are tracked as issue drafts in `docs/issues`: files are read into memory whole, range
-  requests and precompressed files are not supported, and the conditional requests compare times
-  imprecisely.
+- Files are read into memory whole, which issue draft 001 tracks.
+- `ServeDir` works only on the tokio runtime, and the build with the `compio-rt` feature fails.
+- A `serve_dir("/", ..)` inside a router that is nested at `/app` redirects `/app` to `/app/`,
+  which then gets a 404, because nesting maps an inner `/` to the prefix itself and no route
+  matches `/app/`. Mounting with `serve_dir("/app", ..)` on the outer router avoids this.
+- The startup check of missing states doesn't cover the fallback's states yet.
+- Windows reserved device names such as `CON` are not rejected.
+- A file that shrinks between reading its metadata and reading its contents gives a body shorter
+  than its `Content-Length`.

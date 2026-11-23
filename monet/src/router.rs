@@ -7,21 +7,19 @@ use std::{
     cell::RefCell,
     collections::{HashMap, hash_map::Entry},
     future::ready,
-    path::Path,
     rc::Rc,
-    sync::Arc,
 };
 
-use http::{Method, StatusCode};
+use http::{HeaderValue, Method, StatusCode, header};
 use matchit::InsertError;
 
 use crate::{
     NEVER_FAIL, ServeDir,
     handler::{Handler, IntoHandler},
-    middleware::{IntoMiddleware, Middleware, strip_prefix::StripPrefix},
+    middleware::{IntoMiddleware, Middleware},
     request::Request,
     response::{IntoResponse, Response, ResponseFuture},
-    router::url::{FALLBACK_PARAM_WILDCARD, NEST_TAIL_PARAM, insert_matched_params},
+    router::url::{FALLBACK_PARAM_WILDCARD, NEST_TAIL_PARAM_WILDCARD, insert_matched_params},
     state::{StateMetadata, States},
 };
 
@@ -159,7 +157,7 @@ impl Router {
                     } else {
                         return match &mr.method_fallback {
                             Some(fallback) => fallback.call(states, req),
-                            None => Box::pin(ready(StatusCode::METHOD_NOT_ALLOWED.into_response())),
+                            None => Box::pin(ready(method_not_allowed(mr.allow()))),
                         };
                     }
                 }
@@ -270,13 +268,24 @@ impl Router {
         self
     }
 
-    pub fn serve_dir(self, path: &str, dir: impl AsRef<Path>) -> Self {
-        let wildcard_path = format!("{}/{{*{}}}", path.trim_end_matches('/'), NEST_TAIL_PARAM);
+    pub fn serve_dir(mut self, prefix: &str, serve_dir: ServeDir) -> Self {
+        assert!(prefix.starts_with('/'));
 
-        let mut layers = Layers::new(ServeDir::new(dir).redirect_path_prefix(path));
-        let stripe_prefix_middleware = Rc::new(StripPrefix(Arc::new(path.to_string())));
-        layers.push(stripe_prefix_middleware);
-        self.at(&wildcard_path, Route::Service(layers))
+        let serve_dir = serve_dir.mounted();
+        let prefix = prefix.trim_end_matches('/');
+        let paths = if prefix.is_empty() {
+            vec!["/".to_string(), NEST_TAIL_PARAM_WILDCARD.to_string()]
+        } else {
+            vec![
+                prefix.to_string(),
+                format!("{prefix}/"),
+                format!("{prefix}{NEST_TAIL_PARAM_WILDCARD}"),
+            ]
+        };
+        for path in paths {
+            self = self.at(&path, get(serve_dir.clone()));
+        }
+        self
     }
 
     pub fn wrap<M>(mut self, mw: impl IntoMiddleware<M>) -> Self {
@@ -492,6 +501,35 @@ impl MethodRoute {
         Default::default()
     }
 
+    fn allow(&self) -> HeaderValue {
+        const ORDER: [Method; 9] = [
+            Method::GET,
+            Method::HEAD,
+            Method::POST,
+            Method::PUT,
+            Method::PATCH,
+            Method::DELETE,
+            Method::OPTIONS,
+            Method::TRACE,
+            Method::CONNECT,
+        ];
+
+        let mut methods: Vec<&Method> = self.map.keys().collect();
+        if self.map.contains_key(&Method::GET) && !self.map.contains_key(&Method::HEAD) {
+            methods.push(&Method::HEAD);
+        }
+        methods.sort_by_key(|method| {
+            let rank = ORDER
+                .iter()
+                .position(|m| m == *method)
+                .unwrap_or(ORDER.len());
+            (rank, method.as_str())
+        });
+
+        let methods: Vec<&str> = methods.iter().map(|method| method.as_str()).collect();
+        HeaderValue::from_str(&methods.join(", ")).expect(NEVER_FAIL)
+    }
+
     pub fn fallback<M>(&mut self, handler: impl IntoHandler<M>) {
         self.method_fallback = Some(Rc::new(handler.into_handler()));
     }
@@ -506,6 +544,12 @@ impl MethodRoute {
             }
         };
     }
+}
+
+pub(crate) fn method_not_allowed(allow: HeaderValue) -> Response {
+    let mut response = StatusCode::METHOD_NOT_ALLOWED.into_response();
+    response.headers_mut().insert(header::ALLOW, allow);
+    response
 }
 
 fn concat_path(prefix: &str, rest: &str) -> String {

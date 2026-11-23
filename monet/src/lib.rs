@@ -30,7 +30,7 @@ pub use crate::{
     response::{IntoResponse, Response, ResponseFuture},
     router::{Next, Router, get, post},
     runtime::block_on,
-    serve_dir::ServeDir,
+    serve_dir::{ServeDir, ServeFile},
     server::{IntoApp, ListenAddr, Server, Unbound},
     shutdown::ShutdownHandle,
     state::States,

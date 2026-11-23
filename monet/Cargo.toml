@@ -75,8 +75,9 @@ tracing-subscriber = { version =  "0.3.23", features = [ "env-filter" ] }
 smallvec = "1.15.2"
 
 [dev-dependencies]
-quickcheck = "1.0"
-quickcheck_macros = "1.0"
+brotli = "8"
+flate2 = "1"
+zstd = "0.13"
 
 
 [lints]

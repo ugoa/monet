@@ -604,6 +604,35 @@ mod fallbacks {
         assert_eq!(send(&router, Method::HEAD, "/page").0, StatusCode::OK);
     }
 
+    fn allow(router: &Router, method: Method, uri: &str) -> Option<String> {
+        crate::runtime::block_on(async {
+            let resp = router.dispatch(&States::new(), request(method, uri)).await;
+            resp.headers()
+                .get(http::header::ALLOW)
+                .map(|value| value.to_str().unwrap().to_owned())
+        })
+    }
+
+    #[test]
+    fn a_405_lists_the_allowed_methods() {
+        let router = Router::new()
+            .at("/page", get(page).delete(page).post(page))
+            .at("/form", post(page))
+            .at("/both", get(page).head(page));
+        assert_eq!(
+            allow(&router, Method::PUT, "/page").as_deref(),
+            Some("GET, HEAD, POST, DELETE")
+        );
+        assert_eq!(
+            allow(&router, Method::GET, "/form").as_deref(),
+            Some("POST")
+        );
+        assert_eq!(
+            allow(&router, Method::PUT, "/both").as_deref(),
+            Some("GET, HEAD")
+        );
+    }
+
     #[test]
     fn a_route_fallback_handles_every_method_that_the_route_does_not() {
         let router = Router::new()

@@ -1,5 +1,4 @@
 pub mod catch_panic;
-pub mod strip_prefix;
 
 use std::{any::type_name, marker::PhantomData};
 

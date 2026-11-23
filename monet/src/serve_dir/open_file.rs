@@ -57,11 +57,10 @@ pub(super) enum FileRequestExtent {
     Head(u64),
 }
 
-pub(super) struct OpenFileRequest<B> {
+pub(super) struct OpenFileRequest<'a, B> {
     pub(super) variant: ServeVariant,
-    pub(super) redirect_path_prefix: String,
     pub(super) path_to_file: PathBuf,
-    pub(super) req: Request,
+    pub(super) req: &'a Request,
     pub(super) negotiated_encodings: Vec<(Encoding, QValue)>,
     pub(super) range_header: Option<String>,
     pub(super) buf_chunk_size: usize,
@@ -71,11 +70,10 @@ pub(super) struct OpenFileRequest<B> {
 }
 
 pub(super) async fn open_file<B: Backend>(
-    request: OpenFileRequest<B>,
+    request: OpenFileRequest<'_, B>,
 ) -> io::Result<OpenFileOutput> {
     let OpenFileRequest {
         variant,
-        redirect_path_prefix,
         mut path_to_file,
         req,
         negotiated_encodings,
@@ -118,7 +116,6 @@ pub(super) async fn open_file<B: Backend>(
             // returned which corresponds to a Some(output). Otherwise the path might be
             // modified and proceed to the open file/metadata future.
             if let Some(output) = maybe_redirect_or_append_path(
-                &redirect_path_prefix,
                 &mut path_to_file,
                 req.uri(),
                 append_index_html_on_directories,
@@ -416,7 +413,6 @@ async fn file_metadata_with_fallback<B: Backend>(
 }
 
 async fn maybe_redirect_or_append_path<B: Backend>(
-    redirect_path_prefix: &str,
     path_to_file: &mut PathBuf,
     uri: &Uri,
     append_index_html_on_directories: bool,
@@ -450,7 +446,7 @@ async fn maybe_redirect_or_append_path<B: Backend>(
         path_to_file.push("index.html");
         Ok(None)
     } else {
-        let uri = match append_slash_on_path(uri.clone(), redirect_path_prefix) {
+        let uri = match append_slash_on_path(uri.clone()) {
             Ok(uri) => uri,
             Err(err) => return Ok(Some(err)),
         };
@@ -511,7 +507,7 @@ async fn is_dir<B: Backend>(path_to_file: &Path, backend: &B) -> io::Result<Opti
     }
 }
 
-fn append_slash_on_path(uri: Uri, redirect_path_prefix: &str) -> Result<Uri, OpenFileOutput> {
+fn append_slash_on_path(uri: Uri) -> Result<Uri, OpenFileOutput> {
     let http::uri::Parts {
         scheme,
         authority,
@@ -531,16 +527,12 @@ fn append_slash_on_path(uri: Uri, redirect_path_prefix: &str) -> Result<Uri, Ope
 
     let uri_builder = if let Some(path_and_query) = path_and_query {
         if let Some(query) = path_and_query.query() {
-            uri_builder.path_and_query(format!(
-                "{redirect_path_prefix}{}/?{}",
-                path_and_query.path(),
-                query
-            ))
+            uri_builder.path_and_query(format!("{}/?{}", path_and_query.path(), query))
         } else {
-            uri_builder.path_and_query(format!("{redirect_path_prefix}{}/", path_and_query.path()))
+            uri_builder.path_and_query(format!("{}/", path_and_query.path()))
         }
     } else {
-        uri_builder.path_and_query(format!("{redirect_path_prefix}/"))
+        uri_builder.path_and_query("/")
     };
 
     uri_builder.build().map_err(|_err| {

@@ -168,12 +168,16 @@ started through `monet::rt`, such as `tokio::spawn`, are not part of a graceful 
 - `Router::new().at(path, route)` adds a route. A route is built from `get`, `post`, `put`, `patch`,
   `delete`, `head`, `options`, `trace` and `connect`, chained as `get(a).post(b)`.
   `get(a).fallback(b)` handles every other method with `b`; without a fallback, the route answers
-  405. `fallback(handler)` on its own handles every method.
+  405 with an `Allow` header that lists its methods. `fallback(handler)` on its own handles every
+  method.
 - Paths support named parameters, such as `/users/{id}`, and catch-all wildcards, such as
   `/files/{*rest}`.
 - `nest(prefix, router)` mounts a sub-router, and `merge(router)` combines two routers.
-- `serve_dir(path, dir)` serves static files. It detects MIME types, serves `index.html` for
-  directories, and supports `Last-Modified` and conditional requests.
+- `serve_dir(prefix, ServeDir::new(dir))` serves static files under a prefix. It detects MIME
+  types, serves `index.html` for directories, supports ETags, conditional requests and range
+  requests, and can serve precompressed files. `ServeDir::fallback(handler)` handles the files that
+  don't exist, for example with `ServeFile::new("dist/index.html")`; without one, ServeDir answers
+  404. `ServeFile::new(path)` serves a single file.
 - `Router::fallback(handler)` handles every path that no route matches; without one, the router
   answers 404.
 

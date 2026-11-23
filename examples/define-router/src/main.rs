@@ -1,6 +1,6 @@
 use http::StatusCode;
 use monet::{
-    Error, Path, Request, Router, get, post,
+    Error, Path, Request, Router, ServeDir, get, post,
     router::{fallback, patch},
 };
 use serde::Deserialize;
@@ -117,7 +117,7 @@ fn main() {
                 "/api/{version}",
                 Router::new().at("/proxy/{*rest}", get(proxy)),
             )
-            .serve_dir("/assets", assets)
+            .serve_dir("/assets", ServeDir::new(assets))
             .fallback(not_found)
     })
     .bind("0.0.0.0:9527")
