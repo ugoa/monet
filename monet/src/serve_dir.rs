@@ -204,7 +204,7 @@ impl Handler for ServeDir {
                     if let Some(last_modified) = last_modified {
                         resp.headers_mut().insert(
                             header::LAST_MODIFIED,
-                            HeaderValue::from_str(&last_modified.0.to_string()).unwrap(),
+                            HeaderValue::from_str(&last_modified.0.to_string()).expect(NEVER_FAIL),
                         );
                     }
                     resp
@@ -214,7 +214,11 @@ impl Handler for ServeDir {
                     StatusCode::INTERNAL_SERVER_ERROR.into_response()
                 }
 
-                Err(_err) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+                Err(err) => {
+                    #[cfg(feature = "tracing")]
+                    tracing::error!(error = %err, "Failed to read file");
+                    StatusCode::INTERNAL_SERVER_ERROR.into_response()
+                }
             }
         })
     }
