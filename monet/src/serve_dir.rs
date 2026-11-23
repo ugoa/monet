@@ -79,14 +79,6 @@ impl ServeVariant {
                                 .components()
                                 .all(|c| matches!(c, Component::Normal(_)))
                             {
-                                #[cfg(windows)]
-                                {
-                                    use std::os::windows::ffi::OsStrExt;
-                                    if is_reserved_dos_name(|| comp.encode_wide()) {
-                                        return None;
-                                    }
-                                }
-
                                 path_to_file.push(comp)
                             } else {
                                 return None;
@@ -250,7 +242,7 @@ impl ServeDir {
 impl Handler for ServeDir {
     fn call<'a>(&'a self, _states: &'a States, req: Request) -> ResponseFuture<'a> {
         Box::pin(async move {
-            if [Method::GET, Method::HEAD].contains(req.method()) {
+            if ![Method::GET, Method::HEAD].contains(req.method()) {
                 return StatusCode::METHOD_NOT_ALLOWED.into_response();
             }
 
@@ -374,13 +366,26 @@ async fn build_response(output: FileOpened) -> Response {
 
     match output.maybe_range {
         Some(Ok(range)) => {
-            let (body, content_length): (Body, u64) = if let Some(mut reader) = maybe_reader {
+            let body: Body = if let Some(reader) = maybe_reader {
                 let range_size = range.end() - range.start() + 1;
                 let mut buffer: Vec<u8> = Vec::with_capacity(range_size as usize);
-                reader.read_to_end(&mut buffer).await.unwrap();
-                (Body::new(http_body_util::Full::from(buffer)), range_size)
+                if reader
+                    .take(range_size)
+                    .read_to_end(&mut buffer)
+                    .await
+                    .is_err()
+                {
+                    return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+                }
+                Body::new(http_body_util::Full::from(buffer))
             } else {
-                (Body::empty(), 0)
+                Body::empty()
+            };
+
+            let content_length = if size == 0 {
+                0
+            } else {
+                range.end() - range.start() + 1
             };
 
             builder
@@ -391,7 +396,7 @@ async fn build_response(output: FileOpened) -> Response {
                 .header(header::CONTENT_LENGTH, content_length)
                 .status(StatusCode::PARTIAL_CONTENT)
                 .body(body)
-                .unwrap()
+                .expect(NEVER_FAIL)
         }
         Some(Err(RangeError::MultipleRangesNotSupported)) => {
             builder = builder.header(header::CONTENT_RANGE, format!("bytes */{}", size));
@@ -424,13 +429,18 @@ async fn build_response(output: FileOpened) -> Response {
 
         // Not a range request
         None => {
-            let mut response = if let Some(mut reader) = maybe_reader {
+            let body = if let Some(reader) = maybe_reader {
                 let mut buffer: Vec<u8> = Vec::with_capacity(size as usize);
-                reader.read_to_end(&mut buffer).await.unwrap();
-                buffer.into_response()
+                if reader.take(size).read_to_end(&mut buffer).await.is_err() {
+                    return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+                }
+                Body::new(http_body_util::Full::from(buffer))
             } else {
-                ().into_response()
+                Body::empty()
             };
+
+            let mut response = builder.body(body).expect(NEVER_FAIL);
+
             response
                 .headers_mut()
                 .insert(header::CONTENT_LENGTH, size.into());
