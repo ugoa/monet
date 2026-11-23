@@ -678,8 +678,33 @@ mod fallbacks {
         assert_eq!(body(&router, "/api/users"), "page");
         assert_eq!(body(&router, "/api/nope"), "api fallback for /api/nope");
         assert_eq!(body(&router, "/api"), "api fallback for /api");
+        assert_eq!(body(&router, "/api/"), "api fallback for /api/");
         assert_eq!(body(&router, "/apix"), "site fallback for /apix");
         assert_eq!(body(&router, "/nope"), "site fallback for /nope");
+    }
+
+    #[test]
+    fn a_nested_fallback_covers_both_forms_of_a_prefix_with_a_slash() {
+        let api = Router::new().at("/", get(page)).fallback(api_fallback);
+        let router = Router::new().nest("/api/", api).fallback(site_fallback);
+
+        assert_eq!(body(&router, "/api/"), "page");
+        assert_eq!(body(&router, "/api"), "api fallback for /api");
+        assert_eq!(body(&router, "/api/nope"), "api fallback for /api/nope");
+    }
+
+    #[test]
+    fn a_real_route_at_either_form_of_the_prefix_wins_over_the_nested_fallback() {
+        let api = Router::new().at("/", get(page)).fallback(api_fallback);
+        let router = Router::new().nest("/api", api);
+
+        assert_eq!(body(&router, "/api"), "page");
+        assert_eq!(body(&router, "/api/"), "api fallback for /api/");
+
+        let api = Router::new().fallback(api_fallback);
+        let router = Router::new().at("/api/", get(page)).nest("/api", api);
+        assert_eq!(body(&router, "/api/"), "page");
+        assert_eq!(body(&router, "/api"), "api fallback for /api");
     }
 
     #[test]
@@ -710,6 +735,7 @@ mod fallbacks {
 
         assert_eq!(body(&router, "/users/7"), "page");
         assert_eq!(body(&router, "/users"), "api fallback for /users");
+        assert_eq!(body(&router, "/users/"), "api fallback for /users/");
         assert_eq!(
             body(&router, "/users/7/deep"),
             "site fallback for /users/7/deep"

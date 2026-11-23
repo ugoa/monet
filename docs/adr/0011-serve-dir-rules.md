@@ -12,6 +12,11 @@
   A trailing slash on the prefix is ignored, and a prefix of `/` registers `/` and `/{*tail}`. The
   router handles the method as for any route: `HEAD` is served by `GET`, and other methods get a
   405 with `Allow: GET, HEAD`.
+- When a router with `serve_dir("/", ..)` is nested at `/app` or `/app/`, its root answers at both
+  `/app` and `/app/`, so the redirect from `/app` always reaches the index. A plain `/` route keeps
+  a single URL when nested, because serving one page at two URLs breaks relative links and lets
+  requests slip past middleware that compares paths. The two forms are separate routes with
+  copied layers, so a later `wrap` runs once on each.
 - A mounted `ServeDir` takes the file path from the matched tail, and a `ServeDir` used directly as
   a handler takes it from the full URI path. The URI is never rewritten, so the trailing-slash
   redirect is built from the full request path and query, and stays correct at any nesting depth
@@ -48,9 +53,6 @@
 
 - Files are read into memory whole, which issue draft 001 tracks.
 - `ServeDir` works only on the tokio runtime, and the build with the `compio-rt` feature fails.
-- A `serve_dir("/", ..)` inside a router that is nested at `/app` redirects `/app` to `/app/`,
-  which then gets a 404, because nesting maps an inner `/` to the prefix itself and no route
-  matches `/app/`. Mounting with `serve_dir("/app", ..)` on the outer router avoids this.
 - The startup check of missing states doesn't cover the fallback's states yet.
 - Windows reserved device names such as `CON` are not rejected.
 - A file that shrinks between reading its metadata and reading its contents gives a body shorter

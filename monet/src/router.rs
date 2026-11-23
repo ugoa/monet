@@ -31,6 +31,9 @@ pub struct Router {
     id_to_path: HashMap<RouteId, Rc<str>>,
     routes: Vec<Route>,
     fallback: Option<Rc<dyn Handler>>,
+    // Set when `serve_dir("/", ..)` registered the `/` route, so that `nest` can map it to both
+    // `prefix` and `prefix/`.
+    serves_dir_at_root: bool,
 }
 
 #[derive(Debug)]
@@ -227,6 +230,7 @@ impl Router {
                 panic!("Cannot merge two `Router`s that both have a fallback")
             }
         }
+        self.serves_dir_at_root |= other.serves_dir_at_root;
 
         for (id, route) in other.routes.into_iter().enumerate() {
             let path = other.id_to_path.get(&id).expect(NEVER_FAIL);
@@ -247,19 +251,33 @@ impl Router {
             panic!("Invalid route: nested routes cannot contain wildcards (*)");
         }
 
-        // Register the inner fallback at these paths, for a prefix such as `/api`:
+        // Register the inner fallback at these paths, for a prefix of `/api` or `/api/`:
         //
         // /api/{*__private__monet_fallback} -> catches unmatched paths, such as /api/a and /api/a/b
-        // /api                              -> catches /api itself
+        // /api and /api/                    -> catch the prefix itself, in either form
         if let Some(handler) = other.fallback {
-            for path in ["/", FALLBACK_PARAM_WILDCARD] {
-                let fallback = Route::FallBack(Rc::clone(&handler));
-                self = self.at(&concat_path(prefix, path), fallback);
+            let base = prefix.trim_end_matches('/');
+            let paths = [
+                base.to_string(),
+                format!("{base}/"),
+                format!("{base}{FALLBACK_PARAM_WILDCARD}"),
+            ];
+            for path in paths {
+                self = self.at(&path, Route::FallBack(Rc::clone(&handler)));
             }
         }
 
         for (id, route) in other.routes.into_iter().enumerate() {
             let inner_path = other.id_to_path.get(&id).expect(NEVER_FAIL);
+
+            // A directory mounted at the inner root must answer at both `/app` and `/app/`:
+            // ServeDir redirects the first to the second and serves the index at the second.
+            if other.serves_dir_at_root && &**inner_path == "/" {
+                let prefix = prefix.trim_end_matches('/');
+                self = self.at(&format!("{prefix}/"), route.deep_clone());
+                self = self.at(prefix, route);
+                continue;
+            }
 
             let new_path = concat_path(prefix, inner_path);
             self = self.at(&new_path, route);
@@ -274,6 +292,7 @@ impl Router {
         let serve_dir = serve_dir.mounted();
         let prefix = prefix.trim_end_matches('/');
         let paths = if prefix.is_empty() {
+            self.serves_dir_at_root = true;
             vec!["/".to_string(), NEST_TAIL_PARAM_WILDCARD.to_string()]
         } else {
             vec![
@@ -493,6 +512,35 @@ impl Route {
             mr.method_fallback = Some(Rc::new(handler.into_handler()));
         }
         self
+    }
+}
+
+impl Route {
+    // Copies the layers instead of sharing them, so that a later `wrap` adds its middleware to
+    // each copy once.
+    fn deep_clone(&self) -> Self {
+        match self {
+            Route::MethodRoute(mr) => Route::MethodRoute(MethodRoute {
+                map: mr
+                    .map
+                    .iter()
+                    .map(|(method, layers)| (method.clone(), layers.deep_clone()))
+                    .collect(),
+                method_fallback: mr.method_fallback.clone(),
+            }),
+            Route::Service(layers) => Route::Service(layers.deep_clone()),
+            Route::FallBack(handler) => Route::FallBack(Rc::clone(handler)),
+        }
+    }
+}
+
+impl Layers {
+    fn deep_clone(&self) -> Self {
+        let shared = self.0.borrow();
+        Layers(Rc::new(RefCell::new(SharedLayers {
+            handler: Rc::clone(&shared.handler),
+            middlewares: shared.middlewares.clone(),
+        })))
     }
 }
 

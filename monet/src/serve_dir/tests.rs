@@ -1791,6 +1791,74 @@ mod mounted {
     }
 
     #[tokio::test]
+    async fn a_root_mount_in_a_nested_router_answers_with_and_without_a_slash() {
+        for prefix in ["/app", "/app/"] {
+            let site = Router::new().serve_dir("/", ServeDir::new(TEST_FILES_DIR));
+            let router = Router::new().nest(prefix, site);
+
+            let res = send(&router, &States::new(), Method::GET, "/app").await;
+            assert_eq!(res.status(), StatusCode::TEMPORARY_REDIRECT);
+            assert_eq!(location(res.headers()), "/app/");
+
+            assert_eq!(
+                get_text(&router, "/app/").await,
+                (StatusCode::OK, INDEX.into())
+            );
+            assert_eq!(
+                get_text(&router, "/app/foo/").await,
+                (StatusCode::OK, INDEX.into())
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_root_mount_survives_merging_and_nesting_twice() {
+        let site = Router::new().serve_dir("/", ServeDir::new(TEST_FILES_DIR));
+        let app = Router::new().merge(site);
+        let router = Router::new().nest("/outer", Router::new().nest("/app", app));
+
+        assert_eq!(
+            get_text(&router, "/outer/app/").await,
+            (StatusCode::OK, INDEX.into())
+        );
+    }
+
+    #[tokio::test]
+    async fn a_plain_root_route_in_a_nested_router_keeps_one_url() {
+        let admin = Router::new().at("/", get(async |_req: crate::Request| "dashboard"));
+        let router = Router::new().nest("/admin", admin);
+
+        assert_eq!(get_text(&router, "/admin").await.0, StatusCode::OK);
+        assert_eq!(get_text(&router, "/admin/").await.0, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn middleware_runs_once_on_both_forms_of_a_nested_root_mount() {
+        use std::cell::Cell;
+
+        use crate::router::Next;
+
+        struct Calls(Cell<u32>);
+
+        async fn count(req: crate::Request, next: Next<'_>, calls: &Calls) -> Response {
+            calls.0.set(calls.0.get() + 1);
+            next.run(req).await
+        }
+
+        let site = Router::new()
+            .serve_dir("/", ServeDir::new(TEST_FILES_DIR))
+            .wrap(count);
+        let router = Router::new().nest("/app", site).wrap(count);
+        let states = States::new().add(Calls(Cell::new(0)));
+
+        for uri in ["/app", "/app/"] {
+            let before = states.get::<Calls>().unwrap().0.get();
+            send(&router, &states, Method::GET, uri).await;
+            assert_eq!(states.get::<Calls>().unwrap().0.get() - before, 2, "{uri}");
+        }
+    }
+
+    #[tokio::test]
     async fn the_root_can_be_served_next_to_real_routes() {
         let router = Router::new()
             .at("/api", get(async |_req: crate::Request| "api"))
