@@ -7,21 +7,19 @@ use std::{
     cell::RefCell,
     collections::{HashMap, hash_map::Entry},
     future::ready,
-    path::Path,
     rc::Rc,
-    sync::Arc,
 };
 
-use http::{Method, StatusCode};
+use http::{HeaderValue, Method, StatusCode, header};
 use matchit::InsertError;
 
 use crate::{
     NEVER_FAIL, ServeDir,
     handler::{Handler, IntoHandler},
-    middleware::{IntoMiddleware, Middleware, strip_prefix::StripPrefix},
+    middleware::{IntoMiddleware, Middleware},
     request::Request,
     response::{IntoResponse, Response, ResponseFuture},
-    router::url::{FALLBACK_PARAM_WILDCARD, NEST_TAIL_PARAM, insert_matched_params},
+    router::url::{FALLBACK_PARAM_WILDCARD, NEST_TAIL_PARAM_WILDCARD, insert_matched_params},
     state::{StateMetadata, States},
 };
 
@@ -33,6 +31,9 @@ pub struct Router {
     id_to_path: HashMap<RouteId, Rc<str>>,
     routes: Vec<Route>,
     fallback: Option<Rc<dyn Handler>>,
+    // Set when `serve_dir("/", ..)` registered the `/` route, so that `nest` can map it to both
+    // `prefix` and `prefix/`.
+    serves_dir_at_root: bool,
 }
 
 #[derive(Debug)]
@@ -159,7 +160,7 @@ impl Router {
                     } else {
                         return match &mr.method_fallback {
                             Some(fallback) => fallback.call(states, req),
-                            None => Box::pin(ready(StatusCode::METHOD_NOT_ALLOWED.into_response())),
+                            None => Box::pin(ready(method_not_allowed(mr.allow()))),
                         };
                     }
                 }
@@ -229,6 +230,7 @@ impl Router {
                 panic!("Cannot merge two `Router`s that both have a fallback")
             }
         }
+        self.serves_dir_at_root |= other.serves_dir_at_root;
 
         for (id, route) in other.routes.into_iter().enumerate() {
             let path = other.id_to_path.get(&id).expect(NEVER_FAIL);
@@ -249,8 +251,33 @@ impl Router {
             panic!("Invalid route: nested routes cannot contain wildcards (*)");
         }
 
+        // Register the inner fallback at these paths, for a prefix of `/api` or `/api/`:
+        //
+        // /api/{*__private__monet_fallback} -> catches unmatched paths, such as /api/a and /api/a/b
+        // /api and /api/                    -> catch the prefix itself, in either form
+        if let Some(handler) = other.fallback {
+            let base = prefix.trim_end_matches('/');
+            let paths = [
+                base.to_string(),
+                format!("{base}/"),
+                format!("{base}{FALLBACK_PARAM_WILDCARD}"),
+            ];
+            for path in paths {
+                self = self.at(&path, Route::FallBack(Rc::clone(&handler)));
+            }
+        }
+
         for (id, route) in other.routes.into_iter().enumerate() {
             let inner_path = other.id_to_path.get(&id).expect(NEVER_FAIL);
+
+            // A directory mounted at the inner root must answer at both `/app` and `/app/`:
+            // ServeDir redirects the first to the second and serves the index at the second.
+            if other.serves_dir_at_root && &**inner_path == "/" {
+                let prefix = prefix.trim_end_matches('/');
+                self = self.at(&format!("{prefix}/"), route.deep_clone());
+                self = self.at(prefix, route);
+                continue;
+            }
 
             let new_path = concat_path(prefix, inner_path);
             self = self.at(&new_path, route);
@@ -259,13 +286,25 @@ impl Router {
         self
     }
 
-    pub fn serve_dir(self, path: &str, dir: impl AsRef<Path>) -> Self {
-        let wildcard_path = format!("{}/{{*{}}}", path.trim_end_matches('/'), NEST_TAIL_PARAM);
+    pub fn serve_dir(mut self, prefix: &str, serve_dir: ServeDir) -> Self {
+        assert!(prefix.starts_with('/'));
 
-        let mut layers = Layers::new(ServeDir::new(dir));
-        let stripe_prefix_middleware = Rc::new(StripPrefix(Arc::new(path.to_string())));
-        layers.push(stripe_prefix_middleware);
-        self.at(&wildcard_path, Route::Service(layers))
+        let serve_dir = serve_dir.mounted();
+        let prefix = prefix.trim_end_matches('/');
+        let paths = if prefix.is_empty() {
+            self.serves_dir_at_root = true;
+            vec!["/".to_string(), NEST_TAIL_PARAM_WILDCARD.to_string()]
+        } else {
+            vec![
+                prefix.to_string(),
+                format!("{prefix}/"),
+                format!("{prefix}{NEST_TAIL_PARAM_WILDCARD}"),
+            ]
+        };
+        for path in paths {
+            self = self.at(&path, get(serve_dir.clone()));
+        }
+        self
     }
 
     pub fn wrap<M>(mut self, mw: impl IntoMiddleware<M>) -> Self {
@@ -285,31 +324,12 @@ impl Router {
     }
 
     pub fn fallback<M>(mut self, handler: impl IntoHandler<M>) -> Self {
-        assert!(self.fallback.is_none(), "A Router can only have 1 feedback");
+        assert!(
+            self.fallback.is_none(),
+            "A `Router` can have only one fallback"
+        );
 
-        let handler: Rc<dyn Handler> = Rc::new(handler.into_handler());
-        self.fallback = Some(Rc::clone(&handler));
-
-        /*
-         * Implicitly add 2 paths:
-         *
-         *  /{*__private__monet_fallback} -> matches /anything and /a/b/c, but not /
-         *  /                             -> matches the /
-         *
-         * However they are not used for global fallback, which is done though [Router::fallback],
-         *
-         * They are used for the nest(), so if the inner Router has registered fallback via
-         *
-         * fallback(), when it is being nested under "/api" for example, the new fallback would be:
-         *
-         *  /api/{*__private__monet_fallback} -> matches /api/anything and /api/a/b/c
-         *  /api                              -> matches the /api
-         *
-         */
-        for path in ["/", FALLBACK_PARAM_WILDCARD] {
-            self = self.at(path, Route::FallBack(Rc::clone(&handler)))
-        }
-
+        self.fallback = Some(Rc::new(handler.into_handler()));
         self
     }
 
@@ -495,9 +515,67 @@ impl Route {
     }
 }
 
+impl Route {
+    // Copies the layers instead of sharing them, so that a later `wrap` adds its middleware to
+    // each copy once.
+    fn deep_clone(&self) -> Self {
+        match self {
+            Route::MethodRoute(mr) => Route::MethodRoute(MethodRoute {
+                map: mr
+                    .map
+                    .iter()
+                    .map(|(method, layers)| (method.clone(), layers.deep_clone()))
+                    .collect(),
+                method_fallback: mr.method_fallback.clone(),
+            }),
+            Route::Service(layers) => Route::Service(layers.deep_clone()),
+            Route::FallBack(handler) => Route::FallBack(Rc::clone(handler)),
+        }
+    }
+}
+
+impl Layers {
+    fn deep_clone(&self) -> Self {
+        let shared = self.0.borrow();
+        Layers(Rc::new(RefCell::new(SharedLayers {
+            handler: Rc::clone(&shared.handler),
+            middlewares: shared.middlewares.clone(),
+        })))
+    }
+}
+
 impl MethodRoute {
     pub fn new() -> Self {
         Default::default()
+    }
+
+    fn allow(&self) -> HeaderValue {
+        const ORDER: [Method; 9] = [
+            Method::GET,
+            Method::HEAD,
+            Method::POST,
+            Method::PUT,
+            Method::PATCH,
+            Method::DELETE,
+            Method::OPTIONS,
+            Method::TRACE,
+            Method::CONNECT,
+        ];
+
+        let mut methods: Vec<&Method> = self.map.keys().collect();
+        if self.map.contains_key(&Method::GET) && !self.map.contains_key(&Method::HEAD) {
+            methods.push(&Method::HEAD);
+        }
+        methods.sort_by_key(|method| {
+            let rank = ORDER
+                .iter()
+                .position(|m| m == *method)
+                .unwrap_or(ORDER.len());
+            (rank, method.as_str())
+        });
+
+        let methods: Vec<&str> = methods.iter().map(|method| method.as_str()).collect();
+        HeaderValue::from_str(&methods.join(", ")).expect(NEVER_FAIL)
     }
 
     pub fn fallback<M>(&mut self, handler: impl IntoHandler<M>) {
@@ -514,6 +592,12 @@ impl MethodRoute {
             }
         };
     }
+}
+
+pub(crate) fn method_not_allowed(allow: HeaderValue) -> Response {
+    let mut response = StatusCode::METHOD_NOT_ALLOWED.into_response();
+    response.headers_mut().insert(header::ALLOW, allow);
+    response
 }
 
 fn concat_path(prefix: &str, rest: &str) -> String {

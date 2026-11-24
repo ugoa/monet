@@ -9,6 +9,7 @@ pub mod request;
 pub mod response;
 pub mod router;
 mod runtime;
+pub mod serve_dir;
 pub mod server;
 mod shutdown;
 pub mod state;
@@ -23,12 +24,13 @@ pub use ::tokio as rt;
 
 pub use crate::{
     error::{BodyError, BoxError, Error},
-    handler::{Handler, serve_dir::ServeDir},
+    handler::Handler,
     middleware::{Middleware, catch_panic::CatchPanic},
     request::Request,
     response::{IntoResponse, Response, ResponseFuture},
     router::{Next, Router, get, post},
     runtime::block_on,
+    serve_dir::{ServeDir, ServeFile},
     server::{IntoApp, ListenAddr, Server, Unbound},
     shutdown::ShutdownHandle,
     state::States,

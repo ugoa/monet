@@ -1,3 +1,19 @@
+//! The ways to define a handler: an async function, with or without states, a closure, and a type
+//! that implements `Handler` by hand.
+//!
+//! Run it with `cargo run -p define-handler`, then try these in another terminal. It listens on
+//! `0.0.0.0:9527`.
+//!
+//! ```sh
+//! curl 0.0.0.0:9527/
+//! curl 0.0.0.0:9527/fn
+//! curl 0.0.0.0:9527/fn-with-state
+//! curl 0.0.0.0:9527/fn-with-states
+//! curl 0.0.0.0:9527/closure
+//! curl 0.0.0.0:9527/closure-with-state
+//! curl 0.0.0.0:9527/custom
+//! ```
+
 use monet::{Handler, IntoResponse, Request, ResponseFuture, Router, States, get};
 
 struct Config {

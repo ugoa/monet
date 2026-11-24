@@ -28,15 +28,16 @@ pub async fn sleep(duration: std::time::Duration) {
 }
 
 pub mod fs {
-    use std::{io, path::Path};
+    use std::{io, path::PathBuf};
 
     pub use compio::fs::Metadata;
-    use compio::io::AsyncReadAtExt;
+    use compio::io::AsyncReadAt;
 
+    /// A file that is read at a position, with compio's own file I/O.
     pub struct File(compio::fs::File);
 
     impl File {
-        pub async fn open(path: &Path) -> io::Result<Self> {
+        pub async fn open(path: PathBuf) -> io::Result<Self> {
             compio::fs::File::open(path).await.map(Self)
         }
 
@@ -44,17 +45,13 @@ pub mod fs {
             self.0.metadata().await
         }
 
-        pub async fn read_to_end(self, capacity: usize) -> io::Result<Vec<u8>> {
-            let (result, buffer) = self
-                .0
-                .read_to_end_at(Vec::with_capacity(capacity), 0)
-                .await
-                .into();
-            result.map(|_| buffer)
+        /// Reads into the spare capacity of `buf`, starting at `pos` in the file.
+        pub async fn read_at(&self, buf: Vec<u8>, pos: u64) -> (io::Result<usize>, Vec<u8>) {
+            self.0.read_at(buf, pos).await.into()
         }
     }
 
-    pub async fn metadata(path: &Path) -> io::Result<Metadata> {
+    pub async fn metadata(path: PathBuf) -> io::Result<Metadata> {
         compio::fs::metadata(path).await
     }
 }

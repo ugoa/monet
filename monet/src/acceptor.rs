@@ -118,6 +118,11 @@ impl Acceptor {
         loop {
             match listener.accept() {
                 Ok((stream, _)) => {
+                    // Without TCP_NODELAY, a body written after the head waits for the client's
+                    // delayed ACK, which takes up to 40 ms on Linux. If setting it fails, the
+                    // connection is most likely already gone, and serving it fails on its own.
+                    // Ref: https://github.com/tower-rs/tower-http/issues/352
+                    let _ = stream.set_nodelay(true);
                     if !self.dispatch(stream) {
                         return false;
                     }
@@ -159,4 +164,22 @@ fn is_transient(e: &io::Error) -> bool {
             | io::ErrorKind::ConnectionReset
             | io::ErrorKind::Interrupted
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accepted_connections_have_tcp_nodelay_set() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let _client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+
+        let (mut acceptor, mut inboxes) = channels(1);
+        assert!(acceptor.accept_ready(&listener));
+
+        let stream = inboxes[0].try_recv().unwrap();
+        assert!(stream.nodelay().unwrap());
+    }
 }

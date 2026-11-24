@@ -9,16 +9,23 @@ use http_body_util::BodyExt;
 
 use crate::error::{BodyError, BoxError};
 
-type BoxBody = http_body_util::combinators::UnsyncBoxBody<Bytes, BodyError>;
+// Bodies don't need to be `Send`: each connection is served on the worker thread that accepted
+// it, so a body never moves to another thread.
+type BoxBody = Pin<Box<dyn http_body::Body<Data = Bytes, Error = BodyError>>>;
 
 #[must_use]
-#[derive(Debug)]
 pub struct Body(BoxBody);
+
+impl std::fmt::Debug for Body {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Body").finish_non_exhaustive()
+    }
+}
 
 impl Body {
     pub fn new<B>(body: B) -> Self
     where
-        B: http_body::Body<Data = Bytes> + Send + 'static,
+        B: http_body::Body<Data = Bytes> + 'static,
         B::Error: Into<BoxError>,
     {
         try_downcast(body).unwrap_or_else(|body| Self(boxed(body)))
@@ -31,16 +38,16 @@ impl Body {
 
 fn boxed<B>(body: B) -> BoxBody
 where
-    B: http_body::Body<Data = Bytes> + Send + 'static,
+    B: http_body::Body<Data = Bytes> + 'static,
     B::Error: Into<BoxError>,
 {
-    try_downcast(body).unwrap_or_else(|body| body.map_err(BodyError::new).boxed_unsync())
+    try_downcast(body).unwrap_or_else(|body| Box::pin(body.map_err(BodyError::new)))
 }
 
 pub(crate) fn try_downcast<T, K>(k: K) -> Result<T, K>
 where
     T: 'static,
-    K: Send + 'static,
+    K: 'static,
 {
     let mut k = Some(k);
     if let Some(k) = <dyn std::any::Any>::downcast_mut::<Option<T>>(&mut k) {
@@ -59,7 +66,7 @@ impl http_body::Body for Body {
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
     ) -> Poll<Option<Result<Frame<Self::Data>, Self::Error>>> {
-        Pin::new(&mut self.0).poll_frame(cx)
+        self.0.as_mut().poll_frame(cx)
     }
 
     #[inline]

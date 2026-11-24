@@ -1,3 +1,17 @@
+//! The server chooses its own stop triggers with `shutdown_signal`: SIGTERM, SIGHUP, or an uptime
+//! limit of 10 minutes. Each one stops the server gracefully. monet then leaves SIGINT alone, so
+//! Ctrl-C still ends the process at once.
+//!
+//! Run it with `cargo run -p custom-shutdown-signal`. It prints its pid and listens on
+//! `0.0.0.0:9527`. In another terminal:
+//!
+//! ```sh
+//! curl 0.0.0.0:9527/slow &    # a 5s request, then within 5s:
+//! kill -HUP <pid>             # the request still gets its answer, then the server stops
+//! ```
+//!
+//! Uses tokio's signals, so it needs the default `tokio-rt` runtime.
+
 use std::{process, time::Duration};
 
 use monet::{Request, Router, fc::prelude::*, get, rt::time::sleep};

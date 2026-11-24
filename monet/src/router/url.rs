@@ -5,11 +5,10 @@ use matchit::Params;
 use crate::Request;
 
 pub(crate) const NEST_TAIL_PARAM: &str = "__private__monet_nest_tail_param";
+pub(crate) const NEST_TAIL_PARAM_WILDCARD: &str = "/{*__private__monet_nest_tail_param}";
 
 pub(crate) const FALLBACK_PARAM: &str = "__private__monet_fallback";
 pub(crate) const FALLBACK_PARAM_WILDCARD: &str = "/{*__private__monet_fallback}";
-
-pub(crate) const NEST_TAIL_PARAM_WILDCARD: &str = "/{*__private__monet_nest_tail_param}";
 
 #[derive(Clone, Debug)]
 pub(crate) enum UrlParams {
@@ -18,6 +17,10 @@ pub(crate) enum UrlParams {
 }
 
 pub(super) fn insert_matched_params(req: &mut Request, params: &Params<'_, '_>) {
+    if let Some(tail) = params.get(NEST_TAIL_PARAM) {
+        req.insert_ext(MatchedNestedPath(tail.into()));
+    }
+
     let current_params: Option<&mut UrlParams> = req.ext_mut();
 
     if let Some(UrlParams::InvalidUtf8Param { .. }) = current_params {
@@ -62,7 +65,7 @@ where
 }
 
 #[derive(Clone, Debug)]
-pub struct MatchedNestedPath(pub Rc<str>);
+pub(crate) struct MatchedNestedPath(pub(crate) Rc<str>);
 
 #[derive(Clone, Debug)]
 pub struct MatchedPath(pub Rc<str>);

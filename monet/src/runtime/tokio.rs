@@ -22,29 +22,45 @@ pub async fn sleep(duration: std::time::Duration) {
 
 pub mod fs {
     pub use std::fs::Metadata;
-    use std::{io, path::Path};
+    use std::{io, path::PathBuf, sync::Arc};
 
-    use tokio::io::AsyncReadExt;
+    use tokio::task::spawn_blocking;
 
-    pub struct File(tokio::fs::File);
+    /// A file that is read at a position, in tokio's blocking pool.
+    pub struct File(Arc<std::fs::File>);
 
     impl File {
-        pub async fn open(path: &Path) -> io::Result<Self> {
-            tokio::fs::File::open(path).await.map(Self)
+        pub async fn open(path: PathBuf) -> io::Result<Self> {
+            let file = tokio::fs::File::open(path).await?.into_std().await;
+            Ok(Self(Arc::new(file)))
         }
 
         pub async fn metadata(&self) -> io::Result<Metadata> {
-            self.0.metadata().await
+            let file = Arc::clone(&self.0);
+            spawn_blocking(move || file.metadata())
+                .await
+                .unwrap_or_else(|e| Err(io::Error::other(e)))
         }
 
-        pub async fn read_to_end(mut self, capacity: usize) -> io::Result<Vec<u8>> {
-            let mut buffer = Vec::with_capacity(capacity);
-            self.0.read_to_end(&mut buffer).await?;
-            Ok(buffer)
+        /// Reads into the spare capacity of `buf`, starting at `pos` in the file.
+        pub async fn read_at(&self, mut buf: Vec<u8>, pos: u64) -> (io::Result<usize>, Vec<u8>) {
+            let file = Arc::clone(&self.0);
+            spawn_blocking(move || {
+                let len = buf.len();
+                buf.resize(buf.capacity(), 0);
+                #[cfg(unix)]
+                let result = std::os::unix::fs::FileExt::read_at(&*file, &mut buf[len..], pos);
+                #[cfg(windows)]
+                let result = std::os::windows::fs::FileExt::seek_read(&*file, &mut buf[len..], pos);
+                buf.truncate(len + result.as_ref().map_or(0, |n| *n));
+                (result, buf)
+            })
+            .await
+            .unwrap_or_else(|e| (Err(io::Error::other(e)), Vec::new()))
         }
     }
 
-    pub async fn metadata(path: &Path) -> io::Result<Metadata> {
+    pub async fn metadata(path: PathBuf) -> io::Result<Metadata> {
         tokio::fs::metadata(path).await
     }
 }

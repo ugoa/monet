@@ -604,6 +604,35 @@ mod fallbacks {
         assert_eq!(send(&router, Method::HEAD, "/page").0, StatusCode::OK);
     }
 
+    fn allow(router: &Router, method: Method, uri: &str) -> Option<String> {
+        crate::runtime::block_on(async {
+            let resp = router.dispatch(&States::new(), request(method, uri)).await;
+            resp.headers()
+                .get(http::header::ALLOW)
+                .map(|value| value.to_str().unwrap().to_owned())
+        })
+    }
+
+    #[test]
+    fn a_405_lists_the_allowed_methods() {
+        let router = Router::new()
+            .at("/page", get(page).delete(page).post(page))
+            .at("/form", post(page))
+            .at("/both", get(page).head(page));
+        assert_eq!(
+            allow(&router, Method::PUT, "/page").as_deref(),
+            Some("GET, HEAD, POST, DELETE")
+        );
+        assert_eq!(
+            allow(&router, Method::GET, "/form").as_deref(),
+            Some("POST")
+        );
+        assert_eq!(
+            allow(&router, Method::PUT, "/both").as_deref(),
+            Some("GET, HEAD")
+        );
+    }
+
     #[test]
     fn a_route_fallback_handles_every_method_that_the_route_does_not() {
         let router = Router::new()
@@ -633,7 +662,7 @@ mod fallbacks {
     }
 
     #[test]
-    #[should_panic(expected = "A Router can only have 1 feedback")]
+    #[should_panic(expected = "A `Router` can have only one fallback")]
     fn a_router_can_have_only_one_fallback() {
         Router::new().fallback(api_fallback).fallback(site_fallback);
     }
@@ -649,8 +678,33 @@ mod fallbacks {
         assert_eq!(body(&router, "/api/users"), "page");
         assert_eq!(body(&router, "/api/nope"), "api fallback for /api/nope");
         assert_eq!(body(&router, "/api"), "api fallback for /api");
+        assert_eq!(body(&router, "/api/"), "api fallback for /api/");
         assert_eq!(body(&router, "/apix"), "site fallback for /apix");
         assert_eq!(body(&router, "/nope"), "site fallback for /nope");
+    }
+
+    #[test]
+    fn a_nested_fallback_covers_both_forms_of_a_prefix_with_a_slash() {
+        let api = Router::new().at("/", get(page)).fallback(api_fallback);
+        let router = Router::new().nest("/api/", api).fallback(site_fallback);
+
+        assert_eq!(body(&router, "/api/"), "page");
+        assert_eq!(body(&router, "/api"), "api fallback for /api");
+        assert_eq!(body(&router, "/api/nope"), "api fallback for /api/nope");
+    }
+
+    #[test]
+    fn a_real_route_at_either_form_of_the_prefix_wins_over_the_nested_fallback() {
+        let api = Router::new().at("/", get(page)).fallback(api_fallback);
+        let router = Router::new().nest("/api", api);
+
+        assert_eq!(body(&router, "/api"), "page");
+        assert_eq!(body(&router, "/api/"), "api fallback for /api/");
+
+        let api = Router::new().fallback(api_fallback);
+        let router = Router::new().at("/api/", get(page)).nest("/api", api);
+        assert_eq!(body(&router, "/api/"), "page");
+        assert_eq!(body(&router, "/api"), "api fallback for /api");
     }
 
     #[test]
@@ -681,6 +735,7 @@ mod fallbacks {
 
         assert_eq!(body(&router, "/users/7"), "page");
         assert_eq!(body(&router, "/users"), "api fallback for /users");
+        assert_eq!(body(&router, "/users/"), "api fallback for /users/");
         assert_eq!(
             body(&router, "/users/7/deep"),
             "site fallback for /users/7/deep"
