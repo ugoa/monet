@@ -1,5 +1,4 @@
 use std::{
-    borrow::Cow,
     ffi::OsStr,
     io::{self, ErrorKind},
     ops::RangeInclusive,
@@ -477,22 +476,20 @@ fn try_parse_range(
     ignore_multi_range_requests: bool,
 ) -> Option<Result<RangeInclusive<u64>, RangeError>> {
     let header_value = maybe_range_ref?;
-    // Range units are case-insensitive, and a Range header with a unit other than
-    // bytes is ignored (RFC 9110, sections 14.1 and 14.2).
-    let header_value: Cow<'_, str> = match header_value.split_once('=') {
-        Some(("bytes", _)) => Cow::Borrowed(header_value),
-        Some((unit, ranges)) if unit.eq_ignore_ascii_case("bytes") => {
-            Cow::Owned(format!("bytes={ranges}"))
-        }
-        Some((unit, _)) if is_token(unit) => return None,
-        _ => Cow::Borrowed(header_value),
-    };
-    let parsed = match http_range_header::parse_range_header(&header_value) {
+    // A Range header with a unit other than bytes is ignored (RFC 9110, section 14.2). The
+    // parser matches the bytes unit in any case, as section 14.1 requires.
+    if let Some((unit, _)) = header_value.split_once('=')
+        && !unit.eq_ignore_ascii_case("bytes")
+        && is_token(unit)
+    {
+        return None;
+    }
+    let parsed = match http_range_header::parse_range_header(header_value) {
         Ok(parsed) => parsed,
         Err(_) => return Some(Err(RangeError::Unsatisfiable)),
     };
 
-    if parsed.ranges.len() > 1 {
+    if parsed.len() > 1 {
         // ServeDir/ServeFile do not support multipart responses. Optionally ignore
         // the Range header before validate() runs semantic and overlap checks.
         return if ignore_multi_range_requests {
@@ -502,12 +499,13 @@ fn try_parse_range(
         };
     }
 
-    Some(
-        parsed
-            .validate(file_size)
-            .map_err(|_| RangeError::Unsatisfiable)
-            .and_then(|mut ranges| ranges.pop().ok_or(RangeError::Unsatisfiable)),
-    )
+    // A suffix range on an empty file validates to no ranges: the spec counts it as satisfiable,
+    // but there are no bytes to send. The range is then ignored, and the empty file gets a 200.
+    parsed
+        .validate(file_size)
+        .map_err(|_| RangeError::Unsatisfiable)
+        .map(|mut ranges| ranges.pop())
+        .transpose()
 }
 
 /// Whether `s` is a token (RFC 9110, section 5.6.2).

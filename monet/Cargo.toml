@@ -17,7 +17,7 @@ matched-path = []
 
 [dependencies]
 pin-project-lite = "0.2.7"
-http-range-header = "0.4.2"
+http-range-header = "1.1.0"
 mime = { version = "0.3.17", default-features = false }
 mime_guess = { version = "2", default-features = false }
 httpdate = "1.0"

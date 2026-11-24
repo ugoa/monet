@@ -186,9 +186,10 @@ impl ServeDir {
     ///
     /// When enabled, a request containing multiple byte ranges is served as a normal full
     /// response with status `200 OK`, as if the `Range` header were absent. This check happens
-    /// before semantic range validation, so overlapping, reversed, or otherwise unsatisfiable
-    /// multi-range requests are also ignored. Malformed range headers and unsatisfiable
-    /// single-range requests still result in `416 Range Not Satisfiable`.
+    /// before semantic range validation, so overlapping or otherwise unsatisfiable multi-range
+    /// requests are also ignored. Malformed range headers, which include reversed ranges such as
+    /// `bytes=3-1`, and unsatisfiable single-range requests still result in
+    /// `416 Range Not Satisfiable`.
     ///
     /// Defaults to `false`.
     pub fn ignore_multi_range_requests(mut self, ignore: bool) -> Self {
