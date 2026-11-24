@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     ffi::OsStr,
     io::{self, ErrorKind, SeekFrom},
     ops::RangeInclusive,
@@ -160,19 +161,14 @@ pub(super) async fn open_file<B: Backend>(
             return Ok(output);
         }
 
-        let range_header = honored_range(range_header, if_range, &etag, &last_modified);
-        let maybe_range = try_parse_range(
-            range_header.as_deref(),
-            meta.len(),
-            ignore_multi_range_requests,
-        );
-
+        // Range is only defined for GET, so a HEAD request ignores it and gets the
+        // headers of the full file (RFC 9110, section 14.2).
         Ok(OpenFileOutput::FileOpened(Box::new(FileOpened {
             extent: FileRequestExtent::Head(meta.len()),
             chunk_size: buf_chunk_size,
             mime_header_value: mime,
             maybe_encoding,
-            maybe_range,
+            maybe_range: None,
             last_modified,
             precompression_configured,
             etag,
@@ -473,7 +469,17 @@ fn try_parse_range(
     ignore_multi_range_requests: bool,
 ) -> Option<Result<RangeInclusive<u64>, RangeError>> {
     let header_value = maybe_range_ref?;
-    let parsed = match http_range_header::parse_range_header(header_value) {
+    // Range units are case-insensitive, and a Range header with a unit other than
+    // bytes is ignored (RFC 9110, sections 14.1 and 14.2).
+    let header_value: Cow<'_, str> = match header_value.split_once('=') {
+        Some(("bytes", _)) => Cow::Borrowed(header_value),
+        Some((unit, ranges)) if unit.eq_ignore_ascii_case("bytes") => {
+            Cow::Owned(format!("bytes={ranges}"))
+        }
+        Some((unit, _)) if is_token(unit) => return None,
+        _ => Cow::Borrowed(header_value),
+    };
+    let parsed = match http_range_header::parse_range_header(&header_value) {
         Ok(parsed) => parsed,
         Err(_) => return Some(Err(RangeError::Unsatisfiable)),
     };
@@ -494,6 +500,13 @@ fn try_parse_range(
             .map_err(|_| RangeError::Unsatisfiable)
             .and_then(|mut ranges| ranges.pop().ok_or(RangeError::Unsatisfiable)),
     )
+}
+
+/// Whether `s` is a token (RFC 9110, section 5.6.2).
+fn is_token(s: &str) -> bool {
+    !s.is_empty()
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
 }
 
 async fn is_dir<B: Backend>(path_to_file: &Path, backend: &B) -> io::Result<Option<bool>> {

@@ -35,7 +35,9 @@
   unmodified `If-Modified-Since` gives a 304.
 - A single byte range gives a 206, and `If-Range` drops the range when its validator doesn't match.
   Multiple ranges give a 416 unless they are configured to be ignored, in which case the whole file
-  is served. An unsatisfiable range gives a 416 with `Content-Range: bytes */<size>`.
+  is served. An unsatisfiable range gives a 416 with `Content-Range: bytes */<size>`. The `bytes`
+  unit matches in any case, and a `Range` header with any other unit is ignored. A HEAD request
+  ignores `Range` and gets the headers of the full file, because ranges are only defined for GET.
 - Precompressed files are opt-in per encoding. The encoding is negotiated from `Accept-Encoding`,
   the uncompressed file is served when no precompressed variant exists, and `Vary:
   accept-encoding` is sent whenever precompression is configured.
