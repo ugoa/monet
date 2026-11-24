@@ -1,0 +1,8 @@
+<li>
+  <form hx-put="/todos/{{ todo.id }}?filter={{ filter }}">
+    <input name="title" value="{{ todo.title }}" aria-label="Title" autocomplete="off" autofocus>
+    <button>Save</button>
+    <button type="button" hx-get="/todos/{{ todo.id }}?filter={{ filter }}" hx-target="closest li">Cancel</button>
+    <p id="edit-error-{{ todo.id }}" class="error" role="alert"></p>
+  </form>
+</li>

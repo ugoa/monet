@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  {#- htmx swaps a 422, which carries a validation message, and leaves other errors to the banner. #}
+  <meta name="htmx-config" content='{"responseHandling": [
+    {"code": "204", "swap": false},
+    {"code": "[23]..", "swap": true},
+    {"code": "422", "swap": true},
+    {"code": "[45]..", "swap": false, "error": true}
+  ]}'>
+  <title>Todos</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="https://unpkg.com/htmx.org@2.0.11/dist/htmx.min.js"
+          integrity="sha384-2OatzQy1H+Zd/IIrjr1TcuDGqLXeHhbooAyJY1KdQMKnr4LZ22k31GBLdYKHmVjg"
+          crossorigin="anonymous"></script>
+</head>
+<body>
+  <main hx-target="#todos" hx-swap="outerHTML">
+    <h1>Todos</h1>
+    <form class="add" hx-post="/todos?filter={{ filter }}"
+          hx-on::before-request="htmx.find('#form-error').textContent = ''"
+          hx-on::after-request="if (event.detail.xhr.status === 200) this.reset()">
+      <input name="title" placeholder="What needs to be done?" aria-label="New todo"
+             autocomplete="off" autofocus>
+      <button>Add</button>
+    </form>
+    <p id="form-error" class="error" role="alert"></p>
+    {% include "todos.html" %}
+  </main>
+  <p id="banner" class="banner" role="alert" hidden></p>
+  <script>
+    const banner = document.getElementById("banner");
+    const show = (text) => { banner.textContent = text; banner.hidden = false; };
+    document.body.addEventListener("htmx:beforeRequest", () => { banner.hidden = true; });
+    document.body.addEventListener("htmx:responseError", (event) => {
+      show(event.detail.xhr.responseText || "Something went wrong.");
+    });
+    document.body.addEventListener("htmx:sendError", () => show("The server can't be reached."));
+  </script>
+</body>
+</html>
