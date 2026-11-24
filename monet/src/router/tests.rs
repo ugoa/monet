@@ -862,6 +862,15 @@ mod rejections {
     }
 
     #[test]
+    fn json_that_does_not_parse_gets_a_400() {
+        let router = Router::new().at("/json", post(json));
+        for body in [r#"{"age":"#, r#"{age: 3}"#, r#"{"age":3} trailing"#] {
+            let req = post_body("/json", "application/json", body);
+            assert_eq!(status(&router, req), StatusCode::BAD_REQUEST, "{body}");
+        }
+    }
+
+    #[test]
     fn a_form_in_the_query_string_that_fails_to_deserialize_gets_a_400() {
         let router = Router::new().at("/form", get(form));
         let req = request(Method::GET, "/form?age=old", None, Body::empty());

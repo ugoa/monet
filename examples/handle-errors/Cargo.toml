@@ -1,0 +1,18 @@
+[package]
+name = "handle-errors"
+version = "0.0.0"
+edition = { workspace = true }
+publish = false
+
+[dependencies]
+monet = { workspace = true }
+http = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+anyhow = "1"
+thiserror = "2.0.18"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+
+[lints]
+workspace = true

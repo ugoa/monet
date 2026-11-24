@@ -31,7 +31,7 @@ use std::{
 };
 
 use http::StatusCode;
-use monet::{Error, Next, Path, Request, Response, Router, States, get};
+use monet::{Next, Path, Request, Response, Router, States, get, response::Result};
 use serde::Deserialize;
 
 struct Config {
@@ -82,7 +82,7 @@ struct Key {
     key: String,
 }
 
-async fn read(req: Request, store: &Store) -> Result<(StatusCode, String), Error> {
+async fn read(req: Request, store: &Store) -> Result<(StatusCode, String)> {
     let Path(Key { key }) = req.path()?;
     let value = store.kv.read().unwrap().get(&key).cloned();
     Ok(match value {
@@ -91,7 +91,7 @@ async fn read(req: Request, store: &Store) -> Result<(StatusCode, String), Error
     })
 }
 
-async fn write(req: Request, store: &Store) -> Result<String, Error> {
+async fn write(req: Request, store: &Store) -> Result<String> {
     let Path(Key { key }) = req.path()?;
     let value = String::from_utf8_lossy(&req.into_bytes().await?).into_owned();
     store.written_here.borrow_mut().push(key.clone());

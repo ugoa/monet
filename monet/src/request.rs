@@ -201,7 +201,8 @@ impl Request {
                 Ok(()) => Ok(Json(value)),
                 Err(err) => Err(JsonError::Syntax(err)),
             },
-            Err(err) => Err(JsonError::Data(err)),
+            Err(err) if err.inner().is_data() => Err(JsonError::Data(err)),
+            Err(err) => Err(JsonError::Syntax(err.into_inner())),
         }
     }
 

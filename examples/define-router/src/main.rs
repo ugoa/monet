@@ -26,7 +26,8 @@
 
 use http::StatusCode;
 use monet::{
-    Error, Path, Request, Router, get, post,
+    Path, Request, Router, get, post,
+    response::Result,
     router::{fallback, patch},
 };
 use serde::Deserialize;
@@ -70,7 +71,7 @@ struct Post {
     post_id: u32,
 }
 
-async fn post_of_user(req: Request) -> Result<String, Error> {
+async fn post_of_user(req: Request) -> Result<String> {
     let Path(Post { user_id, post_id }) = req.path()?;
     Ok(format!("user {user_id}, post #{post_id}"))
 }
@@ -104,7 +105,7 @@ struct File {
     path: String,
 }
 
-async fn file(req: Request) -> Result<String, Error> {
+async fn file(req: Request) -> Result<String> {
     let Path(File { path }) = req.path()?;
     Ok(format!("file: {path}"))
 }
@@ -115,7 +116,7 @@ struct Proxy {
     rest: String,
 }
 
-async fn proxy(req: Request) -> Result<String, Error> {
+async fn proxy(req: Request) -> Result<String> {
     let Path(Proxy { version, rest }) = req.path()?;
     Ok(format!("api {version}, forward to /{rest}"))
 }

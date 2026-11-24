@@ -30,7 +30,7 @@
 //! ```
 
 use http::{HeaderValue, StatusCode, header};
-use monet::{Error, Next, Path, Request, Response, Router, ServeDir, ServeFile, get};
+use monet::{Next, Path, Request, Response, Router, ServeDir, ServeFile, get, response::Result};
 use serde::Deserialize;
 
 const PUBLIC: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/public");
@@ -57,7 +57,7 @@ struct Version {
 }
 
 // A ServeDir fallback is an ordinary handler, so it can read path parameters and states.
-async fn missing_doc(req: Request) -> Result<(StatusCode, String), Error> {
+async fn missing_doc(req: Request) -> Result<(StatusCode, String)> {
     let Path(Version { version }) = req.path()?;
     let msg = format!("{} is not part of the {version} docs", req.uri().path());
     Ok((StatusCode::NOT_FOUND, msg))

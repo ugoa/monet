@@ -18,7 +18,9 @@ use std::{
     time::Duration,
 };
 
-use monet::{Error, Path, Request, Router, ShutdownHandle, States, get, rt::time::sleep};
+use monet::{
+    Path, Request, Router, ShutdownHandle, States, get, response::Result, rt::time::sleep,
+};
 use serde::Deserialize;
 use tracing_subscriber::filter::LevelFilter;
 
@@ -35,7 +37,7 @@ struct Line {
     text: String,
 }
 
-async fn log(req: Request, logs: &LogStorage) -> Result<&'static str, Error> {
+async fn log(req: Request, logs: &LogStorage) -> Result<&'static str> {
     let Path(Line { text }) = req.path()?;
     logs.0.lock().unwrap().push(text);
     Ok("buffered\n")

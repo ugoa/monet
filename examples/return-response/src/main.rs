@@ -14,15 +14,13 @@
 //! curl -i 0.0.0.0:9527/bytes
 //! curl -i 0.0.0.0:9527/headers
 //! curl -i 0.0.0.0:9527/empty
-//! curl -i 0.0.0.0:9527/result/7
-//! curl -i 0.0.0.0:9527/result/0
 //! curl -i 0.0.0.0:9527/builder
 //! ```
 
 use bytes::Bytes;
 use http::{HeaderMap, HeaderValue, StatusCode};
-use monet::{Error, Form, Json, Path, Request, Router, get, types::Html};
-use serde::{Deserialize, Serialize};
+use monet::{Form, Json, Request, Router, get, types::Html};
+use serde::Serialize;
 use serde_json::{Value, json};
 
 async fn str(_req: Request) -> &'static str {
@@ -71,19 +69,6 @@ async fn headers(_req: Request) -> HeaderMap {
 
 async fn empty(_req: Request) {}
 
-#[derive(Deserialize)]
-struct Id {
-    id: u32,
-}
-
-async fn result(req: Request) -> Result<(StatusCode, String), Error> {
-    let Path(Id { id }) = req.path()?;
-    Ok(match id {
-        0 => (StatusCode::NOT_FOUND, "no item #0".to_string()),
-        id => (StatusCode::OK, format!("item #{id}")),
-    })
-}
-
 async fn builder(_req: Request) -> http::Response<String> {
     http::Response::builder()
         .status(StatusCode::ACCEPTED)
@@ -105,7 +90,6 @@ fn main() {
             .at("/bytes", get(bytes))
             .at("/headers", get(headers))
             .at("/empty", get(empty))
-            .at("/result/{id}", get(result))
             .at("/builder", get(builder))
     })
     .bind("0.0.0.0:9527")
