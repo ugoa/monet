@@ -11,16 +11,9 @@ readme = "../README.md"
 [features]
 default = ["tokio-rt", "tracing"]
 tracing = []
-tokio-rt = ["dep:tokio", "dep:hyper-util", "fs", "compression-full"]
+tokio-rt = ["dep:tokio", "dep:hyper-util"]
 compio-rt = ["dep:compio", "dep:send_wrapper"]
 matched-path = []
-fs = ["dep:tokio", "tokio?/fs", "tokio?/io-util", "tokio-util/io", "dep:http-range-header", "mime_guess", "mime", "httpdate", "set-status", "futures-util/alloc", "dep:libc"]
-set-status = []
-compression-full = ["compression-br", "compression-deflate", "compression-gzip", "compression-zstd"]
-compression-br = ["dep:async-compression", "async-compression?/brotli", "tokio-util", "dep:tokio"]
-compression-deflate = ["dep:async-compression", "async-compression?/zlib",  "tokio-util", "dep:tokio"]
-compression-gzip = ["dep:async-compression", "async-compression?/gzip", "tokio-util", "dep:tokio"]
-compression-zstd = ["dep:async-compression", "async-compression?/zstd", "tokio-util", "dep:tokio"]
 
 [dependencies]
 tokio = { version = "1.45.1", features = ["full"], optional = true }
@@ -29,17 +22,10 @@ compio = { version = "0.19.1", features = ["io-compat", "net", "time", "fs", "io
 send_wrapper = { version = "0.6.0", optional = true }
 pin-project-lite = "0.2.7"
 
-# Optional
-async-compression = { version = "0.4", optional = true, features = ["tokio"] }
-futures-core = { version = "0.3", default-features = false }
-tokio-util = { version = "0.7", optional = true, default-features = false, features = ["io"] }
-# http-range-header = { version = "1", optional = true }
-http-range-header = { version = "0.4.2", optional = true }
-mime = { version = "0.3.17", optional = true, default-features = false }
-mime_guess = { version = "2", optional = true, default-features = false }
-httpdate = { version = "1.0", optional = true }
-[target.'cfg(unix)'.dependencies]
-libc = { version = "0.2", optional = true }
+http-range-header = "0.4.2"
+mime = { version = "0.3.17", default-features = false }
+mime_guess = { version = "2", default-features = false }
+httpdate = "1.0"
 
 futures-util = "0.3.32"
 futures-concurrency = "7.7.1"
@@ -73,6 +59,9 @@ core_affinity = "0.8.3"
 tracing = { version =  "0.1.44" }
 tracing-subscriber = { version =  "0.3.23", features = [ "env-filter" ] }
 smallvec = "1.15.2"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [dev-dependencies]
 brotli = "8"

@@ -1,7 +1,7 @@
 use std::{
     borrow::Cow,
     ffi::OsStr,
-    io::{self, ErrorKind, SeekFrom},
+    io::{self, ErrorKind},
     ops::RangeInclusive,
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
@@ -9,17 +9,16 @@ use std::{
 };
 
 use http::{HeaderValue, Method, Uri, header};
-use tokio::io::AsyncSeekExt;
 
 use super::{
-    ServeVariant,
+    FileBody, ServeVariant,
     backend::{Backend, File as _, Metadata as _},
     content_encoding::{Encoding, QValue},
     headers::{
         ETag, IfMatch, IfModifiedSince, IfNoneMatch, IfRange, IfUnmodifiedSince, LastModified,
     },
 };
-use crate::Request;
+use crate::{Request, body::Body};
 
 pub(super) enum OpenFileOutput {
     FileOpened(Box<FileOpened>),
@@ -43,7 +42,6 @@ pub(super) enum RangeError {
 
 pub(super) struct FileOpened {
     pub(super) extent: FileRequestExtent,
-    pub(super) chunk_size: usize,
     pub(super) mime_header_value: HeaderValue,
     pub(super) maybe_encoding: Option<Encoding>,
     pub(super) maybe_range: Option<Result<RangeInclusive<u64>, RangeError>>,
@@ -53,7 +51,8 @@ pub(super) struct FileOpened {
 }
 
 pub(super) enum FileRequestExtent {
-    Full(Box<dyn tokio::io::AsyncRead + Unpin + Send>, u64),
+    /// The body and the size of the whole file.
+    Full(Body, u64),
     Head(u64),
 }
 
@@ -165,7 +164,6 @@ pub(super) async fn open_file<B: Backend>(
         // headers of the full file (RFC 9110, section 14.2).
         Ok(OpenFileOutput::FileOpened(Box::new(FileOpened {
             extent: FileRequestExtent::Head(meta.len()),
-            chunk_size: buf_chunk_size,
             mime_header_value: mime,
             maybe_encoding,
             maybe_range: None,
@@ -176,7 +174,7 @@ pub(super) async fn open_file<B: Backend>(
     } else {
         #[cfg(feature = "tracing")]
         let _path_str = path_to_file.display().to_string();
-        let (mut file, maybe_encoding) =
+        let (file, maybe_encoding) =
             match open_file_with_fallback(&backend, path_to_file, negotiated_encodings).await {
                 Ok(result) => result,
 
@@ -208,13 +206,14 @@ pub(super) async fn open_file<B: Backend>(
         let range_header = honored_range(range_header, if_range, &etag, &last_modified);
         let maybe_range =
             try_parse_range(range_header.as_deref(), size, ignore_multi_range_requests);
-        if let Some(Ok(range)) = maybe_range.as_ref() {
-            file.seek(SeekFrom::Start(*range.start())).await?;
-        }
+        let (pos, len) = match &maybe_range {
+            Some(Ok(range)) => (*range.start(), range_len(range, size)),
+            _ => (0, size),
+        };
+        let body = Body::new(FileBody::new(file, pos, len, buf_chunk_size));
 
         Ok(OpenFileOutput::FileOpened(Box::new(FileOpened {
-            extent: FileRequestExtent::Full(Box::new(file), size),
-            chunk_size: buf_chunk_size,
+            extent: FileRequestExtent::Full(body, size),
             mime_header_value: mime,
             maybe_encoding,
             maybe_range,
@@ -451,6 +450,15 @@ async fn maybe_redirect_or_append_path<B: Backend>(
 }
 
 /// Drops the Range header when an If-Range header does not match the file (RFC 9110 §13.1.5).
+/// The number of bytes in a satisfiable range of a file of `size` bytes.
+pub(super) fn range_len(range: &RangeInclusive<u64>, size: u64) -> u64 {
+    if size == 0 {
+        0
+    } else {
+        range.end() - range.start() + 1
+    }
+}
+
 fn honored_range(
     range_header: Option<String>,
     if_range: Option<IfRange>,

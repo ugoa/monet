@@ -9,6 +9,10 @@
   rather than tower services. They stream each file one chunk at a time, 256 KiB by default, so a
   response holds about one chunk in memory whatever the file size. A read error after the headers
   are sent ends the body early, because the status can no longer change.
+- Files are read at a position, into a buffer that is handed over and returned, through the file
+  API of the runtime that monet runs on. compio reads that way natively, and tokio reads in its
+  blocking pool. So `ServeDir` works on both runtimes, and a range only needs a starting position.
+  Bodies and files don't need to be `Send`, because each connection stays on its worker thread.
 - `Router::serve_dir(prefix, serve_dir)` registers `{prefix}`, `{prefix}/` and `{prefix}/{*tail}`
   as `GET` routes, so `/assets` and `/assets/` reach the directory as well as the files under it.
   A trailing slash on the prefix is ignored, and a prefix of `/` registers `/` and `/{*tail}`. The
@@ -55,7 +59,6 @@
 
 ## Consequences
 
-- `ServeDir` works only on the tokio runtime, and the build with the `compio-rt` feature fails.
 - The startup check of missing states doesn't cover the fallback's states yet.
 - Windows reserved device names such as `CON` are not rejected.
 - A file that shrinks between reading its metadata and reading its contents gives a body shorter

@@ -15,6 +15,12 @@ use crate::{
     state::States,
 };
 
+// Run each test on the runtime that monet picks, because the file system backend uses it.
+#[cfg(feature = "compio-rt")]
+pub(super) use compio::test as async_test;
+#[cfg(not(feature = "compio-rt"))]
+pub(super) use tokio::test as async_test;
+
 pub(super) trait Oneshot {
     async fn oneshot(self, req: Request<Body>) -> Result<Response, Infallible>;
 }
@@ -50,7 +56,7 @@ const TEST_FILES_DIR: &str = "../test-files";
 /// Path to the repository README, used as a large test fixture.
 const README_PATH: &str = "../README.md";
 
-#[tokio::test]
+#[async_test]
 async fn basic() {
     let svc = ServeDir::new(REPO_ROOT);
 
@@ -69,7 +75,7 @@ async fn basic() {
     assert_eq!(body, contents);
 }
 
-#[tokio::test]
+#[async_test]
 async fn basic_with_index() {
     let svc = ServeDir::new(TEST_FILES_DIR);
 
@@ -83,7 +89,7 @@ async fn basic_with_index() {
     assert_eq!(body, "<b>HTML!</b>\n");
 }
 
-#[tokio::test]
+#[async_test]
 async fn head_request() {
     let svc = ServeDir::new(TEST_FILES_DIR);
 
@@ -101,7 +107,7 @@ async fn head_request() {
     assert!(res.into_body().frame().await.is_none());
 }
 
-#[tokio::test]
+#[async_test]
 async fn precompressed_head_request() {
     let svc = ServeDir::new(TEST_FILES_DIR).precompressed_gzip();
 
@@ -120,7 +126,7 @@ async fn precompressed_head_request() {
     assert!(res.into_body().frame().await.is_none());
 }
 
-#[tokio::test]
+#[async_test]
 async fn precompressed_gzip() {
     let svc = ServeDir::new(TEST_FILES_DIR).precompressed_gzip();
 
@@ -141,7 +147,7 @@ async fn precompressed_gzip() {
     assert!(decompressed.starts_with(EXPECTED_CONTENT_PREFIX));
 }
 
-#[tokio::test]
+#[async_test]
 async fn precompressed_br() {
     let svc = ServeDir::new(TEST_FILES_DIR).precompressed_br();
 
@@ -162,7 +168,7 @@ async fn precompressed_br() {
     assert!(decompressed.starts_with(EXPECTED_CONTENT_PREFIX));
 }
 
-#[tokio::test]
+#[async_test]
 async fn precompressed_deflate() {
     let svc = ServeDir::new(TEST_FILES_DIR).precompressed_deflate();
     let request = Request::builder()
@@ -182,7 +188,7 @@ async fn precompressed_deflate() {
     assert!(decompressed.starts_with(EXPECTED_CONTENT_PREFIX));
 }
 
-#[tokio::test]
+#[async_test]
 async fn unsupported_precompression_alogrithm_fallbacks_to_uncompressed() {
     let svc = ServeDir::new(TEST_FILES_DIR).precompressed_gzip();
 
@@ -201,7 +207,7 @@ async fn unsupported_precompression_alogrithm_fallbacks_to_uncompressed() {
     assert!(body.starts_with(EXPECTED_CONTENT_PREFIX));
 }
 
-#[tokio::test]
+#[async_test]
 async fn only_precompressed_variant_existing() {
     let svc = ServeDir::new(TEST_FILES_DIR).precompressed_gzip();
 
@@ -231,7 +237,7 @@ async fn only_precompressed_variant_existing() {
     assert!(decompressed.starts_with(EXPECTED_CONTENT_PREFIX));
 }
 
-#[tokio::test]
+#[async_test]
 async fn missing_precompressed_variant_fallbacks_to_uncompressed() {
     let svc = ServeDir::new(TEST_FILES_DIR).precompressed_gzip();
 
@@ -251,7 +257,7 @@ async fn missing_precompressed_variant_fallbacks_to_uncompressed() {
     assert!(body.starts_with(EXPECTED_CONTENT_PREFIX));
 }
 
-#[tokio::test]
+#[async_test]
 async fn missing_precompressed_variant_fallbacks_to_uncompressed_for_head_request() {
     let svc = ServeDir::new(TEST_FILES_DIR).precompressed_gzip();
 
@@ -271,7 +277,7 @@ async fn missing_precompressed_variant_fallbacks_to_uncompressed_for_head_reques
     assert!(res.into_body().frame().await.is_none());
 }
 
-#[tokio::test]
+#[async_test]
 async fn precompressed_without_extension() {
     let svc = ServeDir::new(TEST_FILES_DIR).precompressed_gzip();
 
@@ -297,7 +303,7 @@ async fn precompressed_without_extension() {
     assert_eq!(decompressed, correct);
 }
 
-#[tokio::test]
+#[async_test]
 async fn missing_precompressed_without_extension_fallbacks_to_uncompressed() {
     let svc = ServeDir::new(TEST_FILES_DIR).precompressed_gzip();
 
@@ -323,7 +329,7 @@ async fn missing_precompressed_without_extension_fallbacks_to_uncompressed() {
     assert_eq!(body, correct);
 }
 
-#[tokio::test]
+#[async_test]
 async fn access_to_sub_dirs() {
     let svc = ServeDir::new(REPO_ROOT);
 
@@ -342,7 +348,7 @@ async fn access_to_sub_dirs() {
     assert_eq!(body, contents);
 }
 
-#[tokio::test]
+#[async_test]
 async fn not_found() {
     let svc = ServeDir::new(REPO_ROOT);
 
@@ -360,7 +366,7 @@ async fn not_found() {
 }
 
 #[cfg(unix)]
-#[tokio::test]
+#[async_test]
 async fn not_found_when_not_a_directory() {
     let svc = ServeDir::new(TEST_FILES_DIR);
 
@@ -380,7 +386,7 @@ async fn not_found_when_not_a_directory() {
     assert!(body.is_empty());
 }
 
-#[tokio::test]
+#[async_test]
 async fn not_found_precompressed() {
     let svc = ServeDir::new(TEST_FILES_DIR).precompressed_gzip();
 
@@ -398,7 +404,7 @@ async fn not_found_precompressed() {
     assert!(body.is_empty());
 }
 
-#[tokio::test]
+#[async_test]
 async fn fallbacks_to_different_precompressed_variant_if_not_found_for_head_request() {
     let svc = ServeDir::new(TEST_FILES_DIR)
         .precompressed_gzip()
@@ -419,7 +425,7 @@ async fn fallbacks_to_different_precompressed_variant_if_not_found_for_head_requ
     assert!(res.into_body().frame().await.is_none());
 }
 
-#[tokio::test]
+#[async_test]
 async fn fallbacks_to_different_precompressed_variant_if_not_found() {
     let svc = ServeDir::new(TEST_FILES_DIR)
         .precompressed_gzip()
@@ -442,7 +448,7 @@ async fn fallbacks_to_different_precompressed_variant_if_not_found() {
     assert!(decompressed.starts_with(EXPECTED_CONTENT_PREFIX));
 }
 
-#[tokio::test]
+#[async_test]
 async fn redirect_to_trailing_slash_on_dir() {
     let svc = ServeDir::new(".");
 
@@ -455,7 +461,7 @@ async fn redirect_to_trailing_slash_on_dir() {
     assert_eq!(location, "/src/");
 }
 
-#[tokio::test]
+#[async_test]
 async fn serve_directory_index_without_trailing_slash_redirect() {
     let svc = ServeDir::new(TEST_FILES_DIR).redirect_to_trailing_slash(false);
 
@@ -469,7 +475,7 @@ async fn serve_directory_index_without_trailing_slash_redirect() {
     assert_eq!(body, "<b>HTML!</b>\n");
 }
 
-#[tokio::test]
+#[async_test]
 async fn no_trailing_slash_redirect_still_respects_disabled_directory_indexes() {
     let svc = ServeDir::new(TEST_FILES_DIR)
         .append_index_html_on_directories(false)
@@ -481,7 +487,7 @@ async fn no_trailing_slash_redirect_still_respects_disabled_directory_indexes() 
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
 }
 
-#[tokio::test]
+#[async_test]
 async fn empty_directory_without_index() {
     let svc = ServeDir::new(".").append_index_html_on_directories(false);
 
@@ -495,7 +501,7 @@ async fn empty_directory_without_index() {
     assert!(body.is_empty());
 }
 
-#[tokio::test]
+#[async_test]
 async fn empty_directory_without_index_no_information_leak() {
     let svc = ServeDir::new(REPO_ROOT).append_index_html_on_directories(false);
 
@@ -521,7 +527,7 @@ where
     String::from_utf8(bytes.to_vec()).unwrap()
 }
 
-#[tokio::test]
+#[async_test]
 async fn access_cjk_percent_encoded_uri_path() {
     // percent encoding present of 你好世界.txt
     let cjk_filename_encoded = "%E4%BD%A0%E5%A5%BD%E4%B8%96%E7%95%8C.txt";
@@ -538,7 +544,7 @@ async fn access_cjk_percent_encoded_uri_path() {
     assert_eq!(res.headers()["content-type"], "text/plain");
 }
 
-#[tokio::test]
+#[async_test]
 async fn access_space_percent_encoded_uri_path() {
     let encoded_filename = "filename%20with%20space.txt";
 
@@ -554,7 +560,7 @@ async fn access_space_percent_encoded_uri_path() {
     assert_eq!(res.headers()["content-type"], "text/plain");
 }
 
-#[tokio::test]
+#[async_test]
 async fn read_partial_empty() {
     let svc = ServeDir::new(TEST_FILES_DIR);
 
@@ -573,7 +579,7 @@ async fn read_partial_empty() {
     assert!(body.is_empty());
 }
 
-#[tokio::test]
+#[async_test]
 async fn read_partial_in_bounds() {
     let svc = ServeDir::new(REPO_ROOT);
     let bytes_start_incl = 9;
@@ -621,7 +627,7 @@ async fn data_frames(mut body: Body) -> Vec<Bytes> {
     frames
 }
 
-#[tokio::test]
+#[async_test]
 async fn a_file_is_streamed_one_chunk_at_a_time() {
     let svc = ServeDir::new(REPO_ROOT).with_buf_chunk_size(1024);
 
@@ -639,7 +645,7 @@ async fn a_file_is_streamed_one_chunk_at_a_time() {
     assert_eq!(frames.concat(), contents);
 }
 
-#[tokio::test]
+#[async_test]
 async fn a_range_is_streamed_one_chunk_at_a_time_and_stops_at_its_end() {
     let svc = ServeDir::new(REPO_ROOT).with_buf_chunk_size(100);
 
@@ -658,7 +664,7 @@ async fn a_range_is_streamed_one_chunk_at_a_time_and_stops_at_its_end() {
     assert_eq!(frames.concat(), contents[9..=1023]);
 }
 
-#[tokio::test]
+#[async_test]
 async fn read_partial_accepts_out_of_bounds_range() {
     let svc = ServeDir::new(REPO_ROOT);
     let bytes_start_incl = 0;
@@ -688,7 +694,7 @@ async fn read_partial_accepts_out_of_bounds_range() {
     )
 }
 
-#[tokio::test]
+#[async_test]
 async fn read_partial_errs_on_garbage_header() {
     let svc = ServeDir::new(REPO_ROOT);
     let req = Request::builder()
@@ -708,7 +714,7 @@ async fn read_partial_errs_on_garbage_header() {
     assert!(body.is_empty());
 }
 
-#[tokio::test]
+#[async_test]
 async fn read_partial_errs_on_bad_range() {
     let svc = ServeDir::new(REPO_ROOT);
     let req = Request::builder()
@@ -725,7 +731,7 @@ async fn read_partial_errs_on_bad_range() {
     )
 }
 
-#[tokio::test]
+#[async_test]
 async fn range_with_other_unit_is_ignored() {
     let file_contents = std::fs::read(README_PATH).unwrap();
     for range in ["items=0-5", "none=", "x=bytes=0-5"] {
@@ -743,7 +749,7 @@ async fn range_with_other_unit_is_ignored() {
     }
 }
 
-#[tokio::test]
+#[async_test]
 async fn range_unit_is_case_insensitive() {
     let svc = ServeDir::new(REPO_ROOT);
     let req = Request::builder()
@@ -761,7 +767,7 @@ async fn range_unit_is_case_insensitive() {
     );
 }
 
-#[tokio::test]
+#[async_test]
 async fn monet_a_head_request_ignores_the_range_header() {
     let file_len = std::fs::read(README_PATH).unwrap().len();
     // A satisfiable range, one past the end of the file, and a malformed one.
@@ -782,7 +788,7 @@ async fn monet_a_head_request_ignores_the_range_header() {
     }
 }
 
-#[tokio::test]
+#[async_test]
 async fn multipart_range_can_be_ignored() {
     let svc = ServeDir::new(REPO_ROOT).ignore_multi_range_requests(true);
     let req = Request::builder()
@@ -802,7 +808,7 @@ async fn multipart_range_can_be_ignored() {
     assert_eq!(to_bytes(res.into_body()).await.unwrap(), file_contents);
 }
 
-#[tokio::test]
+#[async_test]
 async fn multipart_range_ignore_is_consistent_for_head() {
     let svc = ServeDir::new(REPO_ROOT).ignore_multi_range_requests(true);
     let req = Request::builder()
@@ -823,7 +829,7 @@ async fn multipart_range_ignore_is_consistent_for_head() {
     assert!(to_bytes(res.into_body()).await.unwrap().is_empty());
 }
 
-#[tokio::test]
+#[async_test]
 async fn multipart_range_ignore_applies_before_semantic_validation() {
     for range in ["bytes=0-2,1-3", "bytes=3-1,5-6"] {
         let svc = ServeDir::new(REPO_ROOT).ignore_multi_range_requests(true);
@@ -839,7 +845,7 @@ async fn multipart_range_ignore_applies_before_semantic_validation() {
     }
 }
 
-#[tokio::test]
+#[async_test]
 async fn multipart_range_ignore_keeps_other_range_errors() {
     for range in ["bad_format", "bytes=999999999-"] {
         let svc = ServeDir::new(REPO_ROOT).ignore_multi_range_requests(true);
@@ -858,7 +864,7 @@ async fn multipart_range_ignore_keeps_other_range_errors() {
     }
 }
 
-#[tokio::test]
+#[async_test]
 async fn multipart_range_valid_returns_multipart_error_body() {
     let svc = ServeDir::new(REPO_ROOT);
     let req = Request::builder()
@@ -881,7 +887,7 @@ async fn multipart_range_valid_returns_multipart_error_body() {
     assert_eq!(body, "Cannot serve multipart range requests");
 }
 
-#[tokio::test]
+#[async_test]
 async fn range_error_does_not_keep_precompressed_representation_headers() {
     let svc = ServeDir::new(TEST_FILES_DIR).precompressed_gzip();
     let req = Request::builder()
@@ -897,7 +903,7 @@ async fn range_error_does_not_keep_precompressed_representation_headers() {
     assert!(res.headers().get(header::CONTENT_ENCODING).is_none());
 }
 
-#[tokio::test]
+#[async_test]
 async fn multipart_range_overlap_returns_multipart_error_body() {
     let svc = ServeDir::new(REPO_ROOT);
     let req = Request::builder()
@@ -918,7 +924,7 @@ async fn multipart_range_overlap_returns_multipart_error_body() {
     assert_eq!(body, "Cannot serve multipart range requests");
 }
 
-#[tokio::test]
+#[async_test]
 async fn accept_encoding_identity() {
     let svc = ServeDir::new(REPO_ROOT);
     let req = Request::builder()
@@ -932,7 +938,7 @@ async fn accept_encoding_identity() {
     assert!(res.headers().get("content-encoding").is_none());
 }
 
-#[tokio::test]
+#[async_test]
 async fn last_modified() {
     let svc = ServeDir::new(REPO_ROOT);
     let req = Request::builder()
@@ -999,7 +1005,7 @@ async fn last_modified() {
     assert!(res.into_body().frame().await.is_none());
 }
 
-#[tokio::test]
+#[async_test]
 async fn with_fallback_svc() {
     async fn fallback(req: crate::Request) -> String {
         format!("from fallback {}", req.uri().path())
@@ -1019,7 +1025,7 @@ async fn with_fallback_svc() {
     assert_eq!(body, "from fallback /doesnt-exist");
 }
 
-#[tokio::test]
+#[async_test]
 async fn with_fallback_serve_file() {
     let svc = ServeDir::new(REPO_ROOT).fallback(ServeFile::new(README_PATH));
 
@@ -1038,7 +1044,7 @@ async fn with_fallback_serve_file() {
     assert_eq!(body, contents);
 }
 
-#[tokio::test]
+#[async_test]
 async fn method_not_allowed() {
     let svc = ServeDir::new(REPO_ROOT);
 
@@ -1053,7 +1059,7 @@ async fn method_not_allowed() {
     assert_eq!(res.headers()[ALLOW], "GET, HEAD");
 }
 
-#[tokio::test]
+#[async_test]
 async fn method_not_allowed_does_not_call_the_fallback() {
     async fn fallback(_: crate::Request) -> &'static str {
         "from fallback"
@@ -1072,7 +1078,7 @@ async fn method_not_allowed_does_not_call_the_fallback() {
     assert_eq!(res.headers()[ALLOW], "GET, HEAD");
 }
 
-#[tokio::test]
+#[async_test]
 async fn with_fallback_svc_and_not_append_index_html_on_directories() {
     async fn fallback(req: crate::Request) -> String {
         format!("from fallback {}", req.uri().path())
@@ -1092,7 +1098,7 @@ async fn with_fallback_svc_and_not_append_index_html_on_directories() {
 }
 
 // https://github.com/tower-rs/tower-http/issues/308
-#[tokio::test]
+#[async_test]
 async fn calls_fallback_on_invalid_paths() {
     async fn fallback(_: crate::Request) -> Response {
         let mut res = ().into_response();
@@ -1114,7 +1120,7 @@ async fn calls_fallback_on_invalid_paths() {
 }
 
 // https://github.com/tower-rs/tower-http/issues/573
-#[tokio::test]
+#[async_test]
 async fn calls_fallback_on_invalid_filenames() {
     async fn fallback(_: crate::Request) -> Response {
         let mut res = ().into_response();
@@ -1135,7 +1141,7 @@ async fn calls_fallback_on_invalid_filenames() {
     assert_eq!(res.headers()["from-fallback"], "1");
 }
 
-#[tokio::test]
+#[async_test]
 async fn calls_fallback_on_null() {
     async fn fallback(_: crate::Request) -> Response {
         let mut res = ().into_response();
@@ -1156,7 +1162,7 @@ async fn calls_fallback_on_null() {
     assert_eq!(res.headers()["from-fallback"], "1");
 }
 
-#[tokio::test]
+#[async_test]
 async fn not_found_when_file_requested_with_trailing_slash() {
     let svc = ServeDir::new(TEST_FILES_DIR);
 
@@ -1173,7 +1179,7 @@ async fn not_found_when_file_requested_with_trailing_slash() {
     assert!(body.is_empty());
 }
 
-#[tokio::test]
+#[async_test]
 async fn file_requested_with_trailing_slash_with_fallback() {
     async fn fallback(req: crate::Request) -> String {
         format!("from fallback {}", req.uri().path())
@@ -1193,7 +1199,7 @@ async fn file_requested_with_trailing_slash_with_fallback() {
     assert_eq!(body, "from fallback /index.html/");
 }
 
-#[tokio::test]
+#[async_test]
 async fn directory_with_trailing_slash_appends_index_html() {
     let svc = ServeDir::new(TEST_FILES_DIR).append_index_html_on_directories(true);
     let req = Request::builder().uri("/foo/").body(Body::empty()).unwrap();
@@ -1206,7 +1212,7 @@ async fn directory_with_trailing_slash_appends_index_html() {
     assert_eq!(body, "<b>HTML!</b>\n");
 }
 
-#[tokio::test]
+#[async_test]
 async fn root_with_trailing_slash_serves_appends_index_html() {
     let svc = ServeDir::new(TEST_FILES_DIR).append_index_html_on_directories(true);
     let req = Request::builder().uri("/").body(Body::empty()).unwrap();
@@ -1221,7 +1227,7 @@ async fn root_with_trailing_slash_serves_appends_index_html() {
 
 // Regression test for the Windows directory-traversal fix in #204 (tracked by #251):
 // a drive-letter prefix such as `C:` must not be served as an absolute path.
-#[tokio::test]
+#[async_test]
 async fn reject_windows_drive_prefixed_path() {
     let svc = ServeDir::new(TEST_FILES_DIR);
 
@@ -1240,7 +1246,7 @@ async fn reject_windows_drive_prefixed_path() {
 
 // As above, but with the `:` percent-encoded (`%3A`) to confirm the drive prefix
 // is still rejected *after* URL decoding.
-#[tokio::test]
+#[async_test]
 async fn reject_percent_encoded_windows_drive_prefixed_path() {
     let svc = ServeDir::new(TEST_FILES_DIR);
 
@@ -1259,7 +1265,7 @@ async fn reject_percent_encoded_windows_drive_prefixed_path() {
 
 // Regression test for https://github.com/tower-rs/tower-http/issues/664
 // Accept-Encoding: identity should not cause extension stripping
-#[tokio::test]
+#[async_test]
 async fn identity_encoding_does_not_strip_extension() {
     let svc = ServeDir::new("../test-files");
 
@@ -1273,7 +1279,7 @@ async fn identity_encoding_does_not_strip_extension() {
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
 }
 
-#[tokio::test]
+#[async_test]
 async fn identity_encoding_does_not_strip_extension_head_request() {
     let svc = ServeDir::new("../test-files");
 
@@ -1288,7 +1294,7 @@ async fn identity_encoding_does_not_strip_extension_head_request() {
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
 }
 
-#[tokio::test]
+#[async_test]
 async fn precompressed_response_includes_vary_header() {
     let svc = ServeDir::new(TEST_FILES_DIR).precompressed_gzip();
 
@@ -1303,7 +1309,7 @@ async fn precompressed_response_includes_vary_header() {
     assert_eq!(res.headers()["vary"], "accept-encoding");
 }
 
-#[tokio::test]
+#[async_test]
 async fn no_vary_header_without_precompressed_serving() {
     let svc = ServeDir::new(REPO_ROOT);
 
@@ -1318,7 +1324,7 @@ async fn no_vary_header_without_precompressed_serving() {
     assert!(res.headers().get("vary").is_none());
 }
 
-#[tokio::test]
+#[async_test]
 async fn vary_header_present_when_precompressed_configured_but_fallback_to_uncompressed() {
     let svc = ServeDir::new(TEST_FILES_DIR).precompressed_gzip();
 
@@ -1333,7 +1339,7 @@ async fn vary_header_present_when_precompressed_configured_but_fallback_to_uncom
     assert_eq!(res.headers()["vary"], "accept-encoding");
 }
 
-#[tokio::test]
+#[async_test]
 async fn vary_header_present_when_precompressed_configured_but_no_accept_encoding() {
     let svc = ServeDir::new(TEST_FILES_DIR).precompressed_gzip();
 
@@ -1347,7 +1353,7 @@ async fn vary_header_present_when_precompressed_configured_but_no_accept_encodin
     assert_eq!(res.headers()["vary"], "accept-encoding");
 }
 
-#[tokio::test]
+#[async_test]
 async fn precompressed_head_request_includes_vary_header() {
     let svc = ServeDir::new(TEST_FILES_DIR).precompressed_gzip();
 
@@ -1382,19 +1388,19 @@ async fn not_modified_response(svc: impl Fn() -> ServeDir) -> Response {
     res
 }
 
-#[tokio::test]
+#[async_test]
 async fn monet_a_304_for_a_precompressed_file_includes_vary() {
     let res = not_modified_response(|| ServeDir::new(TEST_FILES_DIR).precompressed_gzip()).await;
     assert_eq!(res.headers()["vary"], "accept-encoding");
 }
 
-#[tokio::test]
+#[async_test]
 async fn monet_a_304_without_precompression_has_no_vary() {
     let res = not_modified_response(|| ServeDir::new(TEST_FILES_DIR)).await;
     assert!(res.headers().get("vary").is_none());
 }
 
-#[tokio::test]
+#[async_test]
 async fn html_as_default_extension() {
     let svc = ServeDir::new(TEST_FILES_DIR).html_as_default_extension(true);
 
@@ -1408,7 +1414,7 @@ async fn html_as_default_extension() {
     assert_eq!(body, "<b>page</b>\n");
 }
 
-#[tokio::test]
+#[async_test]
 async fn html_as_default_extension_not_found() {
     let svc = ServeDir::new(TEST_FILES_DIR).html_as_default_extension(true);
 
@@ -1421,7 +1427,7 @@ async fn html_as_default_extension_not_found() {
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
 }
 
-#[tokio::test]
+#[async_test]
 async fn html_as_default_extension_does_not_apply_when_extension_present() {
     let svc = ServeDir::new(TEST_FILES_DIR).html_as_default_extension(true);
 
@@ -1436,7 +1442,7 @@ async fn html_as_default_extension_does_not_apply_when_extension_present() {
     assert_eq!(res.headers()["content-type"], "text/plain");
 }
 
-#[tokio::test]
+#[async_test]
 async fn etag_is_set_on_response() {
     let svc = ServeDir::new(REPO_ROOT);
 
@@ -1459,7 +1465,7 @@ async fn etag_is_set_on_response() {
     assert!(etag_str.contains('-'));
 }
 
-#[tokio::test]
+#[async_test]
 async fn if_none_match_returns_304() {
     let svc = ServeDir::new(REPO_ROOT);
 
@@ -1491,7 +1497,7 @@ async fn if_none_match_returns_304() {
     assert!(res.into_body().frame().await.is_none());
 }
 
-#[tokio::test]
+#[async_test]
 async fn if_range_matching_validator_returns_range() {
     let svc = ServeDir::new(REPO_ROOT);
     let req = Request::builder()
@@ -1516,7 +1522,7 @@ async fn if_range_matching_validator_returns_range() {
     }
 }
 
-#[tokio::test]
+#[async_test]
 async fn if_range_not_matching_returns_full_file() {
     let svc = ServeDir::new(REPO_ROOT);
     let req = Request::builder()
@@ -1552,7 +1558,7 @@ async fn if_range_not_matching_returns_full_file() {
     }
 }
 
-#[tokio::test]
+#[async_test]
 async fn if_none_match_with_non_matching_etag_returns_200() {
     let svc = ServeDir::new(REPO_ROOT);
 
@@ -1565,7 +1571,7 @@ async fn if_none_match_with_non_matching_etag_returns_200() {
     assert_eq!(res.status(), StatusCode::OK);
 }
 
-#[tokio::test]
+#[async_test]
 async fn if_none_match_wildcard_returns_304() {
     let svc = ServeDir::new(REPO_ROOT);
 
@@ -1578,7 +1584,7 @@ async fn if_none_match_wildcard_returns_304() {
     assert_eq!(res.status(), StatusCode::NOT_MODIFIED);
 }
 
-#[tokio::test]
+#[async_test]
 async fn if_match_with_matching_etag_succeeds() {
     let svc = ServeDir::new(REPO_ROOT);
 
@@ -1602,7 +1608,7 @@ async fn if_match_with_matching_etag_succeeds() {
     assert_eq!(res.status(), StatusCode::OK);
 }
 
-#[tokio::test]
+#[async_test]
 async fn if_match_with_non_matching_etag_returns_412() {
     let svc = ServeDir::new(REPO_ROOT);
 
@@ -1615,7 +1621,7 @@ async fn if_match_with_non_matching_etag_returns_412() {
     assert_eq!(res.status(), StatusCode::PRECONDITION_FAILED);
 }
 
-#[tokio::test]
+#[async_test]
 async fn if_none_match_takes_precedence_over_if_modified_since() {
     // Per RFC 9110 §13.2.2, If-None-Match takes precedence over If-Modified-Since
     let svc = ServeDir::new(REPO_ROOT);
@@ -1642,7 +1648,7 @@ async fn if_none_match_takes_precedence_over_if_modified_since() {
     assert_eq!(res.status(), StatusCode::NOT_MODIFIED);
 }
 
-#[tokio::test]
+#[async_test]
 async fn if_match_takes_precedence_over_if_unmodified_since() {
     // Per RFC 9110 §13.2.2, If-Match takes precedence over If-Unmodified-Since
     let svc = ServeDir::new(REPO_ROOT);
@@ -1659,7 +1665,7 @@ async fn if_match_takes_precedence_over_if_unmodified_since() {
     assert_eq!(res.status(), StatusCode::PRECONDITION_FAILED);
 }
 
-#[tokio::test]
+#[async_test]
 async fn if_none_match_weak_comparison() {
     // Weak comparison: W/"etag" should match "etag" for If-None-Match
     let svc = ServeDir::new(REPO_ROOT);
@@ -1691,7 +1697,7 @@ async fn if_none_match_weak_comparison() {
     assert_eq!(res.status(), StatusCode::NOT_MODIFIED);
 }
 
-#[tokio::test]
+#[async_test]
 async fn if_match_strong_comparison_rejects_weak_etag() {
     // Strong comparison: W/"etag" should NOT match "etag" for If-Match
     let svc = ServeDir::new(REPO_ROOT);
@@ -1723,7 +1729,7 @@ async fn if_match_strong_comparison_rejects_weak_etag() {
     assert_eq!(res.status(), StatusCode::PRECONDITION_FAILED);
 }
 
-#[tokio::test]
+#[async_test]
 async fn if_none_match_multiple_etags() {
     let svc = ServeDir::new(REPO_ROOT);
 
@@ -1752,7 +1758,7 @@ async fn if_none_match_multiple_etags() {
     assert_eq!(res.status(), StatusCode::NOT_MODIFIED);
 }
 
-#[tokio::test]
+#[async_test]
 async fn if_match_wildcard_succeeds() {
     let svc = ServeDir::new(REPO_ROOT);
 
@@ -1765,7 +1771,7 @@ async fn if_match_wildcard_succeeds() {
     assert_eq!(res.status(), StatusCode::OK);
 }
 
-#[tokio::test]
+#[async_test]
 async fn etag_on_head_request() {
     let svc = ServeDir::new(REPO_ROOT);
 
@@ -1779,7 +1785,7 @@ async fn etag_on_head_request() {
     assert!(res.headers().get(header::ETAG).is_some());
 }
 
-#[tokio::test]
+#[async_test]
 async fn if_modified_since_304_includes_etag() {
     let svc = ServeDir::new(REPO_ROOT);
 
@@ -1810,7 +1816,7 @@ async fn if_modified_since_304_includes_etag() {
 mod mounted {
     use http::{HeaderMap, Method, Request, StatusCode, header};
 
-    use super::{TEST_FILES_DIR, body_into_text};
+    use super::{TEST_FILES_DIR, async_test, body_into_text};
     use crate::{
         Response, Router, States,
         body::Body,
@@ -1854,7 +1860,7 @@ mod mounted {
         headers[header::LOCATION].to_str().unwrap()
     }
 
-    #[tokio::test]
+    #[async_test]
     async fn files_are_served_under_the_prefix() {
         let router = Router::new().serve_dir("/static", ServeDir::new(TEST_FILES_DIR));
 
@@ -1872,7 +1878,7 @@ mod mounted {
         );
     }
 
-    #[tokio::test]
+    #[async_test]
     async fn the_prefix_itself_redirects_and_serves_the_index() {
         let router = Router::new().serve_dir("/static", ServeDir::new(TEST_FILES_DIR));
 
@@ -1886,7 +1892,7 @@ mod mounted {
         );
     }
 
-    #[tokio::test]
+    #[async_test]
     async fn a_redirect_keeps_the_full_path_and_query() {
         let router = Router::new().serve_dir("/static/", ServeDir::new(TEST_FILES_DIR));
 
@@ -1901,7 +1907,7 @@ mod mounted {
         assert_eq!(location(res.headers()), "/static/foo/?key=value");
     }
 
-    #[tokio::test]
+    #[async_test]
     async fn a_nested_serve_dir_uses_the_full_prefix() {
         let site = Router::new().serve_dir("/static", ServeDir::new(TEST_FILES_DIR));
         let router = Router::new().nest("/app", site);
@@ -1914,7 +1920,7 @@ mod mounted {
         assert_eq!(location(res.headers()), "/app/static/foo/");
     }
 
-    #[tokio::test]
+    #[async_test]
     async fn a_prefix_can_have_parameters() {
         let router = Router::new().serve_dir("/v/{version}", ServeDir::new(TEST_FILES_DIR));
         assert_eq!(
@@ -1923,7 +1929,7 @@ mod mounted {
         );
     }
 
-    #[tokio::test]
+    #[async_test]
     async fn a_root_mount_in_a_nested_router_answers_with_and_without_a_slash() {
         for prefix in ["/app", "/app/"] {
             let site = Router::new().serve_dir("/", ServeDir::new(TEST_FILES_DIR));
@@ -1944,7 +1950,7 @@ mod mounted {
         }
     }
 
-    #[tokio::test]
+    #[async_test]
     async fn a_root_mount_survives_merging_and_nesting_twice() {
         let site = Router::new().serve_dir("/", ServeDir::new(TEST_FILES_DIR));
         let app = Router::new().merge(site);
@@ -1956,7 +1962,7 @@ mod mounted {
         );
     }
 
-    #[tokio::test]
+    #[async_test]
     async fn a_plain_root_route_in_a_nested_router_keeps_one_url() {
         let admin = Router::new().at("/", get(async |_req: crate::Request| "dashboard"));
         let router = Router::new().nest("/admin", admin);
@@ -1965,7 +1971,7 @@ mod mounted {
         assert_eq!(get_text(&router, "/admin/").await.0, StatusCode::NOT_FOUND);
     }
 
-    #[tokio::test]
+    #[async_test]
     async fn middleware_runs_once_on_both_forms_of_a_nested_root_mount() {
         use std::cell::Cell;
 
@@ -1991,7 +1997,7 @@ mod mounted {
         }
     }
 
-    #[tokio::test]
+    #[async_test]
     async fn the_root_can_be_served_next_to_real_routes() {
         let router = Router::new()
             .at("/api", get(async |_req: crate::Request| "api"))
@@ -2008,7 +2014,7 @@ mod mounted {
         );
     }
 
-    #[tokio::test]
+    #[async_test]
     async fn traversal_out_of_the_mount_is_rejected() {
         let router = Router::new().serve_dir("/static", ServeDir::new(TEST_FILES_DIR));
         assert_eq!(
@@ -2017,7 +2023,7 @@ mod mounted {
         );
     }
 
-    #[tokio::test]
+    #[async_test]
     async fn the_router_handles_methods() {
         let router = Router::new().serve_dir("/static", ServeDir::new(TEST_FILES_DIR));
 
@@ -2031,7 +2037,7 @@ mod mounted {
         assert!(body_into_text(res.into_body()).await.is_empty());
     }
 
-    #[tokio::test]
+    #[async_test]
     async fn a_missing_file_does_not_reach_the_router_fallback() {
         let router = Router::new()
             .serve_dir("/static", ServeDir::new(TEST_FILES_DIR))
@@ -2047,7 +2053,7 @@ mod mounted {
         );
     }
 
-    #[tokio::test]
+    #[async_test]
     async fn a_serve_file_fallback_serves_a_default_file() {
         let index = format!("{TEST_FILES_DIR}/index.html");
         let router = Router::new().serve_dir(
@@ -2061,7 +2067,7 @@ mod mounted {
         );
     }
 
-    #[tokio::test]
+    #[async_test]
     async fn a_fallback_can_borrow_states() {
         struct Greeting(&'static str);
 
@@ -2081,7 +2087,7 @@ mod mounted {
         );
     }
 
-    #[tokio::test]
+    #[async_test]
     async fn redirects_and_conditional_responses_do_not_call_the_fallback() {
         let router = Router::new().serve_dir(
             "/static",

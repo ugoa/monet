@@ -53,7 +53,7 @@ impl Handler for ServeFile {
     }
 }
 
-#[cfg(all(test, feature = "tokio-rt"))]
+#[cfg(test)]
 mod tests {
     use std::{io::Read, str::FromStr};
 
@@ -63,7 +63,13 @@ mod tests {
     use http_body_util::BodyExt;
     use mime::Mime;
 
-    use crate::{body::Body, serve_dir::ServeFile, serve_dir::tests::Oneshot};
+    use crate::{
+        body::Body,
+        serve_dir::{
+            ServeFile,
+            tests::{Oneshot, async_test},
+        },
+    };
 
     /// Expected prefix of the decompressed content in precompressed test files.
     const EXPECTED_CONTENT_PREFIX: &str = "Test file";
@@ -73,7 +79,7 @@ mod tests {
     /// Path to the repository README, used as a large test fixture.
     const README_PATH: &str = "../README.md";
 
-    #[tokio::test]
+    #[async_test]
     async fn basic() {
         let svc = ServeFile::new(README_PATH);
 
@@ -87,7 +93,7 @@ mod tests {
         assert!(body.starts_with("# monet"));
     }
 
-    #[tokio::test]
+    #[async_test]
     async fn basic_with_mime() {
         let svc = ServeFile::new_with_mime(README_PATH, &Mime::from_str("image/jpg").unwrap());
 
@@ -101,7 +107,7 @@ mod tests {
         assert!(body.starts_with("# monet"));
     }
 
-    #[tokio::test]
+    #[async_test]
     async fn multipart_range_can_be_ignored() {
         let svc = ServeFile::new(README_PATH).ignore_multi_range_requests(true);
         let request = Request::builder()
@@ -117,7 +123,7 @@ mod tests {
         assert_eq!(body.as_ref(), std::fs::read(README_PATH).unwrap());
     }
 
-    #[tokio::test]
+    #[async_test]
     async fn head_request() {
         let svc = ServeFile::new(format!("{TEST_FILES_DIR}/precompressed.txt"));
 
@@ -131,7 +137,7 @@ mod tests {
         assert!(res.into_body().frame().await.is_none());
     }
 
-    #[tokio::test]
+    #[async_test]
     async fn precompressed_head_request() {
         let svc =
             ServeFile::new(format!("{TEST_FILES_DIR}/precompressed.txt")).precompressed_gzip();
@@ -150,7 +156,7 @@ mod tests {
         assert!(res.into_body().frame().await.is_none());
     }
 
-    #[tokio::test]
+    #[async_test]
     async fn precompressed_gzip() {
         let svc =
             ServeFile::new(format!("{TEST_FILES_DIR}/precompressed.txt")).precompressed_gzip();
@@ -171,7 +177,7 @@ mod tests {
         assert!(decompressed.starts_with(EXPECTED_CONTENT_PREFIX));
     }
 
-    #[tokio::test]
+    #[async_test]
     async fn unsupported_precompression_alogrithm_fallbacks_to_uncompressed() {
         let svc =
             ServeFile::new(format!("{TEST_FILES_DIR}/precompressed.txt")).precompressed_gzip();
@@ -190,7 +196,7 @@ mod tests {
         assert!(body.starts_with(EXPECTED_CONTENT_PREFIX));
     }
 
-    #[tokio::test]
+    #[async_test]
     async fn missing_precompressed_variant_fallbacks_to_uncompressed() {
         let svc = ServeFile::new(format!("{TEST_FILES_DIR}/missing_precompressed.txt"))
             .precompressed_gzip();
@@ -210,7 +216,7 @@ mod tests {
         assert!(body.starts_with(EXPECTED_CONTENT_PREFIX));
     }
 
-    #[tokio::test]
+    #[async_test]
     async fn missing_precompressed_variant_fallbacks_to_uncompressed_head_request() {
         let svc = ServeFile::new(format!("{TEST_FILES_DIR}/missing_precompressed.txt"))
             .precompressed_gzip();
@@ -230,7 +236,7 @@ mod tests {
         assert!(res.into_body().frame().await.is_none());
     }
 
-    #[tokio::test]
+    #[async_test]
     async fn only_precompressed_variant_existing() {
         let svc = ServeFile::new(format!("{TEST_FILES_DIR}/only_gzipped.txt")).precompressed_gzip();
 
@@ -256,7 +262,7 @@ mod tests {
         assert!(decompressed.starts_with(EXPECTED_CONTENT_PREFIX));
     }
 
-    #[tokio::test]
+    #[async_test]
     async fn precompressed_br() {
         let svc = ServeFile::new(format!("{TEST_FILES_DIR}/precompressed.txt")).precompressed_br();
 
@@ -276,7 +282,7 @@ mod tests {
         assert!(decompressed.starts_with(EXPECTED_CONTENT_PREFIX));
     }
 
-    #[tokio::test]
+    #[async_test]
     async fn precompressed_deflate() {
         let svc =
             ServeFile::new(format!("{TEST_FILES_DIR}/precompressed.txt")).precompressed_deflate();
@@ -296,7 +302,7 @@ mod tests {
         assert!(decompressed.starts_with(EXPECTED_CONTENT_PREFIX));
     }
 
-    #[tokio::test]
+    #[async_test]
     async fn precompressed_zstd() {
         let svc =
             ServeFile::new(format!("{TEST_FILES_DIR}/precompressed.txt")).precompressed_zstd();
@@ -315,7 +321,7 @@ mod tests {
         assert!(decompressed.starts_with(EXPECTED_CONTENT_PREFIX));
     }
 
-    #[tokio::test]
+    #[async_test]
     async fn multi_precompressed() {
         let svc = ServeFile::new(format!("{TEST_FILES_DIR}/precompressed.txt"))
             .precompressed_gzip()
@@ -352,7 +358,7 @@ mod tests {
         assert!(decompressed.starts_with(EXPECTED_CONTENT_PREFIX));
     }
 
-    #[tokio::test]
+    #[async_test]
     async fn fallbacks_to_different_precompressed_variant_if_not_found() {
         let svc = ServeFile::new(format!("{TEST_FILES_DIR}/precompressed_br.txt"))
             .precompressed_gzip()
@@ -375,7 +381,7 @@ mod tests {
         assert!(decompressed.starts_with(EXPECTED_CONTENT_PREFIX));
     }
 
-    #[tokio::test]
+    #[async_test]
     async fn fallbacks_to_different_precompressed_variant_if_not_found_head_request() {
         let svc = ServeFile::new(format!("{TEST_FILES_DIR}/precompressed_br.txt"))
             .precompressed_gzip()
@@ -396,7 +402,7 @@ mod tests {
         assert!(res.into_body().frame().await.is_none());
     }
 
-    #[tokio::test]
+    #[async_test]
     async fn returns_404_if_file_doesnt_exist() {
         let svc = ServeFile::new("../this-doesnt-exist.md");
 
@@ -406,7 +412,7 @@ mod tests {
         assert!(res.headers().get(header::CONTENT_TYPE).is_none());
     }
 
-    #[tokio::test]
+    #[async_test]
     async fn returns_404_if_file_doesnt_exist_when_precompression_is_used() {
         let svc = ServeFile::new("../this-doesnt-exist.md").precompressed_deflate();
 
@@ -420,7 +426,7 @@ mod tests {
         assert!(res.headers().get(header::CONTENT_TYPE).is_none());
     }
 
-    #[tokio::test]
+    #[async_test]
     async fn last_modified() {
         let svc = ServeFile::new(README_PATH);
 

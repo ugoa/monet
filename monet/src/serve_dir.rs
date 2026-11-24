@@ -3,26 +3,24 @@ pub(crate) mod content_encoding;
 pub(crate) mod headers;
 pub(crate) mod open_file;
 mod serve_file;
-#[cfg(all(test, feature = "tokio-rt"))]
+#[cfg(test)]
 mod tests;
 
 use std::{
+    future::Future,
+    io,
     path::{Component, Path, PathBuf},
     pin::Pin,
     rc::Rc,
-    task::{Context, Poll},
+    task::{Context, Poll, ready},
 };
 
 use bytes::Bytes;
-use futures_core::Stream;
 use http::{
     HeaderValue, Method, StatusCode,
     header::{self},
 };
 use percent_encoding::percent_decode;
-use pin_project_lite::pin_project;
-use tokio::io::{AsyncRead, AsyncReadExt, Take};
-use tokio_util::io::ReaderStream;
 
 pub use self::serve_file::ServeFile;
 use crate::{
@@ -31,7 +29,7 @@ use crate::{
     handler::IntoHandler,
     router::{method_not_allowed, url::MatchedNestedPath},
     serve_dir::{
-        backend::TokioBackend,
+        backend::{File, FsBackend},
         content_encoding::{Encoding, PrecompressedVariants, encodings},
         open_file::{FileOpened, FileRequestExtent, OpenFileOutput, RangeError},
     },
@@ -41,7 +39,7 @@ use crate::{
 const DEFAULT_CAPACITY: usize = 256 * 1024;
 
 #[derive(Clone, Debug)]
-pub struct ServeDir<B = TokioBackend> {
+pub struct ServeDir<B = FsBackend> {
     base: PathBuf,
     mounted: bool,
     fallback: Option<Rc<dyn Handler>>,
@@ -126,7 +124,7 @@ impl ServeDir {
                 redirect_to_trailing_slash: true,
                 html_as_default_extension: false,
             },
-            backend: TokioBackend,
+            backend: FsBackend,
         }
     }
 
@@ -142,7 +140,7 @@ impl ServeDir {
             ignore_multi_range_requests: false,
             precompressed_variants: None,
             variant: ServeVariant::SingleFile { mime },
-            backend: TokioBackend,
+            backend: FsBackend,
         }
     }
 
@@ -394,8 +392,8 @@ fn should_return_not_found(err: &std::io::Error) -> bool {
 }
 
 fn build_response(output: FileOpened) -> Response {
-    let (maybe_reader, size) = match output.extent {
-        FileRequestExtent::Full(reader, size) => (Some(reader), size),
+    let (maybe_body, size) = match output.extent {
+        FileRequestExtent::Full(body, size) => (Some(body), size),
         FileRequestExtent::Head(size) => (None, size),
     };
 
@@ -426,29 +424,13 @@ fn build_response(output: FileOpened) -> Response {
 
     match output.maybe_range {
         Some(Ok(range)) => {
-            let body = if let Some(reader) = maybe_reader {
-                let range_size = range.end() - range.start() + 1;
-                Body::new(AsyncReadBody::with_capacity_limited(
-                    reader,
-                    output.chunk_size,
-                    range_size,
-                ))
-            } else {
-                Body::empty()
-            };
-
-            let content_length = if size == 0 {
-                0
-            } else {
-                range.end() - range.start() + 1
-            };
-
+            let body = maybe_body.unwrap_or_else(Body::empty);
             builder
                 .header(
                     header::CONTENT_RANGE,
                     format!("bytes {}-{}/{}", range.start(), range.end(), size),
                 )
-                .header(header::CONTENT_LENGTH, content_length)
+                .header(header::CONTENT_LENGTH, open_file::range_len(&range, size))
                 .status(StatusCode::PARTIAL_CONTENT)
                 .body(body)
                 .expect(NEVER_FAIL)
@@ -484,16 +466,7 @@ fn build_response(output: FileOpened) -> Response {
 
         // Not a range request
         None => {
-            let body = if let Some(reader) = maybe_reader {
-                Body::new(AsyncReadBody::with_capacity_limited(
-                    reader,
-                    output.chunk_size,
-                    size,
-                ))
-            } else {
-                Body::empty()
-            };
-
+            let body = maybe_body.unwrap_or_else(Body::empty);
             let mut response = builder.body(body).expect(NEVER_FAIL);
 
             response
@@ -504,54 +477,75 @@ fn build_response(output: FileOpened) -> Response {
     }
 }
 
-pin_project! {
-    // NOTE: This could potentially be upstreamed to `http-body`.
-    /// Adapter that turns an [`impl AsyncRead`][tokio::io::AsyncRead] to an [`impl Body`][http_body::Body].
-    #[derive(Debug)]
-    pub struct AsyncReadBody<T> {
-        #[pin]
-        reader: ReaderStream<T>,
-    }
+type ReadAt = Pin<Box<dyn Future<Output = (io::Result<usize>, Vec<u8>)>>>;
+
+/// The body of a file response: `len` bytes of the file, starting at `pos`, read and sent one
+/// chunk at a time.
+pub(super) struct FileBody<F> {
+    file: Rc<F>,
+    pos: u64,
+    remaining: u64,
+    chunk_size: usize,
+    read: Option<ReadAt>,
 }
 
-impl<T> AsyncReadBody<T>
-where
-    T: AsyncRead,
-{
-    /// Create a new [`AsyncReadBody`] wrapping the given reader,
-    /// with a specific read buffer capacity
-    pub fn with_capacity(read: T, capacity: usize) -> Self {
+impl<F: File> FileBody<F> {
+    pub(super) fn new(file: F, pos: u64, len: u64, chunk_size: usize) -> Self {
         Self {
-            reader: ReaderStream::with_capacity(read, capacity),
-        }
-    }
-
-    fn with_capacity_limited(
-        read: T,
-        capacity: usize,
-        max_read_bytes: u64,
-    ) -> AsyncReadBody<Take<T>> {
-        AsyncReadBody {
-            reader: ReaderStream::with_capacity(read.take(max_read_bytes), capacity),
+            file: Rc::new(file),
+            pos,
+            remaining: len,
+            chunk_size,
+            read: None,
         }
     }
 }
 
-impl<T> http_body::Body for AsyncReadBody<T>
-where
-    T: AsyncRead,
-{
+impl<F: File> http_body::Body for FileBody<F> {
     type Data = Bytes;
-    type Error = std::io::Error;
+    type Error = io::Error;
 
     fn poll_frame(
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
-    ) -> Poll<Option<Result<http_body::Frame<Self::Data>, Self::Error>>> {
-        match std::task::ready!(self.project().reader.poll_next(cx)) {
-            Some(Ok(chunk)) => Poll::Ready(Some(Ok(http_body::Frame::data(chunk)))),
-            Some(Err(err)) => Poll::Ready(Some(Err(err))),
-            None => Poll::Ready(None),
+    ) -> Poll<Option<Result<http_body::Frame<Bytes>, io::Error>>> {
+        let this = self.get_mut();
+        if this.remaining == 0 {
+            return Poll::Ready(None);
         }
+
+        let read = this.read.get_or_insert_with(|| {
+            let file = Rc::clone(&this.file);
+            let (pos, len) = (this.pos, this.remaining.min(this.chunk_size as u64));
+            Box::pin(async move { file.read_at(Vec::with_capacity(len as usize), pos).await })
+        });
+        let (result, mut buf) = ready!(read.as_mut().poll(cx));
+        this.read = None;
+
+        match result {
+            // The file is shorter than the length that was promised in Content-Length.
+            Ok(0) => {
+                this.remaining = 0;
+                Poll::Ready(Some(Err(io::ErrorKind::UnexpectedEof.into())))
+            }
+            Ok(_) => {
+                buf.truncate(this.remaining.min(buf.len() as u64) as usize);
+                this.pos += buf.len() as u64;
+                this.remaining -= buf.len() as u64;
+                Poll::Ready(Some(Ok(http_body::Frame::data(Bytes::from(buf)))))
+            }
+            Err(err) => {
+                this.remaining = 0;
+                Poll::Ready(Some(Err(err)))
+            }
+        }
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.remaining == 0
+    }
+
+    fn size_hint(&self) -> http_body::SizeHint {
+        http_body::SizeHint::with_exact(self.remaining)
     }
 }
