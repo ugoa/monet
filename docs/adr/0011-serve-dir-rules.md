@@ -6,7 +6,9 @@
 ## Decision
 
 - `ServeDir` and `ServeFile` are ported from tower-http and adapted to monet: they are handlers
-  rather than tower services, and they read each file whole.
+  rather than tower services. They stream each file one chunk at a time, 256 KiB by default, so a
+  response holds about one chunk in memory whatever the file size. A read error after the headers
+  are sent ends the body early, because the status can no longer change.
 - `Router::serve_dir(prefix, serve_dir)` registers `{prefix}`, `{prefix}/` and `{prefix}/{*tail}`
   as `GET` routes, so `/assets` and `/assets/` reach the directory as well as the files under it.
   A trailing slash on the prefix is ignored, and a prefix of `/` registers `/` and `/{*tail}`. The
@@ -53,7 +55,6 @@
 
 ## Consequences
 
-- Files are read into memory whole, which issue draft 001 tracks.
 - `ServeDir` works only on the tokio runtime, and the build with the `compio-rt` feature fails.
 - The startup check of missing states doesn't cover the fallback's states yet.
 - Windows reserved device names such as `CON` are not rejected.

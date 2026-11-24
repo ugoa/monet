@@ -356,7 +356,6 @@ impl Handler for ServeDir {
                 Err(err) if should_return_not_found(&err) => self.call_fallback(states, req).await,
 
                 Err(err) => {
-                    #[cfg(feature = "tracing")]
                     tracing::error!(error = %err, "Failed to read file");
                     StatusCode::INTERNAL_SERVER_ERROR.into_response()
                 }
