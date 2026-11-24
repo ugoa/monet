@@ -23,11 +23,11 @@ pub use ::futures_concurrency as fc;
 pub use ::tokio as rt;
 
 pub use crate::{
-    error::{BodyError, BoxError, Error},
+    error::{BodyError, BoxError, BytesError, Error, FormError, JsonError, PathError, QueryError},
     handler::Handler,
-    middleware::{Middleware, catch_panic::CatchPanic},
+    middleware::{Middleware, body_limit::BodyLimit, catch_panic::CatchPanic},
     request::Request,
-    response::{IntoResponse, Response, ResponseFuture},
+    response::{ErrorResponse, IntoResponse, Response, ResponseFuture},
     router::{Next, Router, get, post},
     runtime::block_on,
     serve_dir::{ServeDir, ServeFile},

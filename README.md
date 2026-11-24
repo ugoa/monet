@@ -203,19 +203,46 @@ work too, as long as every parameter has a type: `get(async |_req: Request| "ok"
 
 ### Requests
 
-| Source | Method | Returns |
-| --- | --- | --- |
-| Path parameters | `req.path::<T>()` | `Path<T>` |
-| Query string | `req.query_params::<T>()` | `Query<T>` |
-| Form body | `req.into_form::<T>().await` | `Form<T>` |
-| JSON body | `req.into_json::<T>().await` | `Json<T>` |
-| Raw body | `req.into_bytes().await` | `Bytes` |
+| Source | Method | Returns | Error |
+| --- | --- | --- | --- |
+| Path parameters | `req.path::<T>()` | `Path<T>` | `PathError` |
+| Query string | `req.query_params::<T>()` | `Query<T>` | `QueryError` |
+| Form body | `req.into_form::<T>().await` | `Form<T>` | `FormError` |
+| JSON body | `req.into_json::<T>().await` | `Json<T>` | `JsonError` |
+| Raw body | `req.into_bytes().await` | `Bytes` | `BytesError` |
 
-Each method deserializes with `serde` and returns a `Result`. Its error, `monet::Error`, converts
-into the matching status code. A request also carries typed extensions for data that lives for one
-request, such as the authenticated user: `req.insert_ext(user)` and `req.ext::<User>()`.
+Each method deserializes with `serde` and returns its own error type, so a `match` covers only
+the ways that method can fail. Each error has a `status()`, and its `Display` text is the message
+of the response that it converts into. `monet::Error` wraps any of them.
 
+A request also carries typed extensions for data that lives for one request, such as the
+authenticated user: `req.insert_ext(user)` and `req.ext::<User>()`.
 
+### Errors
+
+A handler that returns `monet::response::Result<T>` can use `?` on anything that converts into a
+response: monet's errors, a `StatusCode`, or the app's own error type.
+
+```rust
+use http::StatusCode;
+use monet::{Json, Request, response::Result};
+
+async fn balance(req: Request) -> Result<String> {
+    let Json(Who { user }) = req.into_json().await?; // a JsonError gives a 4xx
+    let balance = db::balance(&user)?;              // the app's error gives its own response
+    if balance == 0 {
+        return Err(StatusCode::PAYMENT_REQUIRED.into());
+    }
+    Ok(balance.to_string())
+}
+```
+
+- **Bodies have a size limit.** `into_bytes`, `into_json` and `into_form` read at most 2 MiB and
+  answer a larger body with a 413. `.wrap(BodyLimit(n))` sets another limit for the routes it wraps.
+- **Rejections are logged** under the `monet::rejection` target: a 4xx at `TRACE`, and a 5xx, which
+  means a bug in the app, at `ERROR`.
+- **A panicking handler gets a 500**, and the panic is logged with the request's method and URI.
+  The connection stays open for its next request.
 
 ## Status
 

@@ -7,13 +7,15 @@ use std::{
 
 use bytes::Bytes;
 use http::{HeaderMap, HeaderValue, Method, Uri, Version};
+use http_body::Body as _;
 use http_body_util::BodyExt;
 use hyper::body::Incoming as IncomingBody;
 use serde_core::de::DeserializeOwned;
 
 use crate::{
     body::Body,
-    error::Error,
+    error::{BodyError, BytesError, FormError, JsonError, PathError, QueryError},
+    middleware::body_limit::{BodyLimit, DEFAULT_BODY_LIMIT},
     router::url::UrlParams,
     types::{Form, Json, Path, Query, has_content_type},
 };
@@ -90,11 +92,15 @@ impl Request {
         &mut self.head.headers
     }
 
-    pub fn path<T>(&self) -> Result<Path<T>, Error>
+    pub fn path<T>(&self) -> Result<Path<T>, PathError>
     where
         T: DeserializeOwned,
     {
         match self.ext::<UrlParams>() {
+            // Extracting path parameters on a route without any is a mistake in the app.
+            Some(UrlParams::PairParams(params)) if params.is_empty() => {
+                Err(PathError::MissingParams)
+            }
             Some(UrlParams::PairParams(params)) => {
                 let mut serializer = form_urlencoded::Serializer::new(String::new());
                 params.iter().for_each(|(k, v)| {
@@ -106,16 +112,16 @@ impl Request {
                 let deserializer = serde_urlencoded::Deserializer::new(parser);
                 serde_path_to_error::deserialize(deserializer)
                     .map(Path)
-                    .map_err(Error::FailedToDeserializePathParams)
+                    .map_err(PathError::Data)
             }
-            Some(UrlParams::InvalidUtf8Param { key }) => Err(Error::InvalidUtf8InPathParam {
+            Some(UrlParams::InvalidUtf8Param { key }) => Err(PathError::InvalidUtf8 {
                 key: key.to_string(),
             }),
-            None => Err(Error::MissingPathParams),
+            None => Err(PathError::MissingParams),
         }
     }
 
-    pub fn query_params<T>(&self) -> Result<Query<T>, Error>
+    pub fn query_params<T>(&self) -> Result<Query<T>, QueryError>
     where
         T: DeserializeOwned,
     {
@@ -124,7 +130,7 @@ impl Request {
         let deserializer = serde_urlencoded::Deserializer::new(parser);
         serde_path_to_error::deserialize(deserializer)
             .map(Query)
-            .map_err(Error::FailedToDeserializeQuery)
+            .map_err(QueryError::Data)
     }
 
     pub fn matched_path(&self) -> Option<&Rc<str>> {
@@ -137,38 +143,55 @@ impl Request {
         self.uri().query().map(|query| query.to_owned())
     }
 
-    pub async fn into_form<T>(self) -> Result<Form<T>, Error>
+    pub async fn into_form<T>(self) -> Result<Form<T>, FormError>
     where
         T: DeserializeOwned,
     {
-        let bytes = if self.method() == Method::GET {
-            if let Some(query) = self.uri().query() {
-                Bytes::copy_from_slice(query.as_bytes())
-            } else {
-                Bytes::new()
-            }
-        } else {
-            if has_content_type(self.headers(), &mime::APPLICATION_WWW_FORM_URLENCODED) {
-                self.into_bytes().await?
-            } else {
-                return Err(Error::InvalidFormContentType);
-            }
-        };
+        fn deserialize<T: DeserializeOwned>(
+            bytes: &[u8],
+        ) -> Result<Form<T>, serde_path_to_error::Error<serde_html_form::de::Error>> {
+            let deserializer = serde_html_form::Deserializer::new(form_urlencoded::parse(bytes));
+            serde_path_to_error::deserialize(deserializer)
+        }
 
-        let deserializer = serde_html_form::Deserializer::new(form_urlencoded::parse(&bytes));
-        serde_path_to_error::deserialize(deserializer).map_err(Error::FailedToDeserializeForm)
+        if self.method() == Method::GET {
+            let query = self.uri().query().unwrap_or_default();
+            return deserialize(query.as_bytes()).map_err(FormError::Query);
+        }
+        if !has_content_type(self.headers(), &mime::APPLICATION_WWW_FORM_URLENCODED) {
+            return Err(FormError::MissingContentType);
+        }
+        let bytes = self.into_bytes().await?;
+        deserialize(&bytes).map_err(FormError::Body)
     }
 
-    pub async fn into_bytes(self) -> Result<Bytes, Error> {
-        Ok(self.body.collect().await?.to_bytes())
+    /// Reads the whole body, up to the limit that [`BodyLimit`] sets, 2 MiB by default. A body
+    /// whose `Content-Length` is over the limit is rejected before any of it is read.
+    pub async fn into_bytes(self) -> Result<Bytes, BytesError> {
+        let limit = self
+            .ext::<BodyLimit>()
+            .map_or(DEFAULT_BODY_LIMIT, |limit| limit.0);
+        if self.body.size_hint().lower() > limit as u64 {
+            return Err(BytesError::TooLarge { limit });
+        }
+        match http_body_util::Limited::new(self.body, limit)
+            .collect()
+            .await
+        {
+            Ok(collected) => Ok(collected.to_bytes()),
+            Err(err) => match err.downcast::<BodyError>() {
+                Ok(err) => Err(BytesError::Body(*err)),
+                Err(_) => Err(BytesError::TooLarge { limit }),
+            },
+        }
     }
 
-    pub async fn into_json<T>(self) -> Result<Json<T>, Error>
+    pub async fn into_json<T>(self) -> Result<Json<T>, JsonError>
     where
         T: DeserializeOwned,
     {
         if !has_content_type(self.headers(), &mime::APPLICATION_JSON) {
-            return Err(Error::InvalidJsonContentType);
+            return Err(JsonError::MissingContentType);
         }
 
         let bytes = &self.into_bytes().await?;
@@ -176,9 +199,9 @@ impl Request {
         match serde_path_to_error::deserialize(&mut deserializer) {
             Ok(value) => match deserializer.end() {
                 Ok(()) => Ok(Json(value)),
-                Err(err) => Err(Error::JsonSyntaxError(err)),
+                Err(err) => Err(JsonError::Syntax(err)),
             },
-            Err(err) => Err(Error::JsonDataError(err)),
+            Err(err) => Err(JsonError::Data(err)),
         }
     }
 

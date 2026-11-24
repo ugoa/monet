@@ -5,58 +5,171 @@ use thiserror::Error as ThisError;
 
 use crate::response::{IntoResponse, Response};
 
-#[derive(ThisError, Debug)]
-pub enum Error {
-    #[error("Failed to deserialize the JSON body into the target type: {0}")]
-    JsonDataError(#[from] serde_path_to_error::Error<serde_json::Error>),
+type JsonDataError = serde_path_to_error::Error<serde_json::Error>;
+type FormDataError = serde_path_to_error::Error<serde_html_form::de::Error>;
+type UrlDataError = serde_path_to_error::Error<serde_urlencoded::de::Error>;
 
-    #[error("Failed to parse the request body as JSON: {0}")]
-    JsonSyntaxError(#[from] serde_json::Error),
-
-    #[error("Failed to buffer the request body: {0}")]
-    UnknownBodyError(#[from] crate::BodyError),
-
-    #[error("Json request must have `Content-Type: application/json`")]
-    InvalidJsonContentType,
-
-    #[error("Form request must have `Content-Type: application/x-www-form-urlencoded`")]
-    InvalidFormContentType,
-
-    #[error("Failed to deserialize Form: {0}")]
-    FailedToDeserializeForm(#[source] serde_path_to_error::Error<serde_html_form::de::Error>),
-
-    #[error("Failed to deserialize Query: {0}")]
-    FailedToDeserializeQuery(#[source] serde_path_to_error::Error<serde_urlencoded::de::Error>),
-
-    #[error("No paths parameters found for matched route")]
-    MissingPathParams,
-
-    #[error("Invalid UTF-8 in path parameters found for matched route")]
-    InvalidUtf8InPathParam { key: String },
-
-    #[error("Failed to deserialize Path Params: {0}")]
-    FailedToDeserializePathParams(
-        #[source] serde_path_to_error::Error<serde_urlencoded::de::Error>,
-    ),
+/// Builds the response for a rejected request, and logs the rejection. A 5xx means a mistake in
+/// the app, so it's logged as an error; a 4xx is the client's mistake, so it's logged at TRACE.
+fn reject(status: StatusCode, text: String) -> Response {
+    if status.is_server_error() {
+        tracing::error!(target: "monet::rejection", status = status.as_u16(), "{text}");
+    } else {
+        tracing::trace!(target: "monet::rejection", status = status.as_u16(), "{text}");
+    }
+    (status, text).into_response()
 }
 
-impl IntoResponse for Error {
-    fn into_response(self) -> Response {
-        let status_code = match self {
-            Self::JsonDataError(_) => StatusCode::UNPROCESSABLE_ENTITY,
-            Self::JsonSyntaxError(_) => StatusCode::BAD_REQUEST,
-            Self::UnknownBodyError(_) => StatusCode::BAD_REQUEST,
-            Self::InvalidJsonContentType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
-            Self::InvalidFormContentType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
-            Self::FailedToDeserializeForm(_) => StatusCode::BAD_REQUEST,
-            Self::FailedToDeserializeQuery(_) => StatusCode::BAD_REQUEST,
-            Self::MissingPathParams => StatusCode::INTERNAL_SERVER_ERROR,
-            Self::InvalidUtf8InPathParam { key: _ } => StatusCode::BAD_REQUEST,
-            Self::FailedToDeserializePathParams(_) => StatusCode::BAD_REQUEST,
-        };
-        (status_code, self.to_string()).into_response()
+macro_rules! rejection {
+    ($ty:ty) => {
+        impl IntoResponse for $ty {
+            fn into_response(self) -> Response {
+                reject(self.status(), self.to_string())
+            }
+        }
+    };
+}
+
+/// Why [`Request::into_bytes`](crate::Request::into_bytes) failed.
+#[derive(ThisError, Debug)]
+#[non_exhaustive]
+pub enum BytesError {
+    #[error("Failed to read the request body: {0}")]
+    Body(#[source] BodyError),
+    #[error("The request body is larger than the limit of {limit} bytes")]
+    TooLarge { limit: usize },
+}
+
+impl BytesError {
+    pub fn status(&self) -> StatusCode {
+        match self {
+            Self::Body(_) => StatusCode::BAD_REQUEST,
+            Self::TooLarge { .. } => StatusCode::PAYLOAD_TOO_LARGE,
+        }
     }
 }
+rejection!(BytesError);
+
+/// Why [`Request::into_json`](crate::Request::into_json) failed.
+#[derive(ThisError, Debug)]
+#[non_exhaustive]
+pub enum JsonError {
+    #[error("Expected a request with `Content-Type: application/json`")]
+    MissingContentType,
+    #[error("Failed to parse the request body as JSON: {0}")]
+    Syntax(#[source] serde_json::Error),
+    #[error("Failed to deserialize the JSON body into the target type: {0}")]
+    Data(#[source] JsonDataError),
+    #[error(transparent)]
+    Bytes(#[from] BytesError),
+}
+
+impl JsonError {
+    pub fn status(&self) -> StatusCode {
+        match self {
+            Self::MissingContentType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            Self::Syntax(_) => StatusCode::BAD_REQUEST,
+            Self::Data(_) => StatusCode::UNPROCESSABLE_ENTITY,
+            Self::Bytes(err) => err.status(),
+        }
+    }
+}
+rejection!(JsonError);
+
+/// Why [`Request::into_form`](crate::Request::into_form) failed.
+#[derive(ThisError, Debug)]
+#[non_exhaustive]
+pub enum FormError {
+    #[error("Expected a request with `Content-Type: application/x-www-form-urlencoded`")]
+    MissingContentType,
+    /// The form came in the query string of a GET request.
+    #[error("Failed to deserialize the form in the query string: {0}")]
+    Query(#[source] FormDataError),
+    /// The form came in the request body.
+    #[error("Failed to deserialize the form body into the target type: {0}")]
+    Body(#[source] FormDataError),
+    #[error(transparent)]
+    Bytes(#[from] BytesError),
+}
+
+impl FormError {
+    pub fn status(&self) -> StatusCode {
+        match self {
+            Self::MissingContentType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            Self::Query(_) => StatusCode::BAD_REQUEST,
+            Self::Body(_) => StatusCode::UNPROCESSABLE_ENTITY,
+            Self::Bytes(err) => err.status(),
+        }
+    }
+}
+rejection!(FormError);
+
+/// Why [`Request::query_params`](crate::Request::query_params) failed.
+#[derive(ThisError, Debug)]
+#[non_exhaustive]
+pub enum QueryError {
+    #[error("Failed to deserialize the query string: {0}")]
+    Data(#[source] UrlDataError),
+}
+
+impl QueryError {
+    pub fn status(&self) -> StatusCode {
+        StatusCode::BAD_REQUEST
+    }
+}
+rejection!(QueryError);
+
+/// Why [`Request::path`](crate::Request::path) failed.
+#[derive(ThisError, Debug)]
+#[non_exhaustive]
+pub enum PathError {
+    /// The matched route has no path parameters: a mistake in the app, not in the request.
+    #[error("The matched route has no path parameters")]
+    MissingParams,
+    #[error("Invalid UTF-8 in the path parameter `{key}`")]
+    InvalidUtf8 { key: String },
+    #[error("Failed to deserialize the path parameters: {0}")]
+    Data(#[source] UrlDataError),
+}
+
+impl PathError {
+    pub fn status(&self) -> StatusCode {
+        match self {
+            Self::MissingParams => StatusCode::INTERNAL_SERVER_ERROR,
+            Self::InvalidUtf8 { .. } | Self::Data(_) => StatusCode::BAD_REQUEST,
+        }
+    }
+}
+rejection!(PathError);
+
+/// Any error from reading a request, for handlers that use `?` on several kinds of input.
+#[derive(ThisError, Debug)]
+#[non_exhaustive]
+pub enum Error {
+    #[error(transparent)]
+    Bytes(#[from] BytesError),
+    #[error(transparent)]
+    Json(#[from] JsonError),
+    #[error(transparent)]
+    Form(#[from] FormError),
+    #[error(transparent)]
+    Query(#[from] QueryError),
+    #[error(transparent)]
+    Path(#[from] PathError),
+}
+
+impl Error {
+    pub fn status(&self) -> StatusCode {
+        match self {
+            Self::Bytes(err) => err.status(),
+            Self::Json(err) => err.status(),
+            Self::Form(err) => err.status(),
+            Self::Query(err) => err.status(),
+            Self::Path(err) => err.status(),
+        }
+    }
+}
+rejection!(Error);
 
 #[derive(Debug)]
 pub struct BodyError {

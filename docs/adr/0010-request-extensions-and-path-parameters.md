@@ -18,11 +18,12 @@
   recorded.
 - A path parameter that isn't valid UTF-8 or fails to deserialize gives a 400. The URL-encoded
   deserializer reports a plain message, so a client's bad value, such as `abc` for a `u32`, can't
-  be told apart from a route that lacks a field that the type needs, which is the app's bug. A 400
-  for both is the simpler choice, and such a bug shows up the first time the route is tried. axum
-  separates the two with a deserializer of its own.
-- Missing path parameters give a 500. The router records parameters for every match, even an
-  empty list, so they are missing only when code runs without the router, which is the app's bug.
+  be told apart from a route that lacks one of several fields that the type needs, which is the
+  app's bug. A 400 for both is the simpler choice, and such a bug shows up the first time the route
+  is tried. axum separates the two with a deserializer of its own.
+- Extracting path parameters on a route that has none gives a 500, because no request can supply
+  them: the route and the handler disagree, which is the app's bug. The same goes for code that
+  runs without the router, where no parameters are recorded at all.
 
 ## Consequences
 

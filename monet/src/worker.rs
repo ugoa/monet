@@ -23,7 +23,7 @@ use hyper::{server::conn::http1, service::service_fn};
 use tracing::{error, info, warn};
 
 use crate::{
-    acceptor,
+    IntoResponse, Response, acceptor,
     router::report_missing,
     runtime,
     server::IntoApp,
@@ -307,11 +307,16 @@ pub fn run<R>(
                             .keep_alive(true)
                             .serve_connection(
                                 io,
-                                service_fn(async |req| {
-                                    router
-                                        .dispatch(&states, req.into())
-                                        .map(Ok::<_, Infallible>)
-                                        .await
+                                service_fn(async |req: hyper::Request<_>| {
+                                    let (method, uri) = (req.method().clone(), req.uri().clone());
+                                    let response =
+                                        AssertUnwindSafe(router.dispatch(&states, req.into()))
+                                            .catch_unwind()
+                                            .await
+                                            .unwrap_or_else(|panic| {
+                                                handler_panicked(&method, &uri, panic)
+                                            });
+                                    Ok::<_, Infallible>(response)
                                 }),
                             )
                             .with_upgrades();
@@ -362,6 +367,21 @@ pub fn run<R>(
     };
 
     runtime::block_on(app);
+}
+
+/// A panicking handler gets a 500, instead of a connection that closes without a response.
+fn handler_panicked(
+    method: &http::Method,
+    uri: &http::Uri,
+    panic: Box<dyn std::any::Any + Send>,
+) -> Response {
+    let message = panic
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| panic.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("a panic without a message");
+    error!(%method, %uri, "a handler panicked: {message}");
+    http::StatusCode::INTERNAL_SERVER_ERROR.into_response()
 }
 
 #[cfg(test)]

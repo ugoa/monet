@@ -91,6 +91,39 @@ mod accepting {
     }
 
     #[test]
+    fn a_panicking_handler_gets_a_500_and_the_connection_keeps_serving() {
+        async fn panics(_req: Request) -> &'static str {
+            panic!("a bug in the handler")
+        }
+        thread::spawn(|| {
+            Server::new(|| Router::new().at("/", get(who)).at("/panic", get(panics)))
+                .bind(("127.0.0.1", 39602))
+                .workers(1)
+                .disable_signals()
+                .run()
+        });
+
+        let mut stream = connect(39602);
+        stream
+            .write_all(b"GET /panic HTTP/1.1\r\nHost: t\r\n\r\n")
+            .unwrap();
+        stream
+            .write_all(b"GET / HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n")
+            .unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+
+        let statuses: Vec<&str> = response
+            .lines()
+            .filter(|l| l.starts_with("HTTP/1.1"))
+            .collect();
+        assert_eq!(
+            statuses,
+            ["HTTP/1.1 500 Internal Server Error", "HTTP/1.1 200 OK"]
+        );
+    }
+
+    #[test]
     fn run_returns_when_a_worker_fails_to_start() {
         struct Missing;
         async fn needs(_req: Request, _m: &Missing) -> &'static str {

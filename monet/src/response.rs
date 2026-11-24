@@ -62,7 +62,7 @@ impl IntoResponse for Box<str> {
 
 impl IntoResponse for (StatusCode, String) {
     fn into_response(self) -> Response {
-        let mut resp = Response::new(Body::new(http_body_util::Full::from(self.1)));
+        let mut resp = self.1.into_response();
         *resp.status_mut() = self.0;
         resp
     }
@@ -70,7 +70,7 @@ impl IntoResponse for (StatusCode, String) {
 
 impl IntoResponse for (StatusCode, &'static str) {
     fn into_response(self) -> Response {
-        let mut resp = Response::new(Body::new(http_body_util::Full::from(self.1)));
+        let mut resp = self.1.into_response();
         *resp.status_mut() = self.0;
         resp
     }
@@ -153,6 +153,30 @@ impl IntoResponse for HeaderMap {
         let mut res = Response::new(Body::empty());
         *res.headers_mut() = self;
         res
+    }
+}
+
+/// The error of a handler that can fail in several ways: anything that implements
+/// [`IntoResponse`] converts into it with `?`, so one handler can mix monet's errors, a
+/// `StatusCode` and the app's own errors.
+#[derive(Debug)]
+pub struct ErrorResponse(Response);
+
+impl<E: IntoResponse> From<E> for ErrorResponse {
+    fn from(err: E) -> Self {
+        Self(err.into_response())
+    }
+}
+
+/// `Result<T>` for handlers, with [`ErrorResponse`] as the default error.
+pub type Result<T, E = ErrorResponse> = std::result::Result<T, E>;
+
+impl<T: IntoResponse> IntoResponse for std::result::Result<T, ErrorResponse> {
+    fn into_response(self) -> Response {
+        match self {
+            Ok(value) => value.into_response(),
+            Err(ErrorResponse(resp)) => resp,
+        }
     }
 }
 

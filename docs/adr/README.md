@@ -18,3 +18,4 @@ deleting it.
 - [12. One module per kind of thread](0012-one-module-per-kind-of-thread.md)
 - [13. Signal tests run in a test binary of their own](0013-signal-tests-run-in-their-own-binary.md)
 - [14. No code comments](0014-no-code-comments.md)
+- [15. Request errors](0015-request-errors.md)

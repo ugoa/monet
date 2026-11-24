@@ -768,3 +768,253 @@ mod fallbacks {
         assert!(message.contains("Missing"), "{message}");
     }
 }
+
+mod rejections {
+    use std::convert::Infallible;
+
+    use bytes::Bytes;
+    use http::{HeaderMap, HeaderValue, Method, StatusCode, Version, header::CONTENT_TYPE};
+    use http_body::Frame;
+    use http_body_util::{BodyExt, Full, StreamBody};
+    use serde::Deserialize;
+
+    use crate::{
+        BodyLimit, Error, Form, IntoResponse, Json, JsonError, Path, Request, Router, States,
+        body::Body,
+        get, post,
+        request::{Extensions, Parts},
+        response::Result,
+    };
+
+    #[derive(Deserialize)]
+    struct Signup {
+        age: u8,
+    }
+
+    async fn json(req: Request) -> Result<String> {
+        let Json(Signup { age }) = req.into_json().await?;
+        Ok(age.to_string())
+    }
+
+    async fn form(req: Request) -> Result<String> {
+        let Form(Signup { age }) = req.into_form().await?;
+        Ok(age.to_string())
+    }
+
+    async fn bytes(req: Request) -> Result<String> {
+        Ok(req.into_bytes().await?.len().to_string())
+    }
+
+    fn request(
+        method: Method,
+        uri: &str,
+        content_type: Option<&'static str>,
+        body: Body,
+    ) -> Request {
+        let mut headers = HeaderMap::new();
+        if let Some(content_type) = content_type {
+            headers.insert(CONTENT_TYPE, HeaderValue::from_static(content_type));
+        }
+        Request {
+            body,
+            head: Parts {
+                method,
+                uri: uri.parse().unwrap(),
+                version: Version::HTTP_11,
+                headers,
+            },
+            extensions: Extensions::default(),
+        }
+    }
+
+    fn post_body(uri: &str, content_type: &'static str, body: impl Into<Bytes>) -> Request {
+        let body = Body::new(Full::new(body.into()));
+        request(Method::POST, uri, Some(content_type), body)
+    }
+
+    fn send(router: &Router, req: Request) -> (StatusCode, Option<HeaderValue>, String) {
+        crate::runtime::block_on(async {
+            let resp = router.dispatch(&States::new(), req).await;
+            let status = resp.status();
+            let content_type = resp.headers().get(CONTENT_TYPE).cloned();
+            let body = resp.into_body().collect().await.unwrap().to_bytes();
+            (
+                status,
+                content_type,
+                String::from_utf8(body.to_vec()).unwrap(),
+            )
+        })
+    }
+
+    fn status(router: &Router, req: Request) -> StatusCode {
+        send(router, req).0
+    }
+
+    #[test]
+    fn a_body_that_fails_to_deserialize_gets_a_422_as_json_or_as_a_form() {
+        let router = Router::new()
+            .at("/json", post(json))
+            .at("/form", post(form));
+        let json = post_body("/json", "application/json", r#"{"age":"old"}"#);
+        let form = post_body("/form", "application/x-www-form-urlencoded", "age=old");
+        assert_eq!(status(&router, json), StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(status(&router, form), StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    #[test]
+    fn a_form_in_the_query_string_that_fails_to_deserialize_gets_a_400() {
+        let router = Router::new().at("/form", get(form));
+        let req = request(Method::GET, "/form?age=old", None, Body::empty());
+        assert_eq!(status(&router, req), StatusCode::BAD_REQUEST);
+    }
+
+    #[test]
+    fn a_rejection_is_plain_text() {
+        let router = Router::new().at("/json", post(json));
+        let req = post_body("/json", "text/plain", "{}");
+        let (status, content_type, body) = send(&router, req);
+        assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        assert_eq!(content_type.unwrap(), "text/plain; charset=utf-8");
+        assert_eq!(
+            body,
+            "Expected a request with `Content-Type: application/json`"
+        );
+    }
+
+    #[test]
+    fn a_body_over_the_default_limit_gets_a_413() {
+        let router = Router::new().at("/bytes", post(bytes));
+        let at_limit = post_body("/bytes", "application/octet-stream", vec![0; 2 << 20]);
+        let over_limit = post_body("/bytes", "application/octet-stream", vec![0; (2 << 20) + 1]);
+        assert_eq!(send(&router, at_limit).2, (2 << 20).to_string());
+        assert_eq!(status(&router, over_limit), StatusCode::PAYLOAD_TOO_LARGE);
+    }
+
+    #[test]
+    fn a_body_without_a_length_is_cut_off_at_the_limit() {
+        let router = Router::new().at("/bytes", post(bytes)).wrap(BodyLimit(10));
+        let chunks = (0..3).map(|_| Ok::<_, Infallible>(Frame::data(Bytes::from_static(b"1234"))));
+        let body = Body::new(StreamBody::new(futures::stream::iter(chunks)));
+        let req = request(Method::POST, "/bytes", None, body);
+        assert_eq!(status(&router, req), StatusCode::PAYLOAD_TOO_LARGE);
+    }
+
+    #[test]
+    fn body_limit_changes_the_limit_for_the_routes_it_wraps() {
+        let router = Router::new()
+            .at("/bytes", post(bytes))
+            .nest(
+                "/big",
+                Router::new()
+                    .at("/bytes", post(bytes))
+                    .wrap(BodyLimit(4 << 20)),
+            )
+            .nest(
+                "/small",
+                Router::new().at("/bytes", post(bytes)).wrap(BodyLimit(4)),
+            );
+        let body = || vec![0; 3 << 20];
+        let big = post_body("/big/bytes", "application/octet-stream", body());
+        let default = post_body("/bytes", "application/octet-stream", body());
+        let small = post_body("/small/bytes", "application/octet-stream", "12345");
+        assert_eq!(status(&router, big), StatusCode::OK);
+        assert_eq!(status(&router, default), StatusCode::PAYLOAD_TOO_LARGE);
+        assert_eq!(status(&router, small), StatusCode::PAYLOAD_TOO_LARGE);
+    }
+
+    #[test]
+    fn extracting_path_parameters_on_a_route_without_any_is_a_server_error() {
+        #[derive(Deserialize)]
+        struct Id {
+            id: u32,
+        }
+        async fn user(req: Request) -> Result<String> {
+            let Path(Id { id }) = req.path()?;
+            Ok(id.to_string())
+        }
+
+        let router = Router::new().at("/user", get(user));
+        let req = request(Method::GET, "/user", None, Body::empty());
+        assert_eq!(status(&router, req), StatusCode::INTERNAL_SERVER_ERROR);
+    }
+
+    #[test]
+    fn a_handler_can_mix_monet_errors_status_codes_and_its_own_errors() {
+        struct NotFound;
+        impl IntoResponse for NotFound {
+            fn into_response(self) -> crate::Response {
+                StatusCode::NOT_FOUND.into_response()
+            }
+        }
+        #[derive(Deserialize)]
+        struct Who {
+            user: String,
+        }
+        fn find_balance(user: &str) -> std::result::Result<&'static str, NotFound> {
+            match user {
+                "alice" => Ok("42"),
+                "bob" => Ok("0"),
+                _ => Err(NotFound),
+            }
+        }
+        async fn balance(req: Request) -> Result<&'static str> {
+            let Json(Who { user }) = req.into_json().await?;
+            let balance = find_balance(&user)?;
+            if balance == "0" {
+                return Err(StatusCode::PAYMENT_REQUIRED.into());
+            }
+            Ok(balance)
+        }
+
+        let router = Router::new().at("/balance", post(balance));
+        let ask = |body: &'static str| post_body("/balance", "application/json", body);
+        assert_eq!(send(&router, ask(r#"{"user":"alice"}"#)).2, "42");
+        assert_eq!(
+            status(&router, ask(r#"{"user":"bob"}"#)),
+            StatusCode::PAYMENT_REQUIRED
+        );
+        assert_eq!(
+            status(&router, ask(r#"{"user":"carol"}"#)),
+            StatusCode::NOT_FOUND
+        );
+        let not_json = post_body("/balance", "text/plain", "{}");
+        assert_eq!(
+            status(&router, not_json),
+            StatusCode::UNSUPPORTED_MEDIA_TYPE
+        );
+    }
+
+    #[test]
+    fn an_app_can_build_its_own_error_response_from_the_status_and_the_message() {
+        async fn api(req: Request) -> crate::Response {
+            match req.into_json::<Signup>().await.map_err(Error::from) {
+                Ok(_) => "ok".into_response(),
+                Err(err) => (err.status(), format!("error: {err}")).into_response(),
+            }
+        }
+
+        let router = Router::new().at("/api", post(api));
+        let req = post_body("/api", "application/json", r#"{"age":"old"}"#);
+        let (status, _, body) = send(&router, req);
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(
+            body.starts_with("error: Failed to deserialize the JSON body"),
+            "{body}"
+        );
+    }
+
+    #[test]
+    fn a_handler_can_match_the_errors_of_one_method() {
+        async fn lenient(req: Request) -> crate::Response {
+            match req.into_json::<Signup>().await {
+                Ok(_) => "ok".into_response(),
+                Err(JsonError::MissingContentType) => "please send JSON".into_response(),
+                Err(err) => err.into_response(),
+            }
+        }
+
+        let router = Router::new().at("/lenient", post(lenient));
+        let req = post_body("/lenient", "text/plain", "{}");
+        assert_eq!(send(&router, req).2, "please send JSON");
+    }
+}
