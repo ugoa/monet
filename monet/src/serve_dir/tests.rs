@@ -613,6 +613,51 @@ async fn read_partial_in_bounds() {
     assert_eq!(body, source);
 }
 
+async fn data_frames(mut body: Body) -> Vec<Bytes> {
+    let mut frames = Vec::new();
+    while let Some(frame) = body.frame().await {
+        frames.push(frame.unwrap().into_data().unwrap());
+    }
+    frames
+}
+
+#[tokio::test]
+async fn a_file_is_streamed_one_chunk_at_a_time() {
+    let svc = ServeDir::new(REPO_ROOT).with_buf_chunk_size(1024);
+
+    let req = Request::builder()
+        .uri("/README.md")
+        .body(Body::empty())
+        .unwrap();
+    let res = svc.oneshot(req).await.unwrap();
+
+    let contents = std::fs::read(README_PATH).unwrap();
+    assert_eq!(res.headers()["content-length"], contents.len().to_string());
+    let frames = data_frames(res.into_body()).await;
+    assert!(frames.len() > 1);
+    assert!(frames.iter().all(|frame| frame.len() <= 1024));
+    assert_eq!(frames.concat(), contents);
+}
+
+#[tokio::test]
+async fn a_range_is_streamed_one_chunk_at_a_time_and_stops_at_its_end() {
+    let svc = ServeDir::new(REPO_ROOT).with_buf_chunk_size(100);
+
+    let req = Request::builder()
+        .uri("/README.md")
+        .header("Range", "bytes=9-1023")
+        .body(Body::empty())
+        .unwrap();
+    let res = svc.oneshot(req).await.unwrap();
+
+    assert_eq!(res.status(), StatusCode::PARTIAL_CONTENT);
+    let frames = data_frames(res.into_body()).await;
+    assert!(frames.len() > 1);
+    assert!(frames.iter().all(|frame| frame.len() <= 100));
+    let contents = std::fs::read(README_PATH).unwrap();
+    assert_eq!(frames.concat(), contents[9..=1023]);
+}
+
 #[tokio::test]
 async fn read_partial_accepts_out_of_bounds_range() {
     let svc = ServeDir::new(REPO_ROOT);

@@ -38,7 +38,7 @@ use crate::{
     state::States,
 };
 
-const DEFAULT_CAPACITY: usize = 65536;
+const DEFAULT_CAPACITY: usize = 256 * 1024;
 
 #[derive(Clone, Debug)]
 pub struct ServeDir<B = TokioBackend> {
@@ -252,9 +252,9 @@ impl ServeDir {
         }
     }
 
-    /// Set a specific read buffer chunk size.
+    /// Sets how many bytes of a file are read and sent at a time.
     ///
-    /// The default capacity is 64kb.
+    /// The default is 256 KiB.
     pub fn with_buf_chunk_size(mut self, chunk_size: usize) -> Self {
         self.buf_chunk_size = chunk_size;
         self
@@ -310,7 +310,7 @@ impl Handler for ServeDir {
             .await;
 
             match open_file_output {
-                Ok(OpenFileOutput::FileOpened(file_output)) => build_response(*file_output).await,
+                Ok(OpenFileOutput::FileOpened(file_output)) => build_response(*file_output),
 
                 Ok(OpenFileOutput::Redirect { location }) => {
                     let mut resp = StatusCode::TEMPORARY_REDIRECT.into_response();
@@ -389,7 +389,7 @@ fn should_return_not_found(err: &std::io::Error) -> bool {
     ) || error_is_invalid_path
 }
 
-async fn build_response(output: FileOpened) -> Response {
+fn build_response(output: FileOpened) -> Response {
     let (maybe_reader, size) = match output.extent {
         FileRequestExtent::Full(reader, size) => (Some(reader), size),
         FileRequestExtent::Head(size) => (None, size),
@@ -422,18 +422,13 @@ async fn build_response(output: FileOpened) -> Response {
 
     match output.maybe_range {
         Some(Ok(range)) => {
-            let body: Body = if let Some(reader) = maybe_reader {
+            let body = if let Some(reader) = maybe_reader {
                 let range_size = range.end() - range.start() + 1;
-                let mut buffer: Vec<u8> = Vec::with_capacity(range_size as usize);
-                if reader
-                    .take(range_size)
-                    .read_to_end(&mut buffer)
-                    .await
-                    .is_err()
-                {
-                    return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-                }
-                Body::new(http_body_util::Full::from(buffer))
+                Body::new(AsyncReadBody::with_capacity_limited(
+                    reader,
+                    output.chunk_size,
+                    range_size,
+                ))
             } else {
                 Body::empty()
             };
@@ -486,11 +481,11 @@ async fn build_response(output: FileOpened) -> Response {
         // Not a range request
         None => {
             let body = if let Some(reader) = maybe_reader {
-                let mut buffer: Vec<u8> = Vec::with_capacity(size as usize);
-                if reader.take(size).read_to_end(&mut buffer).await.is_err() {
-                    return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-                }
-                Body::new(http_body_util::Full::from(buffer))
+                Body::new(AsyncReadBody::with_capacity_limited(
+                    reader,
+                    output.chunk_size,
+                    size,
+                ))
             } else {
                 Body::empty()
             };
