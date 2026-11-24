@@ -219,18 +219,6 @@ async fn clear_completed(
     render_list(store, views, filter).await
 }
 
-fn router() -> Router {
-    let assets = concat!(env!("CARGO_MANIFEST_DIR"), "/static");
-    Router::new()
-        .at("/", get(index))
-        .at("/todos", post(add))
-        .at("/todos/{id}", get(show).put(rename).delete(remove))
-        .at("/todos/{id}/edit", get(edit))
-        .at("/todos/{id}/toggle", post(toggle))
-        .at("/completed", delete(clear_completed))
-        .serve_dir("/static", ServeDir::new(assets))
-}
-
 fn main() {
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
@@ -246,8 +234,20 @@ fn main() {
             .await
             .expect("should connect to the database");
         let states = States::new().add(store).add(Views::new());
-        (router(), states)
+
+        let assets = concat!(env!("CARGO_MANIFEST_DIR"), "/static");
+
+        let router = Router::new()
+            .at("/", get(index))
+            .at("/todos", post(add))
+            .at("/todos/{id}", get(show).put(rename).delete(remove))
+            .at("/todos/{id}/edit", get(edit))
+            .at("/todos/{id}/toggle", post(toggle))
+            .at("/completed", delete(clear_completed))
+            .serve_dir("/static", ServeDir::new(assets));
+
+        (router, states)
     })
-    .bind("0.0.0.0:9527")
+    .bind("127.0.0.10:9527")
     .run();
 }
