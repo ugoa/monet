@@ -1306,6 +1306,37 @@ async fn precompressed_head_request_includes_vary_header() {
     assert_eq!(res.headers()["vary"], "accept-encoding");
 }
 
+/// Sends a request for `/precompressed.txt`, then repeats it with the ETag it got back.
+async fn not_modified_response(svc: impl Fn() -> ServeDir) -> Response {
+    let request = |etag: Option<&header::HeaderValue>| {
+        let mut req = Request::builder()
+            .uri("/precompressed.txt")
+            .header("Accept-Encoding", "gzip");
+        if let Some(etag) = etag {
+            req = req.header(header::IF_NONE_MATCH, etag);
+        }
+        req.body(Body::empty()).unwrap()
+    };
+
+    let res = svc().oneshot(request(None)).await.unwrap();
+    let etag = res.headers()[header::ETAG].clone();
+    let res = svc().oneshot(request(Some(&etag))).await.unwrap();
+    assert_eq!(res.status(), StatusCode::NOT_MODIFIED);
+    res
+}
+
+#[tokio::test]
+async fn monet_a_304_for_a_precompressed_file_includes_vary() {
+    let res = not_modified_response(|| ServeDir::new(TEST_FILES_DIR).precompressed_gzip()).await;
+    assert_eq!(res.headers()["vary"], "accept-encoding");
+}
+
+#[tokio::test]
+async fn monet_a_304_without_precompression_has_no_vary() {
+    let res = not_modified_response(|| ServeDir::new(TEST_FILES_DIR)).await;
+    assert!(res.headers().get("vary").is_none());
+}
+
 #[tokio::test]
 async fn html_as_default_extension() {
     let svc = ServeDir::new(TEST_FILES_DIR).html_as_default_extension(true);

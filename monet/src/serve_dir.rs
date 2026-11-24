@@ -331,6 +331,11 @@ impl Handler for ServeDir {
                     last_modified,
                 }) => {
                     let mut resp = StatusCode::NOT_MODIFIED.into_response();
+                    // A 304 must carry the same Vary as the 200 it stands for.
+                    if precompression_configured {
+                        resp.headers_mut()
+                            .insert(header::VARY, HeaderValue::from_static("accept-encoding"));
+                    }
                     if let Some(etag) = etag {
                         resp.headers_mut()
                             .insert(header::ETAG, etag.into_header_value());
