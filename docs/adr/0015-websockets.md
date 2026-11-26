@@ -1,4 +1,4 @@
-# 16. WebSockets
+# 15. WebSockets
 
 - Status: Accepted
 - Date: 2026-11-26

@@ -1,4 +1,4 @@
-# 15. Request errors
+# 14. Request errors
 
 - Status: Accepted
 - Date: 2026-11-24

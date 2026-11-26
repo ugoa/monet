@@ -127,6 +127,12 @@ core where the platform allows it (macOS does not). `.workers(n)` sets a smaller
 A single accept thread hands new connections to the workers in turn. The factory returns a
 `Router`, or a router and its `States` in either order.
 
+A client that takes longer than 30 seconds to send a request's headers is disconnected, so slow
+clients can't hold connections open; a kept-alive connection that stays idle that long is closed
+too. `.header_read_timeout(duration)` changes the limit, and `None` turns it off. To limit how long
+a handler may take, wrap its routes in `.wrap(Timeout::new(duration))`, which answers a request
+that runs out of time with a 503, or with the status set by `.status(..)`.
+
 ### Graceful shutdown
 
 SIGINT and SIGTERM stop the server gracefully. The server stops accepting connections, in-flight

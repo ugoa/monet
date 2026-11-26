@@ -20,6 +20,11 @@ pub async fn sleep(duration: std::time::Duration) {
     tokio::time::sleep(duration).await
 }
 
+/// The timer that hyper's connections use for their timeouts.
+pub fn timer() -> hyper_util::rt::TokioTimer {
+    hyper_util::rt::TokioTimer::new()
+}
+
 #[cfg(unix)]
 pub async fn signal(signum: i32) -> io::Result<()> {
     use tokio::signal::unix::{SignalKind, signal};

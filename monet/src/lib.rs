@@ -30,7 +30,7 @@ pub use ::tokio as rt;
 pub use crate::{
     error::{BodyError, BoxError, BytesError, Error, FormError, JsonError, PathError, QueryError},
     handler::Handler,
-    middleware::{Middleware, body_limit::BodyLimit},
+    middleware::{Middleware, body_limit::BodyLimit, timeout::Timeout},
     request::Request,
     response::{ErrorResponse, IntoResponse, Response, ResponseFut},
     router::{Next, Router, get, post},
