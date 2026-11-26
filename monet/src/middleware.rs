@@ -99,7 +99,7 @@ where
 #[doc(hidden)]
 pub struct WithStatesFn<F, T>(F, PhantomData<fn() -> T>);
 
-macro_rules! state_forms {
+macro_rules! impl_middleware {
     ($($s:ident),+) => {
         impl<F, Resp, $($s),+> Middleware for WithStatesFn<F, ($($s,)+)>
         where
@@ -142,23 +142,4 @@ macro_rules! state_forms {
     };
 }
 
-state_forms!(S1);
-state_forms!(S1, S2);
-state_forms!(S1, S2, S3);
-state_forms!(S1, S2, S3, S4);
-state_forms!(S1, S2, S3, S4, S5);
-state_forms!(S1, S2, S3, S4, S5, S6);
-state_forms!(S1, S2, S3, S4, S5, S6, S7);
-state_forms!(S1, S2, S3, S4, S5, S6, S7, S8);
-state_forms!(S1, S2, S3, S4, S5, S6, S7, S8, S9);
-state_forms!(S1, S2, S3, S4, S5, S6, S7, S8, S9, S10);
-state_forms!(S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11);
-state_forms!(S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12);
-state_forms!(S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12, S13);
-state_forms!(S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12, S13, S14);
-state_forms!(
-    S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12, S13, S14, S15
-);
-state_forms!(
-    S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12, S13, S14, S15, S16
-);
+state_combinations!(impl_middleware);

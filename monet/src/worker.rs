@@ -164,46 +164,6 @@ where
     }
 }
 
-macro_rules! job_forms {
-    ($($a:ident),+) => {
-        impl<F, $($a),+> IntoJob<StatesJob<($($a,)+)>> for F
-        where
-            F: AsyncFnOnce($(&$a),+) + 'static,
-            $($a: 'static,)+
-        {
-            fn into_job(self) -> PendingJob {
-                PendingJob {
-                    run: Box::new(move |states: &States| {
-                        Box::pin(async move { self($(states.expect::<$a>()),+).await })
-                    }),
-                    needs: vec![$(StateMetadata::of::<$a>()),+],
-                }
-            }
-        }
-    };
-}
-
-job_forms!(S1);
-job_forms!(S1, S2);
-job_forms!(S1, S2, S3);
-job_forms!(S1, S2, S3, S4);
-job_forms!(S1, S2, S3, S4, S5);
-job_forms!(S1, S2, S3, S4, S5, S6);
-job_forms!(S1, S2, S3, S4, S5, S6, S7);
-job_forms!(S1, S2, S3, S4, S5, S6, S7, S8);
-job_forms!(S1, S2, S3, S4, S5, S6, S7, S8, S9);
-job_forms!(S1, S2, S3, S4, S5, S6, S7, S8, S9, S10);
-job_forms!(S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11);
-job_forms!(S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12);
-job_forms!(S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12, S13);
-job_forms!(S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12, S13, S14);
-job_forms!(
-    S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12, S13, S14, S15
-);
-job_forms!(
-    S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12, S13, S14, S15, S16
-);
-
 enum Event {
     NewConnection(TcpStream),
     AcceptorStopped,
@@ -628,3 +588,24 @@ mod tests {
         });
     }
 }
+
+macro_rules! impl_job {
+    ($($a:ident),+) => {
+        impl<F, $($a),+> IntoJob<StatesJob<($($a,)+)>> for F
+        where
+            F: AsyncFnOnce($(&$a),+) + 'static,
+            $($a: 'static,)+
+        {
+            fn into_job(self) -> PendingJob {
+                PendingJob {
+                    run: Box::new(move |states: &States| {
+                        Box::pin(async move { self($(states.expect::<$a>()),+).await })
+                    }),
+                    needs: vec![$(StateMetadata::of::<$a>()),+],
+                }
+            }
+        }
+    };
+}
+
+state_combinations!(impl_job);
