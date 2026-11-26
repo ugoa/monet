@@ -1,5 +1,5 @@
 #[rustfmt::skip]
-macro_rules! state_combinations {
+macro_rules! all_states {
     ($name:ident) => {
         $name!(S1);
         $name!(S1, S2);

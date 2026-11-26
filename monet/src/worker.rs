@@ -192,7 +192,7 @@ macro_rules! impl_job {
     };
 }
 
-state_combinations!(impl_job);
+all_states!(impl_job);
 
 pub fn run<R>(
     init: impl Future<Output = R>,
