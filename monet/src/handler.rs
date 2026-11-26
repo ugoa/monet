@@ -2,12 +2,12 @@ use std::{any::type_name, marker::PhantomData};
 
 use crate::{
     request::Request,
-    response::{IntoResponse, ResponseFuture},
+    response::{IntoResponse, ResponseFut},
     state::{StateMetadata, States},
 };
 
 pub trait Handler: 'static {
-    fn call<'a>(&'a self, states: &'a States, req: Request) -> ResponseFuture<'a>;
+    fn call<'a>(&'a self, states: &'a States, req: Request) -> ResponseFut<'a>;
 
     fn need(&self, _out: &mut Vec<StateMetadata>) {}
 
@@ -60,7 +60,7 @@ where
     F: 'static + AsyncFn(Request) -> Resp,
     Resp: IntoResponse,
 {
-    fn call<'a>(&'a self, _states: &'a States, req: Request) -> ResponseFuture<'a> {
+    fn call<'a>(&'a self, _states: &'a States, req: Request) -> ResponseFut<'a> {
         Box::pin(async move { (self.0)(req).await.into_response() })
     }
 
@@ -92,7 +92,7 @@ macro_rules! state_forms {
             Resp: IntoResponse,
             $($s: 'static,)+
         {
-            fn call<'a>(&'a self, states: &'a States, req: Request) -> ResponseFuture<'a> {
+            fn call<'a>(&'a self, states: &'a States, req: Request) -> ResponseFut<'a> {
                 Box::pin(async move {
                     (self.0)(req, $(states.expect::<$s>()),+).await.into_response()
                 })

@@ -98,11 +98,11 @@ mod states {
     use http_body_util::{BodyExt, Full};
 
     use crate::{
-        CatchPanic, Middleware, Next, Request, Response, Router, States,
+        Middleware, Next, Request, Response, Router, States,
         body::Body,
         get,
         request::{Extensions, Parts},
-        response::ResponseFuture,
+        response::ResponseFut,
         state::StateMetadata,
     };
 
@@ -141,7 +141,7 @@ mod states {
             states: &'a States,
             req: Request,
             next: Next<'a>,
-        ) -> ResponseFuture<'a> {
+        ) -> ResponseFut<'a> {
             Box::pin(async move {
                 let audit = states.expect::<Audit>();
                 audit.0.set(audit.0.get() + 10);
@@ -210,8 +210,7 @@ mod states {
             .nest("/auth", auth_router())
             .wrap(count_visits)
             .wrap(tag)
-            .wrap(AuditMw)
-            .wrap(CatchPanic);
+            .wrap(AuditMw);
         let states = all_states();
         router.validate(&states).expect("all states are there");
 

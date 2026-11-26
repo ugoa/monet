@@ -18,7 +18,7 @@ use crate::{
     handler::{Handler, IntoHandler},
     middleware::{IntoMiddleware, Middleware},
     request::Request,
-    response::{IntoResponse, Response, ResponseFuture},
+    response::{IntoResponse, Response, ResponseFut},
     router::url::{FALLBACK_PARAM_WILDCARD, NEST_TAIL_PARAM_WILDCARD, insert_matched_params},
     state::{StateMetadata, States},
 };
@@ -132,7 +132,7 @@ impl Router {
         Default::default()
     }
 
-    pub fn dispatch<'a>(&'a self, states: &'a States, mut req: Request) -> ResponseFuture<'a> {
+    pub fn dispatch<'a>(&'a self, states: &'a States, mut req: Request) -> ResponseFut<'a> {
         let path = req.uri().path().to_string();
 
         let Ok(matched) = self.matcher.at(path.as_str()) else {

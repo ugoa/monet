@@ -1,11 +1,10 @@
 pub mod body_limit;
-pub mod catch_panic;
 
 use std::{any::type_name, marker::PhantomData};
 
 use crate::{
     request::Request,
-    response::{IntoResponse, ResponseFuture},
+    response::{IntoResponse, ResponseFut},
     router::Next,
     state::{StateMetadata, States},
 };
@@ -17,7 +16,7 @@ pub trait Middleware: 'static {
         states: &'a States,
         request: Request,
         next: Next<'a>,
-    ) -> ResponseFuture<'a>;
+    ) -> ResponseFut<'a>;
 
     fn need(&self, _out: &mut Vec<StateMetadata>) {}
 
@@ -76,7 +75,7 @@ where
         _states: &'a States,
         req: Request,
         next: Next<'a>,
-    ) -> ResponseFuture<'a> {
+    ) -> ResponseFut<'a> {
         Box::pin(async move { (self.0)(req, next).await.into_response() })
     }
 
@@ -113,7 +112,7 @@ macro_rules! state_forms {
                 states: &'a States,
                 req: Request,
                 next: Next<'a>,
-            ) -> ResponseFuture<'a> {
+            ) -> ResponseFut<'a> {
                 Box::pin(async move {
                     (self.0)(req, next, $(states.expect::<$s>()),+).await.into_response()
                 })

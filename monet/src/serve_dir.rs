@@ -24,7 +24,7 @@ use percent_encoding::percent_decode;
 
 pub use self::serve_file::ServeFile;
 use crate::{
-    Handler, IntoResponse, NEVER_FAIL, Request, Response, ResponseFuture,
+    Handler, IntoResponse, NEVER_FAIL, Request, Response, ResponseFut,
     body::Body,
     handler::IntoHandler,
     router::{method_not_allowed, url::MatchedNestedPath},
@@ -261,7 +261,7 @@ impl ServeDir {
 }
 
 impl Handler for ServeDir {
-    fn call<'a>(&'a self, states: &'a States, req: Request) -> ResponseFuture<'a> {
+    fn call<'a>(&'a self, states: &'a States, req: Request) -> ResponseFut<'a> {
         Box::pin(async move {
             if ![Method::GET, Method::HEAD].contains(req.method()) {
                 return method_not_allowed(HeaderValue::from_static("GET, HEAD"));

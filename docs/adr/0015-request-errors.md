@@ -40,8 +40,6 @@
 
 ## Consequences
 
-- `CatchPanic` is no longer needed to turn a panic into a 500. It only changes the body to
-  "Service panicked".
 - Rust's default panic hook still prints a panic to stderr, next to the `tracing` event.
 - A route that has some path parameters, but not one that the handler's type needs, still gives a
   400 rather than a 500.

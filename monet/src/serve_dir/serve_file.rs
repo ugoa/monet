@@ -4,7 +4,7 @@ use http::HeaderValue;
 use mime::Mime;
 
 use super::ServeDir;
-use crate::{Handler, NEVER_FAIL, Request, ResponseFuture, state::States};
+use crate::{Handler, NEVER_FAIL, Request, ResponseFut, state::States};
 
 #[derive(Clone, Debug)]
 pub struct ServeFile(ServeDir);
@@ -48,7 +48,7 @@ impl ServeFile {
 }
 
 impl Handler for ServeFile {
-    fn call<'a>(&'a self, states: &'a States, req: Request) -> ResponseFuture<'a> {
+    fn call<'a>(&'a self, states: &'a States, req: Request) -> ResponseFut<'a> {
         self.0.call(states, req)
     }
 }

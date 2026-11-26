@@ -8,7 +8,7 @@ use crate::{BoxError, Form, Json, body::Body, types::Html};
 
 pub type Response<T = Body> = HttpResponse<T>;
 
-pub type ResponseFuture<'a> = Pin<Box<dyn Future<Output = Response> + 'a>>;
+pub type ResponseFut<'a> = Pin<Box<dyn Future<Output = Response> + 'a>>;
 
 pub trait IntoResponse {
     #[must_use]

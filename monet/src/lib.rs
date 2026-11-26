@@ -25,9 +25,9 @@ pub use ::tokio as rt;
 pub use crate::{
     error::{BodyError, BoxError, BytesError, Error, FormError, JsonError, PathError, QueryError},
     handler::Handler,
-    middleware::{Middleware, body_limit::BodyLimit, catch_panic::CatchPanic},
+    middleware::{Middleware, body_limit::BodyLimit},
     request::Request,
-    response::{ErrorResponse, IntoResponse, Response, ResponseFuture},
+    response::{ErrorResponse, IntoResponse, Response, ResponseFut},
     router::{Next, Router, get, post},
     runtime::block_on,
     serve_dir::{ServeDir, ServeFile},
