@@ -33,7 +33,7 @@ pub struct Router {
     fallback: Option<Rc<dyn Handler>>,
     // Set when `serve_dir("/", ..)` registered the `/` route, so that `nest` can map it to both
     // `prefix` and `prefix/`.
-    serves_dir_at_root: bool,
+    serve_dir_at_root: bool,
 }
 
 #[derive(Debug)]
@@ -230,7 +230,7 @@ impl Router {
                 panic!("Cannot merge two `Router`s that both have a fallback")
             }
         }
-        self.serves_dir_at_root |= other.serves_dir_at_root;
+        self.serve_dir_at_root |= other.serve_dir_at_root;
 
         for (id, route) in other.routes.into_iter().enumerate() {
             let path = other.id_to_path.get(&id).expect(NEVER_FAIL);
@@ -272,7 +272,7 @@ impl Router {
 
             // A directory mounted at the inner root must answer at both `/app` and `/app/`:
             // ServeDir redirects the first to the second and serves the index at the second.
-            if other.serves_dir_at_root && &**inner_path == "/" {
+            if other.serve_dir_at_root && &**inner_path == "/" {
                 let prefix = prefix.trim_end_matches('/');
                 self = self.at(&format!("{prefix}/"), route.deep_clone());
                 self = self.at(prefix, route);
@@ -290,9 +290,12 @@ impl Router {
         assert!(prefix.starts_with('/'));
 
         let serve_dir = serve_dir.mounted();
-        let prefix = prefix.trim_end_matches('/');
-        let paths = if prefix.is_empty() {
-            self.serves_dir_at_root = true;
+
+        // When serve_dir is registered at `/`, and nested under another /scope,
+        // both `/scope` and `/scope/` will be be handled by inner ServeDir service.
+        // serve_dir_at_root is to inform the .nest() for special handling.
+        let paths = if prefix == "/" {
+            self.serve_dir_at_root = true;
             vec!["/".to_string(), NEST_TAIL_PARAM_WILDCARD.to_string()]
         } else {
             vec![
