@@ -80,3 +80,30 @@ fn the_first_signal_drains_and_the_second_stops_now() {
     rx.recv_timeout(Duration::from_secs(2))
         .expect("the second signal didn't stop the server");
 }
+
+#[test]
+fn monet_signal_waits_for_a_unix_signal_on_either_runtime() {
+    use monet::{fc::prelude::*, rt::time::sleep};
+
+    let got = monet::block_on(async {
+        let wait = async {
+            monet::signal(libc::SIGUSR1).await.unwrap();
+            "the signal"
+        };
+        let send = async {
+            sleep(Duration::from_millis(50)).await;
+            let status = Command::new("kill")
+                .args(["-USR1", &std::process::id().to_string()])
+                .status()
+                .unwrap();
+            assert!(status.success());
+            sleep(Duration::from_secs(5)).await;
+            "the timeout"
+        };
+        (wait, send).race().await
+    });
+    assert_eq!(got, "the signal");
+
+    let err = monet::block_on(monet::signal(libc::SIGKILL));
+    assert!(err.is_err(), "SIGKILL can't be caught");
+}

@@ -157,9 +157,11 @@ worker.spawn(async |shutdown: &ShutdownHandle| {
 });
 ```
 
-`.shutdown_timeout(duration)` changes the timeout. `.shutdown_signal(future)` stops the server when
-the future resolves, instead of on SIGINT and SIGTERM, and `.disable_signals()` leaves signals to
-your app. A stop requested while the server starts takes effect once every worker has started. Tasks
+`.shutdown_timeout(duration)` changes the timeout. `.shutdown_signal(async_fn)` stops the server when
+its future resolves, instead of on SIGINT and SIGTERM, and `.disable_signals()` leaves signals to
+your app. `monet::signal(libc::SIGHUP).await` waits for a Unix signal on either runtime, so a
+trigger can listen for any signal; see the `custom-shutdown-signal` example. A stop requested while
+the server starts takes effect once every worker has started. Tasks
 started through `monet::rt`, such as `tokio::spawn`, are not part of a graceful stop. See the
 `graceful-shutdown` example.
 

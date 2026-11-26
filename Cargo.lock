@@ -574,6 +574,7 @@ dependencies = [
 name = "custom-shutdown-signal"
 version = "0.0.0"
 dependencies = [
+ "libc",
  "monet",
  "tracing-subscriber",
 ]

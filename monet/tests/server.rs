@@ -409,7 +409,7 @@ mod stopping {
     fn a_shutdown_signal_stops_the_server() {
         let (tx, rx_signal) = futures::channel::oneshot::channel::<()>();
         let (_shutdown, rx) = serve(39612, |s| {
-            s.shutdown_signal(async move {
+            s.shutdown_signal(async move || {
                 let _ = rx_signal.await;
             })
         });
@@ -420,10 +420,27 @@ mod stopping {
     }
 
     #[test]
+    fn a_shutdown_signal_needn_t_be_send() {
+        let (tx, rx_signal) = futures::channel::oneshot::channel::<()>();
+        let (_shutdown, rx) = serve(39615, |s| {
+            s.shutdown_signal(async move || {
+                let not_send = std::rc::Rc::new(());
+                monet::rt::time::sleep(Duration::from_millis(1)).await;
+                let _ = rx_signal.await;
+                drop(not_send);
+            })
+        });
+        assert_eq!(get_and_close(connect(39615)), "ok");
+
+        tx.send(()).unwrap();
+        stopped(&rx, Duration::from_secs(5));
+    }
+
+    #[test]
     fn the_shutdown_signal_ends_when_the_server_stops_otherwise() {
         static DROPPED: AtomicBool = AtomicBool::new(false);
         let (shutdown, rx) = serve(39613, |s| {
-            s.shutdown_signal(async {
+            s.shutdown_signal(async || {
                 let _guard = SetOnDrop(&DROPPED);
                 pending::<()>().await;
             })

@@ -19,6 +19,18 @@ pub fn block_on<F: Future>(future: F) -> F::Output {
     imp::block_on(future)
 }
 
+/// Resolves when the process next receives the Unix signal `signum`, such as `libc::SIGHUP`, on
+/// either runtime. It fails for a signal that can't be caught, such as `SIGKILL`.
+///
+/// Call it inside monet's runtime: in a handler, a job, or a
+/// [`shutdown_signal`](crate::Server::shutdown_signal) trigger. The signal is caught from the
+/// first call on, so a signal that arrives before then keeps its default action, which for most
+/// signals ends the process.
+#[cfg(unix)]
+pub async fn signal(signum: i32) -> std::io::Result<()> {
+    imp::signal(signum).await
+}
+
 #[cfg(test)]
 mod tests {
     #[cfg(feature = "compio-rt")]

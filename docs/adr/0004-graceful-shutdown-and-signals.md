@@ -32,10 +32,16 @@ and there must always be a way to stop it at once.
 - The handler is installed only after startup, so that a signal during startup ends the process as
   usual. The guard that keeps a server in the registry is held until every worker has stopped, so
   that a second signal can still force them.
-- `disable_signals()` leaves signals to the app. `shutdown_signal(future)` stops the server when
-  the future resolves instead; the future runs on a thread and runtime of its own, so tokio's
-  signals must be created inside it. `run` fires `draining` when it ends, also when no worker was
-  left, so that this thread ends too.
+- `disable_signals()` leaves signals to the app. `shutdown_signal(async_fn)` stops the server
+  when its future resolves instead. It takes an async closure rather than a future, and calls it
+  on a thread and runtime of its own, so the future is created where it runs. It therefore
+  needn't be `Send`, which matters on compio, whose signal and timer futures aren't, and the
+  runtime's signals are created inside the runtime that drives them. `run` fires `draining` when
+  it ends, also when no worker was left, so that this thread ends too.
+- `monet::signal(signum)` waits for a Unix signal on whichever runtime monet was built with.
+  tokio and compio have different signal APIs, and an app can't tell which runtime monet picked,
+  because features are unified across a workspace, so only monet can choose the right one. It
+  takes the raw signal number, such as `libc::SIGHUP`, so that it doesn't need a type of its own.
 - actix-web maps SIGINT to a forced stop and SIGTERM to a graceful one, and listens only for the
   first signal. monet escalates instead, so that every signal is graceful at first and a second one
   is a way out.

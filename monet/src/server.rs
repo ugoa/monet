@@ -115,7 +115,7 @@ pub struct Server<F, A = Unbound, M = SyncFactory, B = ()> {
     _marker: PhantomData<fn() -> M>,
 }
 
-type ShutdownSignal = Pin<Box<dyn Future<Output = ()> + Send>>;
+type ShutdownSignal = Box<dyn FnOnce() -> Pin<Box<dyn Future<Output = ()>>> + Send>;
 
 impl<F, M> Server<F, Unbound, M>
 where
@@ -173,9 +173,14 @@ where
         self
     }
 
-    pub fn shutdown_signal(mut self, signal: impl Future<Output = ()> + Send + 'static) -> Self {
+    /// Stops the server gracefully when the future of `signal` resolves, instead of on SIGINT
+    /// and SIGTERM. `signal` is an async closure or an `async fn`, such as
+    /// `.shutdown_signal(stop_trigger)`. It is called on a thread of its own, inside that thread's
+    /// runtime, so its future needn't be `Send`, and it can create the runtime's signal and timer
+    /// futures.
+    pub fn shutdown_signal(mut self, signal: impl AsyncFnOnce() + Send + 'static) -> Self {
         self.signals = false;
-        self.shutdown_signal = Some(Box::pin(signal));
+        self.shutdown_signal = Some(Box::new(move || Box::pin(async move { signal().await })));
         self
     }
 
@@ -224,6 +229,7 @@ where
             let shutdown = ShutdownHandle(Arc::clone(&self.control));
             thread::spawn(move || {
                 let stopped = shutdown.started();
+                let signal = signal();
                 if runtime::block_on((signal.map(|_| true), stopped.map(|_| false)).race()) {
                     shutdown.start();
                 }

@@ -27,6 +27,11 @@ pub async fn sleep(duration: std::time::Duration) {
     compio::time::sleep(duration).await
 }
 
+#[cfg(unix)]
+pub async fn signal(signum: i32) -> io::Result<()> {
+    compio::signal::unix::signal(signum).await
+}
+
 pub mod fs {
     use std::{io, path::PathBuf};
 

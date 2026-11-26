@@ -20,6 +20,14 @@ pub async fn sleep(duration: std::time::Duration) {
     tokio::time::sleep(duration).await
 }
 
+#[cfg(unix)]
+pub async fn signal(signum: i32) -> io::Result<()> {
+    use tokio::signal::unix::{SignalKind, signal};
+
+    signal(SignalKind::from_raw(signum))?.recv().await;
+    Ok(())
+}
+
 pub mod fs {
     pub use std::fs::Metadata;
     use std::{io, path::PathBuf, sync::Arc};

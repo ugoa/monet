@@ -43,4 +43,7 @@ pub use crate::{
     worker::Worker,
 };
 
+#[cfg(unix)]
+pub use crate::runtime::signal;
+
 pub(crate) const NEVER_FAIL: &str = "Shall never fail. File a bug if it does";
