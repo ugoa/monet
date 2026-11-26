@@ -122,14 +122,16 @@ impl Request {
         };
         let accept = derive_accept_key(key.as_bytes());
         let offered = headers.get(header::SEC_WEBSOCKET_PROTOCOL).cloned();
-        let pending = self
-            .remove_ext::<Pending>()
-            .ok_or(UpgradeError::NotUpgradable)?;
+        let on_upgrade = self.hyper_extensions_mut().remove::<OnUpgrade>();
+        let (Some(on_upgrade), Some(slot)) = (on_upgrade, self.remove_ext::<Slot>()) else {
+            return Err(UpgradeError::NotUpgradable);
+        };
         Ok(WebSocketUpgrade {
             accept,
             offered,
             protocol: None,
-            pending,
+            on_upgrade,
+            slot,
         })
     }
 }
@@ -150,7 +152,8 @@ pub struct WebSocketUpgrade {
     accept: String,
     offered: Option<HeaderValue>,
     protocol: Option<HeaderValue>,
-    pending: Pending,
+    on_upgrade: OnUpgrade,
+    slot: Slot,
 }
 
 impl WebSocketUpgrade {
@@ -187,9 +190,9 @@ impl WebSocketUpgrade {
     where
         F: AsyncFnOnce(WebSocket) + 'static,
     {
-        let Pending { on_upgrade, slot } = self.pending;
+        let on_upgrade = self.on_upgrade;
         let protocol = self.protocol.clone();
-        slot.set(Some(Box::pin(async move {
+        self.slot.0.set(Some(Box::pin(async move {
             let upgraded = match on_upgrade.await {
                 Ok(upgraded) => upgraded,
                 Err(e) => {
@@ -300,20 +303,17 @@ type Task = Pin<Box<dyn Future<Output = ()>>>;
 
 /// Where a connection keeps the WebSocket task that its last request started, so that the task
 /// runs on the connection's own future once hyper hands the connection over.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Slot(Rc<Cell<Option<Task>>>);
 
 impl Slot {
-    /// Turns hyper's request into monet's, keeping hyper's upgrade handle for `into_websocket`.
-    /// hyper only adds the handle to a request that asks for an upgrade.
-    pub(crate) fn attach(&self, mut req: hyper::Request<Incoming>) -> Request {
-        let on_upgrade = req.extensions_mut().remove::<OnUpgrade>();
+    /// Turns hyper's request into monet's. hyper puts its upgrade handle in the extensions of a
+    /// request that asks for an upgrade, and only such a request gets the slot, in monet's own
+    /// extensions, because the slot isn't `Send`.
+    pub(crate) fn attach(&self, req: hyper::Request<Incoming>) -> Request {
         let mut req = Request::from(req);
-        if let Some(on_upgrade) = on_upgrade {
-            req.insert_ext(Pending {
-                on_upgrade,
-                slot: Rc::clone(&self.0),
-            });
+        if req.hyper_extensions().get::<OnUpgrade>().is_some() {
+            req.insert_ext(self.clone());
         }
         req
     }
@@ -326,11 +326,6 @@ impl Slot {
             tracing::error!("a WebSocket task panicked");
         }
     }
-}
-
-struct Pending {
-    on_upgrade: OnUpgrade,
-    slot: Rc<Cell<Option<Task>>>,
 }
 
 /// hyper's upgraded connection, with the `futures` I/O traits that async-tungstenite reads and
@@ -387,6 +382,8 @@ mod tests {
             uri: "/ws".parse().unwrap(),
             version: Version::HTTP_11,
             headers: map,
+            extensions: Default::default(),
+            hyper_extensions: Default::default(),
         };
         Request::from_parts(parts, Body::empty())
     }

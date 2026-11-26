@@ -14,9 +14,10 @@
   `monet::Error` also wraps `UpgradeError`. It is `#[non_exhaustive]`, so the extra variant doesn't
   break a `match` in an app that turns the feature on. `on_upgrade(callback)` returns
   the `101 Switching Protocols` response, which the handler returns like any other.
-- hyper puts its upgrade handle in the extensions of a request that asks for an upgrade. The worker
-  moves that handle, together with a slot for the WebSocket task, into monet's extensions, so
-  requests that don't ask for an upgrade pay nothing.
+- hyper puts its upgrade handle in the extensions of a request that asks for an upgrade, and the
+  handle stays in the request's `hyper_extensions`. Only such a request also gets a slot for the
+  WebSocket task, in monet's own extensions, because the slot isn't `Send`. Requests that don't
+  ask for an upgrade pay nothing.
 - The callback runs on the connection's own future, after hyper hands the connection over. It
   therefore runs on the worker that served the request and needn't be `Send`, but it must be
   `'static`, because the handler has returned by then. A panic in the callback is logged and ends

@@ -161,13 +161,14 @@ mod states {
     fn request(uri: &str) -> Request {
         Request {
             body: Body::new(Full::new(Bytes::new())),
-            head: Parts {
+            parts: Parts {
                 method: Method::GET,
                 uri: uri.parse().unwrap(),
                 version: Version::HTTP_11,
                 headers: HeaderMap::new(),
+                extensions: Extensions::default(),
+                hyper_extensions: Default::default(),
             },
-            extensions: Extensions::default(),
         }
     }
 
@@ -514,7 +515,7 @@ mod path_errors {
     use serde::Deserialize;
 
     use crate::{
-        IntoResponse, Request, Response, Router, States,
+        IntoResponse, Next, Request, Response, Router, States,
         body::Body,
         get,
         request::{Extensions, Parts},
@@ -536,13 +537,14 @@ mod path_errors {
     fn request(uri: &str) -> Request {
         Request {
             body: Body::new(Full::new(Bytes::new())),
-            head: Parts {
+            parts: Parts {
                 method: Method::GET,
                 uri: uri.parse().unwrap(),
                 version: Version::HTTP_11,
                 headers: HeaderMap::new(),
+                extensions: Extensions::default(),
+                hyper_extensions: Default::default(),
             },
-            extensions: Extensions::default(),
         }
     }
 
@@ -564,6 +566,19 @@ mod path_errors {
     fn path_params_missing_outside_the_router_is_a_server_error() {
         let resp = crate::runtime::block_on(user(request("/users/7")));
         assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    }
+    /// A middleware that replaces the body, as one that decompresses it would.
+    async fn replace_body(req: Request, next: Next<'_>) -> Response {
+        let (parts, _body) = req.into_parts();
+        next.run(Request::from_parts(parts, Body::empty())).await
+    }
+
+    #[test]
+    fn path_params_survive_a_request_split_and_joined_again() {
+        let router = Router::new()
+            .at("/users/{id}", get(user))
+            .wrap(replace_body);
+        assert_eq!(status(&router, "/users/7"), StatusCode::OK);
     }
 }
 
@@ -595,13 +610,14 @@ mod fallbacks {
     fn request(method: Method, uri: &str) -> Request {
         Request {
             body: Body::new(Full::new(Bytes::new())),
-            head: Parts {
+            parts: Parts {
                 method,
                 uri: uri.parse().unwrap(),
                 version: Version::HTTP_11,
                 headers: HeaderMap::new(),
+                extensions: Extensions::default(),
+                hyper_extensions: Default::default(),
             },
-            extensions: Extensions::default(),
         }
     }
 
@@ -850,13 +866,14 @@ mod rejections {
         }
         Request {
             body,
-            head: Parts {
+            parts: Parts {
                 method,
                 uri: uri.parse().unwrap(),
                 version: Version::HTTP_11,
                 headers,
+                extensions: Extensions::default(),
+                hyper_extensions: Default::default(),
             },
-            extensions: Extensions::default(),
         }
     }
 

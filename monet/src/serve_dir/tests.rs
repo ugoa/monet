@@ -30,13 +30,14 @@ impl<H: Handler> Oneshot for H {
         let (parts, body) = req.into_parts();
         let req = crate::Request {
             body,
-            head: Parts {
+            parts: Parts {
                 method: parts.method,
                 uri: parts.uri,
                 version: parts.version,
                 headers: parts.headers,
+                extensions: Default::default(),
+                hyper_extensions: parts.extensions,
             },
-            extensions: Default::default(),
         };
         Ok(self.call(&States::new(), req).await)
     }
@@ -1881,13 +1882,14 @@ mod mounted {
         let (parts, body) = req.into_parts();
         let req = crate::Request {
             body,
-            head: Parts {
+            parts: Parts {
                 method: parts.method,
                 uri: parts.uri,
                 version: parts.version,
                 headers: parts.headers,
+                extensions: Default::default(),
+                hyper_extensions: parts.extensions,
             },
-            extensions: Default::default(),
         };
         router.dispatch(states, req).await
     }

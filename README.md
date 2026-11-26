@@ -217,7 +217,9 @@ the ways that method can fail. Each error has a `status()`, and its `Display` te
 of the response that it converts into. `monet::Error` wraps any of them.
 
 A request also carries typed extensions for data that lives for one request, such as the
-authenticated user: `req.insert_ext(user)` and `req.ext::<User>()`.
+authenticated user: `req.insert_ext(user)` and `req.ext::<User>()`. Their values needn't be `Send`,
+so an `Rc` works. The extensions that hyper attached to the request, such as its upgrade handle,
+are kept separately in `req.hyper_extensions()`.
 
 ### Errors
 
