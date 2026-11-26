@@ -5,10 +5,14 @@
 //! WebSocket, and the callback runs on the worker that served the request.
 //!
 //! ```no_run
-//! use monet::{Request, Response, response::Result, websocket::Message};
+//! use monet::{
+//!     Request, Response,
+//!     response::Result,
+//!     websocket::{Message, WebSocket},
+//! };
 //!
 //! async fn echo(req: Request) -> Result<Response> {
-//!     Ok(req.into_websocket()?.on_upgrade(async |mut socket| {
+//!     Ok(req.into_websocket()?.on_upgrade(async |mut socket: WebSocket| {
 //!         while let Some(Ok(msg)) = socket.recv().await {
 //!             if let Message::Text(_) | Message::Binary(_) = msg {
 //!                 if socket.send(msg).await.is_err() {
@@ -19,20 +23,32 @@
 //!     }))
 //! }
 //! ```
+//!
+//! The callback can also borrow the worker's states, as a handler does. The callback can wait for the server to stop with
+//! [`WebSocket::server_stopping`], and end the socket with [`WebSocket::close`].
+//!
+//! Browsers let any website open a WebSocket to any server, with the user's cookies, so a socket
+//! that relies on cookies should check where the page came from with
+//! [`WebSocketUpgrade::allowed_origins`].
 
 use std::{
     cell::Cell,
     future::Future,
     io,
+    marker::PhantomData,
     panic::AssertUnwindSafe,
     pin::Pin,
     rc::Rc,
     task::{Context, Poll, ready},
+    time::Duration,
 };
 
 use async_tungstenite::{
     WebSocketStream,
-    tungstenite::{handshake::derive_accept_key, protocol::Role},
+    tungstenite::{
+        handshake::derive_accept_key,
+        protocol::{Role, WebSocketConfig},
+    },
 };
 use futures_util::{AsyncWrite, FutureExt, Sink, SinkExt, Stream, StreamExt};
 use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
@@ -43,10 +59,13 @@ use hyper::{
 use thiserror::Error as ThisError;
 
 use crate::{
-    Request,
+    Request, ShutdownHandle, States,
     body::Body,
     error::reject,
+    middleware::body_limit::DEFAULT_BODY_LIMIT,
     response::{IntoResponse, Response},
+    state::StateMetadata,
+    worker::Queue,
 };
 
 pub use async_tungstenite::tungstenite::{
@@ -69,6 +88,9 @@ pub enum UpgradeError {
     /// The connection can't be upgraded, for example because the request uses HTTP/1.0.
     #[error("This connection can't be upgraded to a WebSocket")]
     NotUpgradable,
+    /// The request's `Origin` isn't one that [`WebSocketUpgrade::allowed_origins`] allows.
+    #[error("This page may not open a WebSocket here")]
+    OriginNotAllowed,
 }
 
 impl UpgradeError {
@@ -79,6 +101,7 @@ impl UpgradeError {
                 StatusCode::BAD_REQUEST
             }
             Self::NotUpgradable => StatusCode::UPGRADE_REQUIRED,
+            Self::OriginNotAllowed => StatusCode::FORBIDDEN,
         }
     }
 }
@@ -87,12 +110,16 @@ impl IntoResponse for UpgradeError {
     fn into_response(self) -> Response {
         let status = self.status();
         let mut resp = reject(status, self.to_string());
+        let headers = resp.headers_mut();
         if status == StatusCode::BAD_REQUEST || status == StatusCode::UPGRADE_REQUIRED {
-            let headers = resp.headers_mut();
             headers.insert(
                 header::SEC_WEBSOCKET_VERSION,
                 HeaderValue::from_static("13"),
             );
+        }
+        // HTTP requires a 426 to name the protocol to upgrade to.
+        if status == StatusCode::UPGRADE_REQUIRED {
+            headers.insert(header::UPGRADE, HeaderValue::from_static("websocket"));
         }
         resp
     }
@@ -122,6 +149,7 @@ impl Request {
         };
         let accept = derive_accept_key(key.as_bytes());
         let offered = headers.get(header::SEC_WEBSOCKET_PROTOCOL).cloned();
+        let origin = headers.get(header::ORIGIN).cloned();
         let on_upgrade = self.hyper_extensions_mut().remove::<OnUpgrade>();
         let (Some(on_upgrade), Some(slot)) = (on_upgrade, self.remove_ext::<Slot>()) else {
             return Err(UpgradeError::NotUpgradable);
@@ -130,6 +158,9 @@ impl Request {
             accept,
             offered,
             protocol: None,
+            origin,
+            max_message_size: DEFAULT_BODY_LIMIT,
+            keepalive: None,
             on_upgrade,
             slot,
         })
@@ -152,6 +183,9 @@ pub struct WebSocketUpgrade {
     accept: String,
     offered: Option<HeaderValue>,
     protocol: Option<HeaderValue>,
+    origin: Option<HeaderValue>,
+    max_message_size: usize,
+    keepalive: Option<Duration>,
     on_upgrade: OnUpgrade,
     slot: Slot,
 }
@@ -183,30 +217,94 @@ impl WebSocketUpgrade {
         self.protocol.as_ref()
     }
 
+    /// Rejects the handshake with a `403 Forbidden` unless its `Origin` is one of `origins`, such
+    /// as `"https://example.com"`, compared without regard to case. Browsers always send `Origin`
+    /// with a WebSocket handshake, so this stops other websites from opening a socket with the
+    /// user's cookies. A request without `Origin` doesn't come from a browser, and is allowed.
+    pub fn allowed_origins<I>(self, origins: I) -> Result<Self, UpgradeError>
+    where
+        I: IntoIterator,
+        I::Item: AsRef<str>,
+    {
+        let Some(origin) = &self.origin else {
+            return Ok(self);
+        };
+        let allowed = origin.to_str().is_ok_and(|origin| {
+            origins
+                .into_iter()
+                .any(|allowed| allowed.as_ref().eq_ignore_ascii_case(origin))
+        });
+        if allowed {
+            Ok(self)
+        } else {
+            Err(UpgradeError::OriginNotAllowed)
+        }
+    }
+
+    /// The largest message, and the largest frame, that the client may send. It defaults to
+    /// 2 MiB, like the request body limit. A larger message makes [`WebSocket::recv`] return an
+    /// [`Error::Capacity`].
+    pub fn max_message_size(mut self, bytes: usize) -> Self {
+        self.max_message_size = bytes;
+        self
+    }
+
+    /// Pings the client every `interval`, and ends the socket if the client sends nothing,
+    /// not even the pong, before the next ping is due. This finds clients that went away without
+    /// closing the socket, such as one that lost its network. It is off by default.
+    ///
+    /// Pings go out, and the client's silence is noticed, only while the socket is being read
+    /// with [`recv`](WebSocket::recv) or as a `Stream`. The client's pongs are returned like any
+    /// other message. Once the client is found silent, `recv` returns an [`Error::Io`] with
+    /// [`io::ErrorKind::TimedOut`], and then `None`.
+    pub fn keepalive(mut self, interval: Duration) -> Self {
+        self.keepalive = Some(interval);
+        self
+    }
+
     /// Accepts the handshake. The returned `101 Switching Protocols` response must be the
     /// handler's response; once it is sent, `callback` runs with the WebSocket, on the worker that
     /// served the request. The callback needn't be `Send`.
-    pub fn on_upgrade<F>(self, callback: F) -> Response
-    where
-        F: AsyncFnOnce(WebSocket) + 'static,
-    {
+    ///
+    /// The callback takes the socket, then up to 23 of the worker's states, each as `&T`, in any
+    /// order, as a handler does: `async |socket: WebSocket, rooms: &Rooms| { .. }`. Every
+    /// parameter needs its type written out, the socket's too.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the worker lacks one of the states, so the handler answers with a `500`.
+    pub fn on_upgrade<M>(self, callback: impl IntoSocketCallback<M>) -> Response {
+        let SocketCallback { run, needs } = callback.into_callback();
+        self.slot.queue.check_states("on_upgrade", &needs);
+
         let on_upgrade = self.on_upgrade;
         let protocol = self.protocol.clone();
-        self.slot.0.set(Some(Box::pin(async move {
-            let upgraded = match on_upgrade.await {
-                Ok(upgraded) => upgraded,
-                Err(e) => {
-                    tracing::debug!("a WebSocket upgrade failed: {e}");
-                    return;
-                }
-            };
-            let inner = WebSocketStream::from_raw_socket(Io(upgraded), Role::Server, None).await;
-            callback(WebSocket {
-                inner,
-                protocol,
-                closing: None,
+        let config = WebSocketConfig::default()
+            .max_message_size(Some(self.max_message_size))
+            .max_frame_size(Some(self.max_message_size));
+        let keepalive = self.keepalive;
+        self.slot.task.set(Some(Box::new(move |states: &States| {
+            Box::pin(async move {
+                let upgraded = match on_upgrade.await {
+                    Ok(upgraded) => upgraded,
+                    Err(e) => {
+                        tracing::debug!("a WebSocket upgrade failed: {e}");
+                        return;
+                    }
+                };
+                let inner =
+                    WebSocketStream::from_raw_socket(Io(upgraded), Role::Server, Some(config))
+                        .await;
+                let socket = WebSocket {
+                    inner,
+                    protocol,
+                    closing: None,
+                    keepalive: keepalive.map(Keepalive::new),
+                    timed_out: false,
+                    shutdown: states.expect::<ShutdownHandle>().clone(),
+                };
+                run(socket, states).await;
             })
-            .await;
         })));
 
         let mut resp = Response::new(Body::empty());
@@ -230,6 +328,31 @@ pub struct WebSocket {
     protocol: Option<HeaderValue>,
     /// The client's `Close` message, held back until the reply is sent.
     closing: Option<Message>,
+    keepalive: Option<Keepalive>,
+    /// Whether the client was found silent by the keepalive, which ends the stream.
+    timed_out: bool,
+    shutdown: ShutdownHandle,
+}
+
+/// The pings that [`WebSocketUpgrade::keepalive`] sends.
+struct Keepalive {
+    interval: Duration,
+    next_ping: Pin<Box<dyn Future<Output = ()>>>,
+    /// Whether the client has sent anything since the last ping.
+    answered: bool,
+    /// Whether the last ping still needs flushing.
+    flushing: bool,
+}
+
+impl Keepalive {
+    fn new(interval: Duration) -> Self {
+        Self {
+            interval,
+            next_ping: Box::pin(crate::runtime::sleep(interval)),
+            answered: true,
+            flushing: false,
+        }
+    }
 }
 
 impl WebSocket {
@@ -245,9 +368,20 @@ impl WebSocket {
         self.inner.send(msg).await
     }
 
-    /// Starts the closing handshake, and waits for it to finish.
+    /// Starts the closing handshake, and waits for the client to finish it. Messages that
+    /// arrive in the meantime are dropped.
     pub async fn close(&mut self, frame: Option<CloseFrame>) -> Result<(), Error> {
-        self.inner.close(frame).await
+        self.inner.close(frame).await?;
+        while self.next().await.is_some() {}
+        Ok(())
+    }
+
+    /// Resolves when the server starts a graceful stop. An open socket keeps the stop waiting
+    /// until the shutdown timeout, so a long-lived socket should race this future against its
+    /// work, and then [`close`](Self::close) itself, usually with [`CloseCode::Away`]. The future
+    /// doesn't borrow the socket.
+    pub fn server_stopping(&self) -> impl Future<Output = ()> + 'static {
+        self.shutdown.started()
     }
 
     /// The subprotocol chosen during the handshake, if any.
@@ -260,8 +394,17 @@ impl Stream for WebSocket {
     type Item = Result<Message, Error>;
 
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        if self.timed_out {
+            return Poll::Ready(None);
+        }
         if self.closing.is_none() {
-            match ready!(self.inner.poll_next_unpin(cx)) {
+            let Poll::Ready(next) = self.inner.poll_next_unpin(cx) else {
+                return self.poll_keepalive(cx);
+            };
+            if let Some(keepalive) = &mut self.keepalive {
+                keepalive.answered = true;
+            }
+            match next {
                 Some(Ok(msg @ Message::Close(_))) => self.closing = Some(msg),
                 None => {
                     let _ = ready!(Pin::new(self.inner.get_mut()).poll_close(cx));
@@ -276,6 +419,36 @@ impl Stream for WebSocket {
         let _ = ready!(self.inner.poll_flush_unpin(cx));
         let _ = ready!(Pin::new(self.inner.get_mut()).poll_close(cx));
         Poll::Ready(self.closing.take().map(Ok))
+    }
+}
+
+impl WebSocket {
+    /// Sends a ping when one is due, or ends the stream if the client didn't answer the last one.
+    fn poll_keepalive(&mut self, cx: &mut Context<'_>) -> Poll<Option<Result<Message, Error>>> {
+        let Some(keepalive) = &mut self.keepalive else {
+            return Poll::Pending;
+        };
+        loop {
+            if keepalive.flushing && self.inner.poll_flush_unpin(cx).is_ready() {
+                keepalive.flushing = false;
+            }
+            ready!(keepalive.next_ping.as_mut().poll(cx));
+            if !keepalive.answered {
+                self.timed_out = true;
+                let e = io::Error::new(io::ErrorKind::TimedOut, "the client didn't answer a ping");
+                return Poll::Ready(Some(Err(Error::Io(e))));
+            }
+            keepalive.answered = false;
+            keepalive.next_ping = Box::pin(crate::runtime::sleep(keepalive.interval));
+            if self.inner.poll_ready_unpin(cx).is_ready()
+                && self
+                    .inner
+                    .start_send_unpin(Message::Ping(Bytes::new()))
+                    .is_ok()
+            {
+                keepalive.flushing = true;
+            }
+        }
     }
 }
 
@@ -299,14 +472,27 @@ impl Sink<Message> for WebSocket {
     }
 }
 
-type Task = Pin<Box<dyn Future<Output = ()>>>;
+type SocketFut<'a> = Pin<Box<dyn Future<Output = ()> + 'a>>;
+type Task = Box<dyn for<'a> FnOnce(&'a States) -> SocketFut<'a>>;
+type Callback = Box<dyn for<'a> FnOnce(WebSocket, &'a States) -> SocketFut<'a>>;
 
 /// Where a connection keeps the WebSocket task that its last request started, so that the task
 /// runs on the connection's own future once hyper hands the connection over.
-#[derive(Clone, Default)]
-pub(crate) struct Slot(Rc<Cell<Option<Task>>>);
+#[derive(Clone)]
+pub(crate) struct Slot {
+    task: Rc<Cell<Option<Task>>>,
+    /// The worker's queue, which knows the worker's states.
+    queue: Rc<Queue>,
+}
 
 impl Slot {
+    pub(crate) fn new(states: &States) -> Self {
+        Self {
+            task: Rc::default(),
+            queue: Rc::clone(&states.expect::<crate::Worker>().0),
+        }
+    }
+
     /// Turns hyper's request into monet's. hyper puts its upgrade handle in the extensions of a
     /// request that asks for an upgrade, and only such a request gets the slot, in monet's own
     /// extensions, because the slot isn't `Send`.
@@ -319,14 +505,70 @@ impl Slot {
     }
 
     /// Runs the WebSocket task, if a request started one.
-    pub(crate) async fn run(&self) {
-        if let Some(task) = self.0.take()
-            && AssertUnwindSafe(task).catch_unwind().await.is_err()
+    pub(crate) async fn run(&self, states: &States) {
+        if let Some(task) = self.task.take()
+            && AssertUnwindSafe(task(states)).catch_unwind().await.is_err()
         {
             tracing::error!("a WebSocket task panicked");
         }
     }
 }
+
+#[doc(hidden)]
+pub struct SocketCallback {
+    run: Callback,
+    needs: Vec<StateMetadata>,
+}
+
+#[doc(hidden)]
+pub struct NoStatesCallback;
+#[doc(hidden)]
+pub struct StatesCallback<T>(PhantomData<fn() -> T>);
+
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` can't be used as a WebSocket callback",
+    label = "not a WebSocket callback",
+    note = "a WebSocket callback is an async closure that takes the `WebSocket`, then up to 23 \
+            states, each as `&T`, in any order: `async |socket: WebSocket, db: &Db| {{ .. }}`",
+    note = "every parameter needs its type written out, the socket's too"
+)]
+pub trait IntoSocketCallback<M>: 'static {
+    fn into_callback(self) -> SocketCallback;
+}
+
+impl<F> IntoSocketCallback<NoStatesCallback> for F
+where
+    F: AsyncFnOnce(WebSocket) + 'static,
+{
+    fn into_callback(self) -> SocketCallback {
+        SocketCallback {
+            run: Box::new(move |socket, _states| Box::pin(async move { self(socket).await })),
+            needs: Vec::new(),
+        }
+    }
+}
+
+macro_rules! impl_socket_callback {
+    ($($a:ident),+) => {
+        impl<F, $($a),+> IntoSocketCallback<StatesCallback<($($a,)+)>> for F
+        where
+            F: AsyncFnOnce(WebSocket, $(&$a),+) + 'static,
+            $($a: 'static,)+
+        {
+            fn into_callback(self) -> SocketCallback {
+                SocketCallback {
+                    run: Box::new(move |socket, states: &States| {
+                        Box::pin(async move { self(socket, $(states.expect::<$a>()),+).await })
+                    }),
+                    needs: vec![$(StateMetadata::of::<$a>()),+],
+                }
+            }
+        }
+    };
+}
+
+all_states!(impl_socket_callback);
 
 /// hyper's upgraded connection, with the `futures` I/O traits that async-tungstenite reads and
 /// writes through, on either runtime.
@@ -445,5 +687,6 @@ mod tests {
         let resp = err.into_response();
         assert_eq!(resp.status(), StatusCode::UPGRADE_REQUIRED);
         assert_eq!(resp.headers()["sec-websocket-version"], "13");
+        assert_eq!(resp.headers()["upgrade"], "websocket");
     }
 }

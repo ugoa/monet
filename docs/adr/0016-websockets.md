@@ -22,9 +22,25 @@
   therefore runs on the worker that served the request and needn't be `Send`, but it must be
   `'static`, because the handler has returned by then. A panic in the callback is logged and ends
   only that connection.
+- The callback takes the socket, then up to 23 of the worker's states, as `&T`, the way handlers
+  and jobs get them. The states outlive every connection, so the callback can borrow them even
+  though it outlives the handler. Missing states make the handler panic, and so answer with a
+  `500`, before the `101` is sent. Because one method accepts callbacks of several shapes, Rust
+  can't infer their parameter types, so every parameter's type is written out, the socket's too:
+  `async |socket: WebSocket| ..`. One method for every shape was preferred over a shorter
+  callback without states beside a second method with them.
 - An open WebSocket counts as an open connection. A graceful stop waits for it until the shutdown
   timeout, and a forced stop drops it. monet doesn't close sockets itself, because only the
-  callback knows how to end its conversation; a callback can wait for `shutdown.started()`.
+  callback knows how to end its conversation. `socket.server_stopping()` tells it when to, and
+  `socket.close()` waits for the client to finish the closing handshake.
+- A message, and a frame, may be up to 2 MiB by default, the same as a request body, rather than
+  tungstenite's 64 MiB. Browsers usually send a message as one frame, so one setting covers both.
+- `keepalive(interval)` is off by default. When on, the socket pings the client at each interval
+  and ends with a `TimedOut` error if nothing arrived since the last ping. It runs inside the
+  socket's `Stream`, so it needs no task of its own, but it only works while the socket is read.
+- `allowed_origins` is opt-in, because only the app knows its origins. A handshake without
+  `Origin` is allowed, because only browsers are exposed to cross-site requests, and they always
+  send it.
 - When the client starts the closing handshake, the `Close` message is returned only after the
   reply has been sent and the connection closed. As a server, tungstenite writes the reply without
   flushing the connection, because it expects the server to close it next. On compio, writes are
@@ -32,7 +48,4 @@
 
 ## Consequences
 
-- tungstenite's default limits apply: 64 MiB for a message and 16 MiB for a frame. There is no way
-  to change them yet.
-- A socket's callback can't borrow states the way a handler or a job does; it clones what it needs.
 - Only HTTP/1.1 upgrades are supported, because monet doesn't serve HTTP/2.

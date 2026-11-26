@@ -11,29 +11,31 @@ use std::{
 
 use futures_util::StreamExt;
 use monet::{
-    Request, Response, Router, Server, ShutdownHandle, get,
+    Request, Response, Router, Server, States, get,
     response::Result,
-    websocket::{CloseCode, CloseFrame, Message},
+    websocket::{CloseCode, CloseFrame, Error, Message, WebSocket},
 };
 use tungstenite::{ClientRequestBuilder, client::IntoClientRequest};
 
 async fn echo(req: Request) -> Result<Response> {
     let greeting = Rc::new("hello");
-    Ok(req.into_websocket()?.on_upgrade(async move |mut socket| {
-        socket.send(Message::text(*greeting)).await.unwrap();
-        while let Some(Ok(msg)) = socket.recv().await {
-            match msg {
-                Message::Text(_) | Message::Binary(_) => socket.send(msg).await.unwrap(),
-                Message::Close(_) => break,
-                _ => {}
+    Ok(req
+        .into_websocket()?
+        .on_upgrade(async move |mut socket: WebSocket| {
+            socket.send(Message::text(*greeting)).await.unwrap();
+            while let Some(Ok(msg)) = socket.recv().await {
+                match msg {
+                    Message::Text(_) | Message::Binary(_) => socket.send(msg).await.unwrap(),
+                    Message::Close(_) => break,
+                    _ => {}
+                }
             }
-        }
-    }))
+        }))
 }
 
 async fn chat(req: Request) -> Result<Response> {
     let ws = req.into_websocket()?.protocols(["chat", "superchat"]);
-    Ok(ws.on_upgrade(async |mut socket| {
+    Ok(ws.on_upgrade(async |mut socket: WebSocket| {
         let chosen = socket.protocol().map(|p| p.to_str().unwrap().to_owned());
         let text = chosen.unwrap_or_else(|| "none".to_owned());
         socket.send(Message::text(text)).await.unwrap();
@@ -42,7 +44,7 @@ async fn chat(req: Request) -> Result<Response> {
 }
 
 async fn split(req: Request) -> Result<Response> {
-    Ok(req.into_websocket()?.on_upgrade(async |socket| {
+    Ok(req.into_websocket()?.on_upgrade(async |socket: WebSocket| {
         let (sink, stream) = socket.split();
         let upper = stream.filter_map(async |msg| match msg {
             Ok(Message::Text(text)) => Some(Ok(Message::text(text.to_uppercase()))),
@@ -55,20 +57,80 @@ async fn split(req: Request) -> Result<Response> {
 async fn panics(req: Request) -> Result<Response> {
     Ok(req
         .into_websocket()?
-        .on_upgrade(async |_socket| panic!("the socket handler panicked")))
+        .on_upgrade(async |_socket: WebSocket| panic!("the socket handler panicked")))
 }
 
-async fn stays_open(req: Request, shutdown: &ShutdownHandle) -> Result<Response> {
-    let stopping = shutdown.started();
-    Ok(req.into_websocket()?.on_upgrade(async move |mut socket| {
-        socket.send(Message::text("open")).await.unwrap();
-        stopping.await;
-        let frame = CloseFrame {
-            code: CloseCode::Away,
-            reason: "the server is stopping".into(),
-        };
-        let _ = socket.close(Some(frame)).await;
-        while socket.recv().await.is_some() {}
+async fn stays_open(req: Request) -> Result<Response> {
+    Ok(req
+        .into_websocket()?
+        .on_upgrade(async |mut socket: WebSocket| {
+            socket.send(Message::text("open")).await.unwrap();
+            socket.server_stopping().await;
+            let frame = CloseFrame {
+                code: CloseCode::Away,
+                reason: "the server is stopping".into(),
+            };
+            let _ = socket.close(Some(frame)).await;
+        }))
+}
+
+struct Greeting(&'static str);
+struct Missing;
+
+async fn greets(req: Request) -> Result<Response> {
+    Ok(req
+        .into_websocket()?
+        .on_upgrade(async |mut socket: WebSocket, greeting: &Greeting| {
+            socket.send(Message::text(greeting.0)).await.unwrap();
+            let _ = socket.close(None).await;
+        }))
+}
+
+async fn needs_missing_state(req: Request) -> Result<Response> {
+    Ok(req
+        .into_websocket()?
+        .on_upgrade(async |_socket: WebSocket, _missing: &Missing| {}))
+}
+
+async fn small(req: Request) -> Result<Response> {
+    Ok(req
+        .into_websocket()?
+        .max_message_size(16)
+        .on_upgrade(async |mut socket: WebSocket| {
+            while let Some(msg) = socket.recv().await {
+                let reply = match msg {
+                    Ok(Message::Text(text)) => text,
+                    Err(Error::Capacity(_)) => "too big".into(),
+                    _ => continue,
+                };
+                if socket.send(Message::text(reply)).await.is_err() {
+                    break;
+                }
+            }
+        }))
+}
+
+async fn keepalive(req: Request) -> Result<Response> {
+    Ok(req
+        .into_websocket()?
+        .keepalive(Duration::from_millis(100))
+        .on_upgrade(async |mut socket: WebSocket| {
+            while let Some(msg) = socket.recv().await {
+                match msg {
+                    Ok(msg @ Message::Text(_)) => socket.send(msg).await.unwrap(),
+                    Ok(_) => {}
+                    Err(_) => break,
+                }
+            }
+        }))
+}
+
+async fn same_site(req: Request) -> Result<Response> {
+    let ws = req
+        .into_websocket()?
+        .allowed_origins(["https://good.example"])?;
+    Ok(ws.on_upgrade(async |mut socket: WebSocket| {
+        let _ = socket.close(None).await;
     }))
 }
 
@@ -79,12 +141,18 @@ async fn plain(_req: Request) -> &'static str {
 fn serve(port: u16) {
     thread::spawn(move || {
         Server::new(|| {
-            Router::new()
+            let router = Router::new()
                 .at("/echo", get(echo))
                 .at("/chat", get(chat))
                 .at("/split", get(split))
                 .at("/panics", get(panics))
                 .at("/plain", get(plain))
+                .at("/greets", get(greets))
+                .at("/missing", get(needs_missing_state))
+                .at("/small", get(small))
+                .at("/keepalive", get(keepalive))
+                .at("/same-site", get(same_site));
+            (router, States::new().add(Greeting("hi from a state")))
         })
         .bind(("127.0.0.1", port))
         .workers(1)
@@ -243,6 +311,7 @@ fn an_http_1_0_request_cannot_be_upgraded() {
          Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n",
     );
     assert!(response.starts_with("HTTP/1.0 426"), "{response}");
+    assert!(response.contains("upgrade: websocket"), "{response}");
 }
 
 #[test]
@@ -304,4 +373,109 @@ fn an_open_socket_can_close_itself_when_the_server_stops() {
     rx.recv_timeout(Duration::from_secs(5))
         .expect("`run` didn't return");
     assert!(start.elapsed() < Duration::from_secs(2));
+}
+
+const HANDSHAKE: &str = "Connection: Upgrade\r\nUpgrade: websocket\r\n\
+                         Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==";
+
+/// Reads until the server closes the socket, and returns the messages that came before.
+fn read_to_end(socket: &mut tungstenite::WebSocket<TcpStream>) -> Vec<Message> {
+    let mut messages = Vec::new();
+    loop {
+        match socket.read() {
+            Ok(msg) => messages.push(msg),
+            Err(tungstenite::Error::ConnectionClosed | tungstenite::Error::AlreadyClosed) => {
+                return messages;
+            }
+            Err(tungstenite::Error::Io(_) | tungstenite::Error::Protocol(_)) => return messages,
+            Err(e) => panic!("unexpected error: {e:?}"),
+        }
+    }
+}
+
+#[test]
+fn a_callback_borrows_the_workers_states() {
+    serve(39670);
+    let (mut socket, _) =
+        tungstenite::client("ws://127.0.0.1:39670/greets", connect(39670)).unwrap();
+    assert_eq!(socket.read().unwrap(), Message::text("hi from a state"));
+}
+
+#[test]
+fn a_callback_that_needs_a_missing_state_fails_the_handshake() {
+    serve(39671);
+    let response = raw(
+        39671,
+        &format!("GET /missing HTTP/1.1\r\nHost: t\r\n{HANDSHAKE}\r\n\r\n"),
+    );
+    assert!(response.starts_with("HTTP/1.1 500"), "{response}");
+}
+
+#[test]
+fn a_message_over_the_size_limit_is_an_error() {
+    serve(39672);
+    let (mut socket, _) =
+        tungstenite::client("ws://127.0.0.1:39672/small", connect(39672)).unwrap();
+    socket.send(Message::text("short")).unwrap();
+    assert_eq!(socket.read().unwrap(), Message::text("short"));
+    socket
+        .send(Message::text("much longer than sixteen bytes"))
+        .unwrap();
+    let messages = read_to_end(&mut socket);
+    assert!(messages == [Message::text("too big")], "{messages:?}");
+}
+
+#[test]
+fn keepalive_pings_keep_an_answering_client() {
+    serve(39673);
+    let (mut socket, _) =
+        tungstenite::client("ws://127.0.0.1:39673/keepalive", connect(39673)).unwrap();
+    // Each read answers the ping before it, so the client never goes silent.
+    for _ in 0..4 {
+        assert!(matches!(socket.read().unwrap(), Message::Ping(_)));
+    }
+    socket.send(Message::text("still here")).unwrap();
+    loop {
+        match socket.read().unwrap() {
+            Message::Ping(_) => continue,
+            msg => break assert_eq!(msg, Message::text("still here")),
+        }
+    }
+}
+
+#[test]
+fn keepalive_ends_the_socket_of_a_silent_client() {
+    serve(39674);
+    let (mut socket, _) =
+        tungstenite::client("ws://127.0.0.1:39674/keepalive", connect(39674)).unwrap();
+    let start = Instant::now();
+    thread::sleep(Duration::from_millis(500));
+    let messages = read_to_end(&mut socket);
+    assert!(
+        messages.iter().all(|msg| matches!(msg, Message::Ping(_))),
+        "{messages:?}"
+    );
+    assert!(start.elapsed() < Duration::from_secs(2));
+}
+
+#[test]
+fn only_allowed_origins_may_open_a_socket() {
+    serve(39675);
+    let response = raw(
+        39675,
+        &format!(
+            "GET /same-site HTTP/1.1\r\nHost: t\r\nOrigin: https://evil.example\r\n\
+             {HANDSHAKE}\r\n\r\n"
+        ),
+    );
+    assert!(response.starts_with("HTTP/1.1 403"), "{response}");
+
+    let request = ClientRequestBuilder::new("ws://127.0.0.1:39675/same-site".parse().unwrap())
+        .with_header("Origin", "https://GOOD.example");
+    let (_, resp) = tungstenite::client(request, connect(39675)).unwrap();
+    assert_eq!(resp.status(), 101);
+
+    // A client that isn't a browser sends no `Origin`.
+    let (_, resp) = tungstenite::client("ws://127.0.0.1:39675/same-site", connect(39675)).unwrap();
+    assert_eq!(resp.status(), 101);
 }

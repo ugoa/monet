@@ -35,7 +35,7 @@ pub(crate) type JobFut<'a> = Pin<Box<dyn Future<Output = ()> + 'a>>;
 
 type Job = Box<dyn for<'a> FnOnce(&'a States) -> JobFut<'a>>;
 
-pub struct Worker(Rc<Queue>);
+pub struct Worker(pub(crate) Rc<Queue>);
 
 #[derive(Default)]
 pub(crate) struct Queue {
@@ -52,23 +52,7 @@ impl Worker {
 
     pub fn spawn<M>(&self, job_init: impl IntoJob<M>) {
         let PendingJob { run: job, needs } = job_init.into_job();
-
-        let provided = self.0.states.borrow();
-        let missing: Vec<&str> = needs
-            .iter()
-            .filter(|need| !provided.iter().any(|(id, _)| *id == need.id))
-            .map(|need| need.name)
-            .collect();
-        if !missing.is_empty() {
-            let mut have: Vec<_> = provided.iter().map(|(_, name)| *name).collect();
-            have.sort_unstable();
-            panic!(
-                "`spawn`: this worker has no state of type {}; it has: {}",
-                missing.join(", "),
-                have.join(", ")
-            )
-        }
-        drop(provided);
+        self.0.check_states("spawn", &needs);
 
         self.0.jobs.borrow_mut().push(job);
         let waker = self.0.waker.borrow().clone();
@@ -81,6 +65,25 @@ impl Worker {
 impl Queue {
     pub(crate) fn set_states(&self, states: &States) {
         *self.states.borrow_mut() = states.provided();
+    }
+
+    /// Panics, naming `caller`, if this worker lacks any of the states in `needs`.
+    pub(crate) fn check_states(&self, caller: &str, needs: &[StateMetadata]) {
+        let provided = self.states.borrow();
+        let missing: Vec<&str> = needs
+            .iter()
+            .filter(|need| !provided.iter().any(|(id, _)| *id == need.id))
+            .map(|need| need.name)
+            .collect();
+        if !missing.is_empty() {
+            let mut have: Vec<_> = provided.iter().map(|(_, name)| *name).collect();
+            have.sort_unstable();
+            panic!(
+                "`{caller}`: this worker has no state of type {}; it has: {}",
+                missing.join(", "),
+                have.join(", ")
+            )
+        }
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -285,7 +288,7 @@ pub fn run<R>(
                     let drain = drain.clone();
                     let service = async {
                         #[cfg(feature = "ws")]
-                        let websocket = crate::websocket::Slot::default();
+                        let websocket = crate::websocket::Slot::new(&states);
                         let conn = http1::Builder::new()
                             .keep_alive(true)
                             .serve_connection(
@@ -315,7 +318,7 @@ pub fn run<R>(
                             }
                         };
                         #[cfg(feature = "ws")]
-                        websocket.run().await;
+                        websocket.run(&states).await;
                         result
                     };
                     inflight_requests.insert(AssertUnwindSafe(service).catch_unwind());
