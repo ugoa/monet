@@ -11,7 +11,7 @@ type UrlDataError = serde_path_to_error::Error<serde_urlencoded::de::Error>;
 
 /// Builds the response for a rejected request, and logs the rejection. A 5xx means a mistake in
 /// the app, so it's logged as an error; a 4xx is the client's mistake, so it's logged at TRACE.
-fn reject(status: StatusCode, text: String) -> Response {
+pub(crate) fn reject(status: StatusCode, text: String) -> Response {
     if status.is_server_error() {
         tracing::error!(target: "monet::rejection", status = status.as_u16(), "{text}");
     } else {
@@ -156,6 +156,9 @@ pub enum Error {
     Query(#[from] QueryError),
     #[error(transparent)]
     Path(#[from] PathError),
+    #[cfg(feature = "ws")]
+    #[error(transparent)]
+    Upgrade(#[from] crate::ws::UpgradeError),
 }
 
 impl Error {
@@ -166,10 +169,27 @@ impl Error {
             Self::Form(err) => err.status(),
             Self::Query(err) => err.status(),
             Self::Path(err) => err.status(),
+            #[cfg(feature = "ws")]
+            Self::Upgrade(err) => err.status(),
         }
     }
 }
-rejection!(Error);
+
+/// Each error gives its own response, so headers such as an `UpgradeError`'s
+/// `Sec-WebSocket-Version` are kept.
+impl IntoResponse for Error {
+    fn into_response(self) -> Response {
+        match self {
+            Self::Bytes(err) => err.into_response(),
+            Self::Json(err) => err.into_response(),
+            Self::Form(err) => err.into_response(),
+            Self::Query(err) => err.into_response(),
+            Self::Path(err) => err.into_response(),
+            #[cfg(feature = "ws")]
+            Self::Upgrade(err) => err.into_response(),
+        }
+    }
+}
 
 #[derive(Debug)]
 pub struct BodyError {

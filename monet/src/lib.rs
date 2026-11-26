@@ -18,6 +18,8 @@ mod shutdown;
 pub mod state;
 pub mod types;
 mod worker;
+#[cfg(feature = "ws")]
+pub mod ws;
 
 #[cfg(feature = "compio-rt")]
 pub use ::compio as rt;

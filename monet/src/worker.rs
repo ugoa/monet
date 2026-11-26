@@ -284,31 +284,39 @@ pub fn run<R>(
                     };
                     let drain = drain.clone();
                     let service = async {
+                        #[cfg(feature = "ws")]
+                        let websocket = crate::ws::Slot::default();
                         let conn = http1::Builder::new()
                             .keep_alive(true)
                             .serve_connection(
                                 io,
                                 service_fn(async |req: hyper::Request<_>| {
                                     let (method, uri) = (req.method().clone(), req.uri().clone());
-                                    let response =
-                                        AssertUnwindSafe(router.dispatch(&states, req.into()))
-                                            .catch_unwind()
-                                            .await
-                                            .unwrap_or_else(|panic| {
-                                                handler_panicked(&method, &uri, panic)
-                                            });
+                                    #[cfg(feature = "ws")]
+                                    let req = websocket.attach(req);
+                                    #[cfg(not(feature = "ws"))]
+                                    let req = crate::Request::from(req);
+                                    let response = AssertUnwindSafe(router.dispatch(&states, req))
+                                        .catch_unwind()
+                                        .await
+                                        .unwrap_or_else(|panic| {
+                                            handler_panicked(&method, &uri, panic)
+                                        });
                                     Ok::<_, Infallible>(response)
                                 }),
                             )
                             .with_upgrades();
                         let conn = pin!(conn);
-                        match select(conn, drain).await {
+                        let result = match select(conn, drain).await {
                             Either::Left((result, _)) => result,
                             Either::Right((_, mut conn)) => {
                                 conn.as_mut().graceful_shutdown();
                                 conn.await
                             }
-                        }
+                        };
+                        #[cfg(feature = "ws")]
+                        websocket.run().await;
+                        result
                     };
                     inflight_requests.insert(AssertUnwindSafe(service).catch_unwind());
                 }

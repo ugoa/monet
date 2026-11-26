@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WebSockets</title>
+  <link rel="icon" href="data:,">
+  <style>
+    :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+    body { max-width: 34rem; margin: 2rem auto; padding: 0 1rem; }
+    form { display: flex; gap: 0.5rem; }
+    input { flex: 1; padding: 0.4rem; }
+    pre { min-height: 8rem; padding: 0.5rem; border: 1px solid #8884; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <h1>Echo</h1>
+  <form id="send">
+    <input name="text" placeholder="Say something" aria-label="Message" autocomplete="off" autofocus>
+    <button>Send</button>
+  </form>
+  <pre id="echo"></pre>
+
+  <h1>Clock</h1>
+  <pre id="clock"></pre>
+
+  <script>
+    const url = (path) => `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${path}`;
+    const log = (id) => (line) => { document.getElementById(id).textContent += line + "\n"; };
+
+    function open(path, id) {
+      const socket = new WebSocket(url(path));
+      const write = log(id);
+      socket.onmessage = (event) => write(event.data);
+      socket.onclose = (event) => write(`closed (${event.code}${event.reason ? ": " + event.reason : ""})`);
+      return socket;
+    }
+
+    const echo = open("/echo", "echo");
+    open("/clock", "clock");
+
+    document.getElementById("send").addEventListener("submit", (event) => {
+      event.preventDefault();
+      const input = event.target.elements.text;
+      if (input.value) echo.send(input.value);
+      input.value = "";
+    });
+  </script>
+</body>
+</html>
