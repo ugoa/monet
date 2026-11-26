@@ -20,3 +20,4 @@ deleting it.
 - [14. Request errors](0014-request-errors.md)
 - [15. WebSockets](0015-websockets.md)
 - [16. Timeouts](0016-timeouts.md)
+- [17. Streaming responses](0017-streaming-responses.md)

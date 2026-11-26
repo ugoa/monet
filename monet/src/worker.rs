@@ -207,6 +207,7 @@ pub fn run<R>(
 ) where
     R: IntoApp,
 {
+    crate::shutdown::enter_worker(ShutdownHandle(Arc::clone(&shutdown.control)));
     let app = async {
         let (router, mut states) = init.await.into_app();
         if !states.contains::<ShutdownHandle>() {

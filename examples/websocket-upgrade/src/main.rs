@@ -31,7 +31,6 @@ use monet::{
     get,
     response::Result,
     rt::time::sleep,
-    types::Html,
     websocket::{CloseCode, CloseFrame, Message, WebSocket},
 };
 use tracing::{info, warn};

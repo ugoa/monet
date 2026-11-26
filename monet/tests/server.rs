@@ -253,7 +253,12 @@ mod stopping {
     };
 
     use super::accepting::{connect, get_and_close};
-    use monet::{Request, Router, Server, ShutdownHandle, Worker, get, rt::time::sleep};
+    use futures::StreamExt;
+    use monet::{
+        Request, Router, Server, ShutdownHandle, Worker, get,
+        rt::time::sleep,
+        sse::{Event, Sse},
+    };
 
     async fn ok(_req: Request) -> &'static str {
         "ok"
@@ -287,9 +292,15 @@ mod stopping {
         "stopping soon"
     }
 
+    async fn events(_req: Request) -> Sse<impl futures::Stream<Item = Event>> {
+        let hello = futures::stream::iter([Event::new().data("hello")]);
+        Sse::new(hello.chain(futures::stream::pending()))
+    }
+
     fn router() -> Router {
         Router::new()
             .at("/", get(ok))
+            .at("/events", get(events))
             .at("/slow", get(slow))
             .at("/quit", get(quit))
             .at("/watch", get(watch))
@@ -336,6 +347,28 @@ mod stopping {
         let mut response = String::new();
         stream.read_to_string(&mut response).unwrap();
         response
+    }
+
+    #[test]
+    fn an_event_stream_ends_when_the_server_starts_to_stop() {
+        let (shutdown, rx) = serve(39618, |s| s);
+        let mut stream = connect(39618);
+        send(&mut stream, "/events");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut seen = String::new();
+        let mut buf = [0; 1024];
+        while !seen.contains("data: hello") {
+            let n = stream.read(&mut buf).unwrap();
+            assert!(n > 0, "the stream closed early: {seen}");
+            seen.push_str(&String::from_utf8_lossy(&buf[..n]));
+        }
+
+        shutdown.start();
+        let rest = read_all(&mut stream);
+        assert!(rest.ends_with("0\r\n\r\n"), "the body didn't end: {rest:?}");
+        assert!(stopped(&rx, Duration::from_secs(5)) < Duration::from_secs(2));
     }
 
     #[test]

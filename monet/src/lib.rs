@@ -15,6 +15,7 @@ mod runtime;
 pub mod serve_dir;
 pub mod server;
 mod shutdown;
+pub mod sse;
 pub mod state;
 pub mod types;
 #[cfg(feature = "ws")]

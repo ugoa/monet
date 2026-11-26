@@ -1,4 +1,5 @@
 use std::{
+    cell::RefCell,
     future::Future,
     sync::{
         Arc, Mutex, OnceLock, Weak,
@@ -35,9 +36,29 @@ impl ShutdownHandle {
         self.start();
     }
 
-    pub fn started(&self) -> impl Future<Output = ()> + Send + 'static {
+    pub fn started(&self) -> impl Future<Output = ()> + Send + use<> {
         self.0.draining.wait()
     }
+}
+
+// `Sse` ends its stream when the server starts a graceful stop, because an open event stream
+// would otherwise keep every stop waiting until the shutdown timeout. It becomes a response in
+// `into_response`, which sees neither the request nor the states, so each worker records its
+// server's shutdown here when it starts, and `Sse` reads it from there.
+thread_local! {
+    /// The shutdown of the server whose worker runs on this thread, if any.
+    static WORKER_SHUTDOWN: RefCell<Option<ShutdownHandle>> = const { RefCell::new(None) };
+}
+
+/// Marks this thread as a worker of the server that `shutdown` stops.
+pub(crate) fn enter_worker(shutdown: ShutdownHandle) {
+    WORKER_SHUTDOWN.set(Some(shutdown));
+}
+
+/// Resolves when the server of this thread's worker starts a graceful stop, or `None` off a
+/// worker thread.
+pub(crate) fn worker_stopping() -> Option<impl Future<Output = ()> + 'static> {
+    WORKER_SHUTDOWN.with_borrow(|shutdown| shutdown.as_ref().map(ShutdownHandle::started))
 }
 
 pub(crate) struct Control {
