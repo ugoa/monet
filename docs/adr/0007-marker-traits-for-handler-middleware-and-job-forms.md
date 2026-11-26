@@ -14,7 +14,7 @@ different signatures. Blanket implementations of one trait for every signature w
   `IntoMiddleware<M>`, `IntoJob<M>`, `ReadyJob<K>` and `AppFactory<M>`. Each signature gets its own
   marker, so the implementations don't overlap, and the marker is always inferred. These traits and
   markers are `#[doc(hidden)]` and not re-exported from the crate root.
-- A handler takes the request first, and then up to 16 states as `&T`, in any order, because a
+- A handler takes the request first, and then up to 23 states as `&T`, in any order, because a
   state is found by its type. A middleware takes the request, then `next`, then its states. One
   adapter type serves every arity, and the tuple of state types tells the implementations apart.
 - Each trait has a `diagnostic::on_unimplemented` message that lists the accepted forms. Bounds

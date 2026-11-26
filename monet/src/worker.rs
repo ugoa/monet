@@ -132,7 +132,7 @@ pub struct StatesJob<T>(PhantomData<fn() -> T>);
 #[diagnostic::on_unimplemented(
     message = "`{Self}` can't be used as a background job",
     label = "not a job",
-    note = "a job is a future (`async {{ .. }}`), or an async closure that takes up to 16 states, \
+    note = "a job is a future (`async {{ .. }}`), or an async closure that takes up to 23 states, \
             each as `&T`, in any order: `async |db: &Db, cfg: &Config| {{ .. }}`",
     note = "a state parameter needs its type written out, like `|db: &Db|`"
 )]
@@ -172,6 +172,27 @@ enum Event {
     Forced,
     DeadlinePassed,
 }
+
+macro_rules! impl_job {
+    ($($a:ident),+) => {
+        impl<F, $($a),+> IntoJob<StatesJob<($($a,)+)>> for F
+        where
+            F: AsyncFnOnce($(&$a),+) + 'static,
+            $($a: 'static,)+
+        {
+            fn into_job(self) -> PendingJob {
+                PendingJob {
+                    run: Box::new(move |states: &States| {
+                        Box::pin(async move { self($(states.expect::<$a>()),+).await })
+                    }),
+                    needs: vec![$(StateMetadata::of::<$a>()),+],
+                }
+            }
+        }
+    };
+}
+
+state_combinations!(impl_job);
 
 pub fn run<R>(
     init: impl Future<Output = R>,
@@ -526,15 +547,14 @@ mod tests {
         });
     }
 
-    macro_rules! sixteen {
+    macro_rules! numbered_states {
         ($($name:ident),+) => { $(struct $name(Cell<u32>);)+ };
     }
-    sixteen!(
-        S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12, S13, S14, S15, S16
-    );
+    #[rustfmt::skip]
+    numbered_states!(S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12, S13, S14, S15, S16, S17, S18, S19, S20, S21, S22, S23);
 
     #[test]
-    fn a_job_can_take_sixteen_states_in_any_order() {
+    fn a_job_can_take_23_states_in_any_order() {
         crate::runtime::block_on(async {
             let (states, queue) = worker_with(
                 States::new()
@@ -553,12 +573,26 @@ mod tests {
                     .add(S13(Cell::new(0)))
                     .add(S14(Cell::new(0)))
                     .add(S15(Cell::new(0)))
-                    .add(S16(Cell::new(0))),
+                    .add(S16(Cell::new(0)))
+                    .add(S17(Cell::new(0)))
+                    .add(S18(Cell::new(0)))
+                    .add(S19(Cell::new(0)))
+                    .add(S20(Cell::new(0)))
+                    .add(S21(Cell::new(0)))
+                    .add(S22(Cell::new(0)))
+                    .add(S23(Cell::new(0))),
             );
             let worker = states.expect::<Worker>();
 
             worker.spawn(
-                async |s16: &S16,
+                async |s23: &S23,
+                       s22: &S22,
+                       s21: &S21,
+                       s20: &S20,
+                       s19: &S19,
+                       s18: &S18,
+                       s17: &S17,
+                       s16: &S16,
                        s15: &S15,
                        s14: &S14,
                        s13: &S13,
@@ -575,37 +609,58 @@ mod tests {
                        s2: &S2,
                        s1: &S1| {
                     s1.0.set(1);
+                    s2.0.set(2);
+                    s3.0.set(3);
+                    s4.0.set(4);
+                    s5.0.set(5);
+                    s6.0.set(6);
+                    s7.0.set(7);
+                    s8.0.set(8);
+                    s9.0.set(9);
+                    s10.0.set(10);
+                    s11.0.set(11);
+                    s12.0.set(12);
+                    s13.0.set(13);
+                    s14.0.set(14);
+                    s15.0.set(15);
                     s16.0.set(16);
-                    let _ = (s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15);
+                    s17.0.set(17);
+                    s18.0.set(18);
+                    s19.0.set(19);
+                    s20.0.set(20);
+                    s21.0.set(21);
+                    s22.0.set(22);
+                    s23.0.set(23);
                 },
             );
 
             let mut jobs = FutureGroup::new();
             poll_fn(|cx| queue.poll(cx, &states, &mut jobs)).await;
 
-            assert_eq!(states.expect::<S1>().0.get(), 1);
-            assert_eq!(states.expect::<S16>().0.get(), 16);
+            let sum = states.expect::<S1>().0.get()
+                + states.expect::<S2>().0.get()
+                + states.expect::<S3>().0.get()
+                + states.expect::<S4>().0.get()
+                + states.expect::<S5>().0.get()
+                + states.expect::<S6>().0.get()
+                + states.expect::<S7>().0.get()
+                + states.expect::<S8>().0.get()
+                + states.expect::<S9>().0.get()
+                + states.expect::<S10>().0.get()
+                + states.expect::<S11>().0.get()
+                + states.expect::<S12>().0.get()
+                + states.expect::<S13>().0.get()
+                + states.expect::<S14>().0.get()
+                + states.expect::<S15>().0.get()
+                + states.expect::<S16>().0.get()
+                + states.expect::<S17>().0.get()
+                + states.expect::<S18>().0.get()
+                + states.expect::<S19>().0.get()
+                + states.expect::<S20>().0.get()
+                + states.expect::<S21>().0.get()
+                + states.expect::<S22>().0.get()
+                + states.expect::<S23>().0.get();
+            assert_eq!(sum, 276);
         });
     }
 }
-
-macro_rules! impl_job {
-    ($($a:ident),+) => {
-        impl<F, $($a),+> IntoJob<StatesJob<($($a,)+)>> for F
-        where
-            F: AsyncFnOnce($(&$a),+) + 'static,
-            $($a: 'static,)+
-        {
-            fn into_job(self) -> PendingJob {
-                PendingJob {
-                    run: Box::new(move |states: &States| {
-                        Box::pin(async move { self($(states.expect::<$a>()),+).await })
-                    }),
-                    needs: vec![$(StateMetadata::of::<$a>()),+],
-                }
-            }
-        }
-    };
-}
-
-state_combinations!(impl_job);

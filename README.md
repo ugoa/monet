@@ -107,7 +107,7 @@ graceful stop knows which jobs are still running and waits for them.
 ### Middleware is an `async fn`
 
 A middleware is an `async fn(Request, Next<'_>, ...) -> Response` that runs code before and after
-`next.run(req).await`. After `next`, it can borrow up to 16 states in any order, just like a
+`next.run(req).await`. After `next`, it can borrow up to 23 states in any order, just like a
 handler. There are no `Service` or `Layer` traits to implement. Each call to `wrap` adds an outer
 layer, so the last middleware runs first:
 
@@ -183,7 +183,7 @@ started through `monet::rt`, such as `tokio::spawn`, are not part of a graceful 
 
 ### Handlers
 
-A handler is an `async fn` whose first argument is the `Request`, followed by 0 to 16 states as
+A handler is an `async fn` whose first argument is the `Request`, followed by 0 to 23 states as
 `&T` in any order. It returns any type that implements `IntoResponse`, such as `&'static str`,
 `String`, `StatusCode`, `(StatusCode, T)`, `Json<T>`, `Html<T>` or `Result<T, E>`. Async closures
 work too, as long as every parameter has a type: `get(async |_req: Request| "ok")`.

@@ -34,7 +34,7 @@ pub struct WithStates<T>(PhantomData<fn() -> T>);
     message = "`{Self}` can't be used as a handler",
     label = "not a handler",
     note = "a handler is an `async fn` whose first parameter is the `Request`, followed by up to \
-            16 states, each as `&State`, in any order; or a type that implements `Handler`",
+            23 states, each as `&State`, in any order; or a type that implements `Handler`",
     note = "for example `(Request)`, `(Request, &Auth)`, `(Request, &Config, &Auth)`",
     note = "a state is a plain `&T`: `&Request` is not a request, and `&mut T` is not allowed"
 )]
