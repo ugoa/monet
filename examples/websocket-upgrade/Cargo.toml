@@ -1,5 +1,5 @@
 [package]
-name = "websocket"
+name = "websocket-upgrade"
 version = "0.0.0"
 edition = { workspace = true }
 publish = false
@@ -9,6 +9,7 @@ compio = ["monet/compio-rt"]
 
 [dependencies]
 monet = { workspace = true, features = ["ws"] }
+tracing = "0.1.44"
 tracing-subscriber = "0.3.23"
 
 [lints]
