@@ -13,7 +13,7 @@ use futures_util::StreamExt;
 use monet::{
     Request, Response, Router, Server, ShutdownHandle, get,
     response::Result,
-    ws::{CloseCode, CloseFrame, Message},
+    websocket::{CloseCode, CloseFrame, Message},
 };
 use tungstenite::{ClientRequestBuilder, client::IntoClientRequest};
 

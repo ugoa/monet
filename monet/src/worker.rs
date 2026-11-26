@@ -285,7 +285,7 @@ pub fn run<R>(
                     let drain = drain.clone();
                     let service = async {
                         #[cfg(feature = "ws")]
-                        let websocket = crate::ws::Slot::default();
+                        let websocket = crate::websocket::Slot::default();
                         let conn = http1::Builder::new()
                             .keep_alive(true)
                             .serve_connection(

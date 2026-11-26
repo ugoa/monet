@@ -31,8 +31,6 @@
 
 ## Consequences
 
-- The public API exposes tungstenite's `Message`, `CloseFrame`, `CloseCode` and `Error`, so a
-  tungstenite upgrade with breaking changes is a breaking change for monet's `ws` module.
 - tungstenite's default limits apply: 64 MiB for a message and 16 MiB for a frame. There is no way
   to change them yet.
 - A socket's callback can't borrow states the way a handler or a job does; it clones what it needs.

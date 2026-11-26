@@ -210,7 +210,7 @@ work too, as long as every parameter has a type: `get(async |_req: Request| "ok"
 | Form body | `req.into_form::<T>().await` | `Form<T>` | `FormError` |
 | JSON body | `req.into_json::<T>().await` | `Json<T>` | `JsonError` |
 | Raw body | `req.into_bytes().await` | `Bytes` | `BytesError` |
-| WebSocket handshake | `req.into_websocket()` | `WebSocketUpgrade` | `ws::UpgradeError` |
+| WebSocket handshake | `req.into_websocket()` | `WebSocketUpgrade` | `websocket::UpgradeError` |
 
 Each method deserializes with `serde` and returns its own error type, so a `match` covers only
 the ways that method can fail. Each error has a `status()`, and its `Display` text is the message
@@ -252,7 +252,7 @@ The `ws` feature adds WebSockets, on both runtimes. A handler checks the handsha
 that response is sent, the callback runs with the socket:
 
 ```rust
-use monet::{Request, Response, response::Result, ws::Message};
+use monet::{Request, Response, response::Result, websocket::Message};
 
 async fn echo(req: Request) -> Result<Response> {
     Ok(req.into_websocket()?.on_upgrade(async |mut socket| {

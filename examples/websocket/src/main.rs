@@ -29,7 +29,7 @@ use monet::{
     response::Result,
     rt::time::sleep,
     types::Html,
-    ws::{CloseCode, CloseFrame, Message},
+    websocket::{CloseCode, CloseFrame, Message},
 };
 
 /// The sockets open on this worker. Each worker has its own count, so it's an `Rc`.

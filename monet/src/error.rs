@@ -158,7 +158,7 @@ pub enum Error {
     Path(#[from] PathError),
     #[cfg(feature = "ws")]
     #[error(transparent)]
-    Upgrade(#[from] crate::ws::UpgradeError),
+    Upgrade(#[from] crate::websocket::UpgradeError),
 }
 
 impl Error {

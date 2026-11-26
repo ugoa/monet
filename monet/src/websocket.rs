@@ -5,7 +5,7 @@
 //! WebSocket, and the callback runs on the worker that served the request.
 //!
 //! ```no_run
-//! use monet::{Request, Response, response::Result, ws::Message};
+//! use monet::{Request, Response, response::Result, websocket::Message};
 //!
 //! async fn echo(req: Request) -> Result<Response> {
 //!     Ok(req.into_websocket()?.on_upgrade(async |mut socket| {
