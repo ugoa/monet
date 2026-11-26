@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use anyhow::anyhow;
 use diesel::{connection::SimpleConnection, prelude::*, sqlite::SqliteConnection};
 
-use crate::{Counts, Filter, JOURNAL_MODE, SCHEMA, Todo};
+use crate::{Counts, JOURNAL_MODE, SCHEMA, Todo};
 
 diesel::table! {
     todos (id) {
@@ -68,19 +68,13 @@ impl Store {
         Ok(result?)
     }
 
-    pub async fn list(&self, filter: Filter) -> anyhow::Result<Vec<Todo>> {
+    pub async fn list(&self) -> anyhow::Result<Vec<Todo>> {
         let rows = self
-            .run(move |conn| {
-                let query = todos::table
+            .run(|conn| {
+                todos::table
                     .order(todos::id)
                     .select(Row::as_select())
-                    .into_boxed();
-                let query = match filter {
-                    Filter::All => query,
-                    Filter::Active => query.filter(todos::done.eq(false)),
-                    Filter::Done => query.filter(todos::done.eq(true)),
-                };
-                query.load(conn)
+                    .load(conn)
             })
             .await?;
         Ok(rows.into_iter().map(Todo::from).collect())

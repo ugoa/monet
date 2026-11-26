@@ -46,19 +46,11 @@ li.done span {
   opacity: 0.6;
 }
 
-nav,
 footer {
   display: flex;
   align-items: center;
-  gap: 1rem;
-}
-
-footer {
   justify-content: space-between;
-}
-
-[aria-current] {
-  font-weight: bold;
+  gap: 1rem;
 }
 
 .empty {

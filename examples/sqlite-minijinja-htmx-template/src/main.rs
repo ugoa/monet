@@ -22,9 +22,7 @@ mod store;
 
 use minijinja::{Environment, Value, context, value::Serde};
 use monet::{
-    Form, Path, Request, Router, ServeDir, States, get, post,
-    router::delete,
-    types::{Html, Query},
+    Form, Path, Request, Router, ServeDir, States, get, post, router::delete, types::Html,
 };
 use serde::{Deserialize, Serialize};
 use tracing_subscriber::EnvFilter;
@@ -45,15 +43,6 @@ const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS todos (
 )";
 
 const MAX_TITLE_LEN: usize = 200;
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "lowercase")]
-enum Filter {
-    #[default]
-    All,
-    Active,
-    Done,
-}
 
 #[derive(Debug, Serialize)]
 struct Todo {
@@ -91,13 +80,6 @@ impl Views {
     }
 }
 
-/// Every link and action carries the current filter, so a response can render the same view.
-#[derive(Deserialize)]
-struct View {
-    #[serde(default)]
-    filter: Filter,
-}
-
 #[derive(Deserialize)]
 struct TodoId {
     id: i32,
@@ -124,90 +106,72 @@ fn valid_title(title: &str, error_target: String) -> Result<String, AppError> {
     })
 }
 
-async fn list(store: &Store, filter: Filter) -> Result<Value, AppError> {
-    let todos = store.list(filter).await?;
+async fn list(store: &Store) -> Result<Value, AppError> {
+    let todos = store.list().await?;
     let Counts { left, done } = store.counts().await?;
-    Ok(context! { todos => Serde(todos), filter => Serde(filter), left, done })
+    Ok(context! { todos => Serde(todos), left, done })
 }
 
-async fn render_list(
-    store: &Store,
-    views: &Views,
-    filter: Filter,
-) -> Result<Html<String>, AppError> {
-    views.render("todos.html", list(store, filter).await?)
+async fn render_list(store: &Store, views: &Views) -> Result<Html<String>, AppError> {
+    views.render("todos.html", list(store).await?)
 }
 
-async fn index(req: Request, store: &Store, views: &Views) -> Result<Html<String>, AppError> {
-    let Query(View { filter }) = req.query_params()?;
-    views.render("index.html", list(store, filter).await?)
+async fn index(_req: Request, store: &Store, views: &Views) -> Result<Html<String>, AppError> {
+    views.render("index.html", list(store).await?)
 }
 
 async fn add(req: Request, store: &Store, views: &Views) -> Result<Html<String>, AppError> {
-    let Query(View { filter }) = req.query_params()?;
     let Form(TitleForm { title }) = req.into_form().await?;
     let title = valid_title(&title, "#form-error".to_owned())?;
     store.add(title).await?;
-    render_list(store, views, filter).await
+    render_list(store, views).await
 }
 
 async fn show(req: Request, store: &Store, views: &Views) -> Result<Html<String>, AppError> {
     let Path(TodoId { id }) = req.path()?;
-    let Query(View { filter }) = req.query_params()?;
     let todo = store.get(id).await?.ok_or(AppError::NotFound)?;
-    views.render(
-        "item.html",
-        context! { todo => Serde(todo), filter => Serde(filter) },
-    )
+    views.render("item.html", context! { todo => Serde(todo) })
 }
 
 async fn edit(req: Request, store: &Store, views: &Views) -> Result<Html<String>, AppError> {
     let Path(TodoId { id }) = req.path()?;
-    let Query(View { filter }) = req.query_params()?;
     let todo = store.get(id).await?.ok_or(AppError::NotFound)?;
-    views.render(
-        "edit.html",
-        context! { todo => Serde(todo), filter => Serde(filter) },
-    )
+    views.render("edit.html", context! { todo => Serde(todo) })
 }
 
 async fn rename(req: Request, store: &Store, views: &Views) -> Result<Html<String>, AppError> {
     let Path(TodoId { id }) = req.path()?;
-    let Query(View { filter }) = req.query_params()?;
     let Form(TitleForm { title }) = req.into_form().await?;
     let title = valid_title(&title, format!("#edit-error-{id}"))?;
     if !store.rename(id, title).await? {
         return Err(AppError::NotFound);
     }
-    render_list(store, views, filter).await
+    render_list(store, views).await
 }
 
 async fn toggle(req: Request, store: &Store, views: &Views) -> Result<Html<String>, AppError> {
     let Path(TodoId { id }) = req.path()?;
-    let Query(View { filter }) = req.query_params()?;
     if !store.toggle(id).await? {
         return Err(AppError::NotFound);
     }
-    render_list(store, views, filter).await
+    render_list(store, views).await
 }
 
 async fn remove(req: Request, store: &Store, views: &Views) -> Result<Html<String>, AppError> {
     let Path(TodoId { id }) = req.path()?;
-    let Query(View { filter }) = req.query_params()?;
     if !store.delete(id).await? {
         return Err(AppError::NotFound);
     }
-    render_list(store, views, filter).await
+    render_list(store, views).await
 }
 
 async fn clear_completed(
-    req: Request,
+    _req: Request,
     store: &Store,
     views: &Views,
 ) -> Result<Html<String>, AppError> {
-    let Query(View { filter }) = req.query_params()?;
     store.clear_completed().await?;
-    render_list(store, views, filter).await
+    render_list(store, views).await
 }
 
 fn main() {
@@ -239,6 +203,6 @@ fn main() {
 
         (router, states)
     })
-    .bind("127.0.0.10:9527")
+    .bind("127.0.0.1:9527")
     .run();
 }

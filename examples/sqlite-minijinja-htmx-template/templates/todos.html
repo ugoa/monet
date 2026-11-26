@@ -1,9 +1,4 @@
 <section id="todos">
-  <nav>
-    {%- for name in ["all", "active", "done"] %}
-    <a href="/?filter={{ name }}"{% if name == filter %} aria-current="page"{% endif %}>{{ name | capitalize }}</a>
-    {%- endfor %}
-  </nav>
   <ul>
     {%- for todo in todos %}
     {% include "item.html" %}
@@ -14,7 +9,7 @@
   <footer>
     <span>{{ left }} {{ "item" if left == 1 else "items" }} left</span>
     {%- if done > 0 %}
-    <button hx-delete="/completed?filter={{ filter }}">Clear completed ({{ done }})</button>
+    <button hx-delete="/completed">Clear completed ({{ done }})</button>
     {%- endif %}
   </footer>
 </section>

@@ -6,7 +6,7 @@ use sea_orm::{
     entity::prelude::*,
 };
 
-use crate::{Counts, Filter, JOURNAL_MODE, SCHEMA, Todo};
+use crate::{Counts, JOURNAL_MODE, SCHEMA, Todo};
 
 mod todo {
     use sea_orm::entity::prelude::*;
@@ -54,14 +54,11 @@ impl Store {
         Ok(Self(Database::connect(options(path, 4)).await?))
     }
 
-    pub async fn list(&self, filter: Filter) -> anyhow::Result<Vec<Todo>> {
-        let query = todo::Entity::find().order_by_asc(todo::Column::Id);
-        let query = match filter {
-            Filter::All => query,
-            Filter::Active => query.filter(todo::Column::Done.eq(false)),
-            Filter::Done => query.filter(todo::Column::Done.eq(true)),
-        };
-        let rows = query.all(&self.0).await?;
+    pub async fn list(&self) -> anyhow::Result<Vec<Todo>> {
+        let rows = todo::Entity::find()
+            .order_by_asc(todo::Column::Id)
+            .all(&self.0)
+            .await?;
         Ok(rows.into_iter().map(Todo::from).collect())
     }
 

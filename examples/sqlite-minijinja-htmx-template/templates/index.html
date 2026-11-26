@@ -20,7 +20,7 @@
 <body>
   <main hx-target="#todos" hx-swap="outerHTML">
     <h1>Todos</h1>
-    <form class="add" hx-post="/todos?filter={{ filter }}"
+    <form class="add" hx-post="/todos"
           hx-on::before-request="htmx.find('#form-error').textContent = ''"
           hx-on::after-request="if (event.detail.xhr.status === 200) this.reset()">
       <input name="title" placeholder="What needs to be done?" aria-label="New todo"

@@ -1,5 +1,5 @@
 [package]
-name = "todo-list"
+name = "sqlite-minijinja-htmx-template"
 version = "0.0.0"
 edition = { workspace = true }
 publish = false

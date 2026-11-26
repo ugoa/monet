@@ -142,4 +142,4 @@ macro_rules! impl_middleware {
     };
 }
 
-state_combinations!(impl_middleware);
+all_states!(impl_middleware);
