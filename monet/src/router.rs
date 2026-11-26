@@ -298,6 +298,7 @@ impl Router {
             self.serve_dir_at_root = true;
             vec!["/".to_string(), NEST_TAIL_PARAM_WILDCARD.to_string()]
         } else {
+            let prefix = prefix.trim_end_matches('/');
             vec![
                 prefix.to_string(),
                 format!("{prefix}/"),
