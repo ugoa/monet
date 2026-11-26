@@ -5,14 +5,14 @@
 //! ```
 //! use std::time::Duration;
 //!
-//! use futures_util::stream;
 //! use monet::{
 //!     Request,
 //!     rt::time::sleep,
 //!     sse::{Event, Sse},
+//!     stream,
 //! };
 //!
-//! async fn countdown(_req: Request) -> Sse<impl futures_util::Stream<Item = Event>> {
+//! async fn countdown(_req: Request) -> Sse {
 //!     let events = stream::unfold(3, async |n| {
 //!         sleep(Duration::from_secs(1)).await;
 //!         (n > 0).then(|| (Event::new().event("tick").data(n.to_string()), n - 1))
@@ -24,10 +24,6 @@
 //! An event stream ends when the server starts a graceful stop, so that open pages don't keep
 //! the stop waiting until its timeout. Browsers then reconnect, to this server once it is back or
 //! to another one.
-//!
-//! A handler that also takes states returns `Sse<impl Stream<Item = Event> + use<>>`. Without
-//! `use<>`, Rust ties the returned stream to the borrow of the states, and the function can't be
-//! used as a handler.
 
 use std::{
     convert::Infallible,
@@ -52,19 +48,19 @@ use crate::{
 
 /// A response that sends the events of a stream. It ends when the stream ends, or when the server
 /// starts a graceful stop.
+///
+/// It holds its stream boxed, so a handler returns plain `Sse`, whatever its stream, and
+/// different branches can return different streams.
 #[must_use]
-pub struct Sse<S> {
-    events: S,
+pub struct Sse {
+    events: Pin<Box<dyn Stream<Item = Event>>>,
     keep_alive: Option<Duration>,
 }
 
-impl<S> Sse<S>
-where
-    S: Stream<Item = Event> + 'static,
-{
-    pub fn new(events: S) -> Self {
+impl Sse {
+    pub fn new(events: impl Stream<Item = Event> + 'static) -> Self {
         Self {
-            events,
+            events: Box::pin(events),
             keep_alive: None,
         }
     }
@@ -78,13 +74,10 @@ where
     }
 }
 
-impl<S> IntoResponse for Sse<S>
-where
-    S: Stream<Item = Event> + 'static,
-{
+impl IntoResponse for Sse {
     fn into_response(self) -> Response {
         let body = SseBody {
-            events: Box::pin(self.events),
+            events: self.events,
             keep_alive: self.keep_alive.map(|interval| KeepAlive {
                 interval,
                 next: Box::pin(runtime::sleep(interval)),

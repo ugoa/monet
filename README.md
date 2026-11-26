@@ -268,17 +268,17 @@ async fn balance(req: Request) -> Result<String> {
 ### Streaming responses
 
 `Body::from_stream(stream)` sends each chunk of a stream as soon as it is ready, for example the
-lines of a long report. The stream needn't be `Send`, and an error ends the response early.
+lines of a long report. `monet::stream` re-exports the stream tools of `futures-util`, such as
+`stream::unfold` and `StreamExt`, so an app doesn't need that crate itself. The stream needn't be `Send`, and an error ends the response early.
 
 `Sse::new(events)` answers with server-sent events, which a browser reads with `EventSource`:
 
 ```rust
 use std::time::Duration;
 
-use futures_util::{Stream, stream};
-use monet::{Request, rt::time::sleep, sse::{Event, Sse}};
+use monet::{Request, rt::time::sleep, sse::{Event, Sse}, stream};
 
-async fn clock(_req: Request) -> Sse<impl Stream<Item = Event>> {
+async fn clock(_req: Request) -> Sse {
     let ticks = stream::unfold(0, async |n| {
         sleep(Duration::from_secs(1)).await;
         Some((Event::new().event("tick").data(n.to_string()), n + 1))
@@ -291,8 +291,6 @@ async fn clock(_req: Request) -> Sse<impl Stream<Item = Event>> {
   `comment`. Text with several lines is sent as several `data` lines, which the browser joins again.
 - **`keep_alive(interval)` sends an empty comment** after that long without an event, so that
   proxies don't close a quiet stream.
-- **A handler that also takes states** returns `Sse<impl Stream<Item = Event> + use<>>`, because
-  without `use<>` Rust ties the stream to the borrow of the states.
 - **An event stream ends when the server starts a graceful stop**, so that open pages don't keep
   the stop waiting. The browser reconnects by itself, and sends the last event ID that it saw in
   `Last-Event-ID`. A response from `Body::from_stream` isn't ended early, because a cut-off body
@@ -344,7 +342,8 @@ async fn echo(req: Request) -> Result<Response> {
   timeout, and then drops it. A long-lived socket should wait for `socket.server_stopping()` and
   `close()` itself, which finishes the closing handshake, as the `websocket-upgrade` example
   shows.
-- **The socket is a `Stream` and a `Sink` of messages**, so `split()` gives a reader and a writer.
+- **The socket is a `Stream` and a `Sink` of messages**, so `split()`, from
+  `monet::stream::StreamExt`, gives a reader and a writer.
   Pings are answered automatically.
 
 ## Status

@@ -9,7 +9,6 @@ compio = ["monet/compio-rt"]
 
 [dependencies]
 monet = { workspace = true }
-futures-util = "0.3.32"
 tracing-subscriber = "0.3.23"
 
 [lints]

@@ -253,11 +253,11 @@ mod stopping {
     };
 
     use super::accepting::{connect, get_and_close};
-    use futures::StreamExt;
     use monet::{
         Request, Router, Server, ShutdownHandle, Worker, get,
         rt::time::sleep,
         sse::{Event, Sse},
+        stream::{self, StreamExt},
     };
 
     async fn ok(_req: Request) -> &'static str {
@@ -292,9 +292,9 @@ mod stopping {
         "stopping soon"
     }
 
-    async fn events(_req: Request) -> Sse<impl futures::Stream<Item = Event>> {
-        let hello = futures::stream::iter([Event::new().data("hello")]);
-        Sse::new(hello.chain(futures::stream::pending()))
+    async fn events(_req: Request) -> Sse {
+        let hello = stream::iter([Event::new().data("hello")]);
+        Sse::new(hello.chain(stream::pending()))
     }
 
     fn router() -> Router {

@@ -9,10 +9,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use futures_util::StreamExt;
 use monet::{
     Request, Response, Router, Server, States, get,
     response::Result,
+    stream::StreamExt,
     websocket::{CloseCode, CloseFrame, Error, Message, WebSocket},
 };
 use tungstenite::{ClientRequestBuilder, client::IntoClientRequest};

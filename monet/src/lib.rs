@@ -24,9 +24,17 @@ mod worker;
 
 #[cfg(feature = "compio-rt")]
 pub use ::compio as rt;
-pub use ::futures_concurrency as fc;
+
 #[cfg(all(feature = "tokio-rt", not(feature = "compio-rt")))]
 pub use ::tokio as rt;
+
+pub use ::futures_concurrency as fc;
+
+/// Streams and their combinators, re-exported from `futures-util`: the `Stream` and `StreamExt`
+/// traits, and ways to make a stream, such as `iter` and `unfold`. [`Sse`](crate::sse::Sse) and
+/// [`Body::from_stream`](crate::body::Body::from_stream) take streams, and a WebSocket is one.
+pub use ::futures_util::stream;
+
 
 pub use crate::{
     error::{BodyError, BoxError, BytesError, Error, FormError, JsonError, PathError, QueryError},

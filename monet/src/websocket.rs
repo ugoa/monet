@@ -322,7 +322,7 @@ impl WebSocketUpgrade {
 }
 
 /// An open WebSocket. Besides [`recv`](Self::recv) and [`send`](Self::send), it is a `Stream`
-/// and a `Sink` of messages, so `StreamExt::split` gives a reader and a writer.
+/// and a `Sink` of messages, so [`StreamExt::split`] gives a reader and a writer.
 pub struct WebSocket {
     inner: WebSocketStream<Io>,
     protocol: Option<HeaderValue>,

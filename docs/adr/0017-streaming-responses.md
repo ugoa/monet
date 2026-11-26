@@ -13,6 +13,11 @@
   they aren't behind a feature. `Sse` takes a stream of `Event`s rather than of `Result`s: events
   are made by the app, which can turn a failure into an event or end the stream, so an error type
   would only add `Ok(..)` around every event.
+- `Sse` isn't generic over its stream; `new` boxes it. A handler with states that returned
+  `Sse<impl Stream<..>>` would need `+ use<>`, because Rust 2024 ties a returned `impl Trait` to
+  the borrows of the function's parameters, and a handler's response can't depend on the borrow
+  of its states. Returning plain `Sse` keeps that out of user code, and lets branches of one
+  handler return different streams, for the cost of one allocation per stream.
 - An `Event` writes its fields as they are added. `data` and `comment` split text at line breaks
   into one field per line, as the format requires. A line break in an event's name or ID can't be
   sent, and panics, like other programming errors; a panic while the response streams only ends

@@ -19,13 +19,13 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use futures_util::{Stream, stream};
 use monet::{
     Request, Response, Router,
     body::Body,
     get,
     rt::time::sleep,
     sse::{Event, Sse},
+    stream,
     types::Html,
 };
 
@@ -46,7 +46,7 @@ async fn page(_req: Request) -> Html<&'static str> {
 
 /// A `tick` event every second, with the second as its ID. A browser that reconnects sends the
 /// last ID it saw in `Last-Event-ID`.
-async fn clock(req: Request) -> Sse<impl Stream<Item = Event>> {
+async fn clock(req: Request) -> Sse {
     let resumed = req
         .headers()
         .get("last-event-id")
