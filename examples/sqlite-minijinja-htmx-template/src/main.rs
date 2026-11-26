@@ -1,10 +1,6 @@
-//! A todo list built with monet, minijinja and htmx. Pages are rendered on the server, and htmx
-//! swaps in the fragments that each action returns, so the page needs no JavaScript of its own
-//! beyond showing errors.
+//! A todo list built with sqlite, minijinja and htmx.
 //!
-//! The database is SQLite. On tokio it is reached through SeaORM, and on compio through Diesel,
-//! whose blocking calls run in compio's thread pool. Both use the same table, so the same database
-//! file works with either runtime.
+//! On tokio it is reached through SeaORM, and on compio through Diesel, Both use the same table.
 //!
 //! ```sh
 //! cargo run -p todo-list                                          # tokio and SeaORM
@@ -13,11 +9,6 @@
 //!
 //! Then open http://localhost:9527. The database is `examples/todo-list/todos.db`, unless the
 //! `TODO_DB` environment variable names another file.
-//!
-//! Errors follow monet's error handling. A request that can't be read gets monet's own 4xx, a
-//! title that fails validation gets a 422 that htmx shows next to its form, a todo that no longer
-//! exists gets a 404, and a failure in the database or a template gets a 500 whose cause is only
-//! logged. The page shows the text of any other error in a banner.
 
 mod error;
 
