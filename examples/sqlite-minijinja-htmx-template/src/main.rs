@@ -1,14 +1,15 @@
-//! A todo list built with sqlite, minijinja and htmx.
+//! A todo list built with SQLite, minijinja and htmx.
 //!
-//! On tokio it is reached through SeaORM, and on compio through Diesel, Both use the same table.
+//! On tokio it reaches the database through SeaORM, and on compio through Diesel. Both use the same
+//! table, so the same database file works with either runtime.
 //!
 //! ```sh
-//! cargo run -p todo-list                                          # tokio and SeaORM
-//! cargo run -p todo-list --no-default-features --features compio  # compio and Diesel
+//! cd examples/sqlite-minijinja-htmx-template
+//! cargo run                                           # tokio and SeaORM
+//! cargo run --no-default-features --features compio   # compio and Diesel
 //! ```
 //!
-//! Then open http://localhost:9527. The database is `examples/todo-list/todos.db`, unless the
-//! `TODO_DB` environment variable names another file.
+//! Then visit http://127.0.0.1:9527
 
 mod error;
 

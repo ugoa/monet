@@ -3,6 +3,7 @@ name = "sqlite-minijinja-htmx-template"
 version = "0.0.0"
 edition = { workspace = true }
 publish = false
+description = "Sample application that can run with both tokio/SeaORM or compio/Diesel"
 
 [features]
 default = ["tokio"]
