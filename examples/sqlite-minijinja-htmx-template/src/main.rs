@@ -14,7 +14,7 @@
 mod error;
 
 #[cfg(not(feature = "compio"))]
-#[path = "store_sea_orm.rs"]
+#[path = "store_seaorm.rs"]
 mod store;
 
 #[cfg(feature = "compio")]
@@ -34,13 +34,13 @@ use crate::{error::AppError, store::Store};
 /// the database file, so it is set once, before the workers open their connections. Changing it
 /// needs an exclusive lock, which a busy timeout can't wait for, so it would fail if workers
 /// opened their connections at the same time.
-const JOURNAL_MODE: &str = "PRAGMA journal_mode = WAL";
+const JOURNAL_MODE: &str = "pragma journal_mode = wal";
 
 /// The table that both stores use.
-const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS todos (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    title TEXT NOT NULL,
-    done BOOLEAN NOT NULL DEFAULT FALSE
+const SCHEMA: &str = "create table if not exists todos (
+    id integer primary key autoincrement,
+    title text not null,
+    done boolean not null default false
 )";
 
 const MAX_TITLE_LEN: usize = 200;
