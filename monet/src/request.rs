@@ -20,7 +20,6 @@ use crate::{
     types::{Form, Json, Path, Query, has_content_type},
 };
 
-#[derive(Clone)]
 pub struct Parts {
     pub method: Method,
 
@@ -29,67 +28,81 @@ pub struct Parts {
     pub version: Version,
 
     pub headers: HeaderMap<HeaderValue>,
+
+    /// Data that lives for one request, such as path parameters or the authenticated user. Values
+    /// needn't be `Clone`, `Send` or `Sync`.
+    pub extensions: Extensions,
+
+    /// The extensions that hyper attached to the request, such as its upgrade handle. Values here
+    /// are `Clone + Send + Sync`; monet's own [`Extensions`] take any value.
+    pub hyper_extensions: http::Extensions,
 }
 
 pub struct Request {
     pub body: Body,
-    pub head: Parts,
-    pub extensions: Extensions,
+    pub parts: Parts,
 }
 
 impl Request {
     #[inline]
     pub fn method(&self) -> &Method {
-        &self.head.method
+        &self.parts.method
     }
 
     #[inline]
     pub fn method_mut(&mut self) -> &mut Method {
-        &mut self.head.method
+        &mut self.parts.method
     }
 
     #[inline]
     pub fn uri(&self) -> &Uri {
-        &self.head.uri
+        &self.parts.uri
     }
 
     #[inline]
     pub fn uri_mut(&mut self) -> &mut Uri {
-        &mut self.head.uri
+        &mut self.parts.uri
     }
 
     #[inline]
     pub fn version(&self) -> &Version {
-        &self.head.version
+        &self.parts.version
     }
 
     #[inline]
     pub fn version_mut(&mut self) -> &mut Version {
-        &mut self.head.version
+        &mut self.parts.version
     }
 
     #[inline]
     pub fn headers(&self) -> &HeaderMap {
-        &self.head.headers
+        &self.parts.headers
     }
 
     #[inline]
     pub fn into_parts(self) -> (Parts, Body) {
-        (self.head, self.body)
+        (self.parts, self.body)
     }
 
     #[inline]
     pub fn from_parts(parts: Parts, body: Body) -> Request {
-        Request {
-            head: parts,
-            body,
-            extensions: Extensions::new(),
-        }
+        Request { body, parts }
     }
 
     #[inline]
     pub fn headers_mut(&mut self) -> &mut HeaderMap {
-        &mut self.head.headers
+        &mut self.parts.headers
+    }
+
+    /// The extensions that hyper attached to the request. See [`Parts::hyper_extensions`].
+    #[inline]
+    pub fn hyper_extensions(&self) -> &http::Extensions {
+        &self.parts.hyper_extensions
+    }
+
+    #[inline]
+    pub fn hyper_extensions_mut(&mut self) -> &mut http::Extensions {
+        &mut self.parts.hyper_extensions
     }
 
     pub fn path<T>(&self) -> Result<Path<T>, PathError>
@@ -207,19 +220,19 @@ impl Request {
     }
 
     pub fn ext<T: 'static>(&self) -> Option<&T> {
-        self.extensions.get()
+        self.parts.extensions.get()
     }
 
     pub fn ext_mut<T: 'static>(&mut self) -> Option<&mut T> {
-        self.extensions.get_mut()
+        self.parts.extensions.get_mut()
     }
 
     pub fn insert_ext<T: 'static>(&mut self, val: T) -> Option<T> {
-        self.extensions.insert(val)
+        self.parts.extensions.insert(val)
     }
 
     pub fn remove_ext<T: 'static>(&mut self) -> Option<T> {
-        self.extensions.remove()
+        self.parts.extensions.remove()
     }
 }
 
@@ -228,14 +241,15 @@ impl From<http::Request<IncomingBody>> for Request {
         let (parts, body) = http_req.into_parts();
 
         Self {
-            head: Parts {
+            body: Body::new(body),
+            parts: Parts {
                 method: parts.method,
                 version: parts.version,
                 uri: parts.uri,
                 headers: parts.headers,
+                extensions: Extensions::new(),
+                hyper_extensions: parts.extensions,
             },
-            body: Body::new(body),
-            extensions: Extensions(None),
         }
     }
 }

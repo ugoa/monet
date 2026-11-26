@@ -10,6 +10,16 @@
   per-request type map whose values needn't be `Clone`, `Send` or `Sync`, such as an `Rc`.
   Extensions are for data that lives for one request; application state is passed to handlers as
   `&T` instead.
+- The extensions that hyper attaches to a request are kept beside monet's, in
+  `Parts::hyper_extensions`, and `req.hyper_extensions()` reads them. They hold values from hyper
+  and the `http` ecosystem, such as hyper's upgrade handle, which would otherwise be lost when the
+  request is converted. The name says where the values come from, so that the two maps aren't
+  confused.
+- A `Request` is its body and its `Parts`, and both extension maps live in `Parts`, as in
+  `http::request::Parts`. A middleware that splits a request with `into_parts` to replace its
+  body, and joins it again with `from_parts`, therefore keeps the path parameters, the matched
+  path and everything else in the extensions. Unlike `http`'s, monet's `Parts` isn't `Clone`,
+  because its extensions hold values that can't be cloned.
 - Path parameters are stored as key and value pairs. `req.path::<T>()` encodes them as a URL-encoded
   form and deserializes that with serde. For the route `/user/{id}/{name}` and the path
   `/user/23/david`, the pairs become `id=23&name=david` and then `T { id: 23, name: "david" }`.

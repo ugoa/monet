@@ -17,6 +17,8 @@ pub mod server;
 mod shutdown;
 pub mod state;
 pub mod types;
+#[cfg(feature = "ws")]
+pub mod websocket;
 mod worker;
 
 #[cfg(feature = "compio-rt")]

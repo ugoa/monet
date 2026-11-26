@@ -11,8 +11,9 @@
   The types are `#[non_exhaustive]`, so a new variant doesn't break an app's `match`.
 - Each error has `status()`, and its `Display` text is the body of the response that it converts
   into. An app can therefore build its own error format, such as JSON, without repeating monet's
-  mapping from errors to statuses. `monet::Error` wraps any of the five types and converts from
-  each with `?`, for handlers that read several kinds of input.
+  mapping from errors to statuses. `monet::Error` wraps any of the five types, and
+  `websocket::UpgradeError` with the `ws` feature, and converts from each with `?`, for handlers
+  that read several kinds of input. Its response is the wrapped error's own response.
 - `ErrorResponse` holds a finished response and converts from anything that implements
   `IntoResponse`. With `monet::response::Result<T>`, whose error defaults to `ErrorResponse`, one
   handler can use `?` on monet's errors, a `StatusCode` and the app's own errors. `ErrorResponse`

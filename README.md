@@ -210,13 +210,16 @@ work too, as long as every parameter has a type: `get(async |_req: Request| "ok"
 | Form body | `req.into_form::<T>().await` | `Form<T>` | `FormError` |
 | JSON body | `req.into_json::<T>().await` | `Json<T>` | `JsonError` |
 | Raw body | `req.into_bytes().await` | `Bytes` | `BytesError` |
+| WebSocket handshake | `req.into_websocket()` | `WebSocketUpgrade` | `websocket::UpgradeError` |
 
 Each method deserializes with `serde` and returns its own error type, so a `match` covers only
 the ways that method can fail. Each error has a `status()`, and its `Display` text is the message
 of the response that it converts into. `monet::Error` wraps any of them.
 
 A request also carries typed extensions for data that lives for one request, such as the
-authenticated user: `req.insert_ext(user)` and `req.ext::<User>()`.
+authenticated user: `req.insert_ext(user)` and `req.ext::<User>()`. Their values needn't be `Send`,
+so an `Rc` works. The extensions that hyper attached to the request, such as its upgrade handle,
+are kept separately in `req.hyper_extensions()`.
 
 ### Errors
 
@@ -243,6 +246,53 @@ async fn balance(req: Request) -> Result<String> {
   means a bug in the app, at `ERROR`.
 - **A panicking handler gets a 500**, and the panic is logged with the request's method and URI.
   The connection stays open for its next request.
+
+### WebSockets
+
+The `ws` feature adds WebSockets, on both runtimes. A handler checks the handshake with
+`req.into_websocket()`, and returns the `101 Switching Protocols` response from `on_upgrade`. Once
+that response is sent, the callback runs with the socket:
+
+```rust
+use monet::{
+    Request, Response,
+    response::Result,
+    websocket::{Message, WebSocket},
+};
+
+async fn echo(req: Request) -> Result<Response> {
+    Ok(req.into_websocket()?.on_upgrade(async |mut socket: WebSocket| {
+        while let Some(Ok(msg)) = socket.recv().await {
+            if let Message::Text(_) | Message::Binary(_) = msg {
+                let _ = socket.send(msg).await;
+            }
+        }
+    }))
+}
+```
+
+- **A request that isn't a handshake is rejected**, with a 405 for a method other than `GET`, a
+  400 for missing or wrong headers, and a 426 for a connection that can't be upgraded, such as
+  one using HTTP/1.0.
+- **The callback runs on the worker that served the request**, on the connection's own task, so it
+  needn't be `Send`. It can also borrow the worker's states, as a handler does:
+  `async |socket: WebSocket, rooms: &Rooms| { .. }`. Every parameter's type must be written out,
+  the socket's too.
+- **`allowed_origins([..])` rejects other websites with a 403.** Browsers let any page open a
+  WebSocket to any server, with the user's cookies, so a socket that relies on cookies should
+  check the `Origin` of the page.
+- **A message may be up to 2 MiB** by default, like a request body; `max_message_size(n)` changes
+  that. A larger message makes `recv()` return an error.
+- **`keepalive(interval)` pings the client** while the socket is being read, and ends the socket
+  if the client stops answering, as one that lost its network does.
+- **`protocols([..])` picks a subprotocol** from the ones the client offers, and
+  `socket.protocol()` tells the callback which one was chosen.
+- **An open socket is an open connection.** A graceful stop waits for it until the shutdown
+  timeout, and then drops it. A long-lived socket should wait for `socket.server_stopping()` and
+  `close()` itself, which finishes the closing handshake, as the `websocket-upgrade` example
+  shows.
+- **The socket is a `Stream` and a `Sink` of messages**, so `split()` gives a reader and a writer.
+  Pings are answered automatically.
 
 ## Status
 
