@@ -1,4 +1,4 @@
-use crate::{Middleware, Next, Request, ResponseFuture, state::States};
+use crate::{Middleware, Next, Request, ResponseFut, state::States};
 
 /// The largest body that `into_bytes`, `into_json` and `into_form` read, unless a [`BodyLimit`]
 /// sets another limit.
@@ -14,7 +14,7 @@ impl Middleware for BodyLimit {
         _states: &'a States,
         mut req: Request,
         next: Next<'a>,
-    ) -> ResponseFuture<'a> {
+    ) -> ResponseFut<'a> {
         req.insert_ext(*self);
         Box::pin(next.run(req))
     }

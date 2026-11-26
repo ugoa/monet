@@ -76,28 +76,12 @@ async fn post_of_user(req: Request) -> Result<String> {
     Ok(format!("user {user_id}, post #{post_id}"))
 }
 
-fn public() -> Router {
-    Router::new().at("/hello", get(hello))
-}
-
-fn posts() -> Router {
-    Router::new().at("/posts/{post_id}", get(post_of_user))
-}
-
 async fn list_users(_req: Request) -> &'static str {
     "all users"
 }
 
 async fn create_user(_req: Request) -> &'static str {
     "user created"
-}
-
-fn users() -> Router {
-    Router::new().at("/users", get(list_users))
-}
-
-fn admin() -> Router {
-    Router::new().at("/users", post(create_user))
 }
 
 #[derive(Deserialize)]
@@ -133,10 +117,13 @@ fn main() {
             )
             .at("/item", patch(update))
             .at("/anything", fallback(anything))
-            .nest("/public", public())
-            .nest("/users/{user_id}", posts())
-            .merge(users())
-            .merge(admin())
+            .nest("/public", Router::new().at("/hello", get(hello)))
+            .nest(
+                "/users/{user_id}",
+                Router::new().at("/posts/{post_id}", get(post_of_user)),
+            )
+            .merge(Router::new().at("/users", get(list_users)))
+            .merge(Router::new().at("/users", post(create_user)))
             .at("/files/{*path}", get(file))
             .nest(
                 "/api/{version}",

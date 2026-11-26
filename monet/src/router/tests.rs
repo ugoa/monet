@@ -98,11 +98,11 @@ mod states {
     use http_body_util::{BodyExt, Full};
 
     use crate::{
-        CatchPanic, Middleware, Next, Request, Response, Router, States,
+        Middleware, Next, Request, Response, Router, States,
         body::Body,
         get,
         request::{Extensions, Parts},
-        response::ResponseFuture,
+        response::ResponseFut,
         state::StateMetadata,
     };
 
@@ -141,7 +141,7 @@ mod states {
             states: &'a States,
             req: Request,
             next: Next<'a>,
-        ) -> ResponseFuture<'a> {
+        ) -> ResponseFut<'a> {
             Box::pin(async move {
                 let audit = states.expect::<Audit>();
                 audit.0.set(audit.0.get() + 10);
@@ -210,8 +210,7 @@ mod states {
             .nest("/auth", auth_router())
             .wrap(count_visits)
             .wrap(tag)
-            .wrap(AuditMw)
-            .wrap(CatchPanic);
+            .wrap(AuditMw);
         let states = all_states();
         router.validate(&states).expect("all states are there");
 
@@ -335,14 +334,13 @@ mod states {
         });
     }
 
-    macro_rules! sixteen_states {
+    macro_rules! numbered_states {
         ($($name:ident),+) => { $(struct $name(u32);)+ };
     }
-    sixteen_states!(
-        P1, P2, P3, P4, P5, P6, P7, P8, P9, P10, P11, P12, P13, P14, P15, P16
-    );
+    #[rustfmt::skip]
+    numbered_states!(P1, P2, P3, P4, P5, P6, P7, P8, P9, P10, P11, P12, P13, P14, P15, P16, P17, P18, P19, P20, P21, P22, P23);
 
-    fn all_sixteen() -> States {
+    fn numbered_states() -> States {
         States::new()
             .add(P1(1))
             .add(P2(2))
@@ -360,10 +358,17 @@ mod states {
             .add(P14(14))
             .add(P15(15))
             .add(P16(16))
+            .add(P17(17))
+            .add(P18(18))
+            .add(P19(19))
+            .add(P20(20))
+            .add(P21(21))
+            .add(P22(22))
+            .add(P23(23))
     }
 
     #[allow(clippy::too_many_arguments)]
-    async fn sum_of_sixteen(
+    async fn sum_of_all(
         _req: Request,
         p1: &P1,
         p2: &P2,
@@ -381,6 +386,13 @@ mod states {
         p14: &P14,
         p15: &P15,
         p16: &P16,
+        p17: &P17,
+        p18: &P18,
+        p19: &P19,
+        p20: &P20,
+        p21: &P21,
+        p22: &P22,
+        p23: &P23,
     ) -> String {
         let sum = p1.0
             + p2.0
@@ -397,14 +409,28 @@ mod states {
             + p13.0
             + p14.0
             + p15.0
-            + p16.0;
+            + p16.0
+            + p17.0
+            + p18.0
+            + p19.0
+            + p20.0
+            + p21.0
+            + p22.0
+            + p23.0;
         sum.to_string()
     }
 
     #[allow(clippy::too_many_arguments)]
-    async fn product_of_sixteen_sums(
+    async fn sum_of_all_backwards(
         req: Request,
         next: Next<'_>,
+        p23: &P23,
+        p22: &P22,
+        p21: &P21,
+        p20: &P20,
+        p19: &P19,
+        p18: &P18,
+        p17: &P17,
         p16: &P16,
         p15: &P15,
         p14: &P14,
@@ -437,7 +463,14 @@ mod states {
             + p13.0
             + p14.0
             + p15.0
-            + p16.0;
+            + p16.0
+            + p17.0
+            + p18.0
+            + p19.0
+            + p20.0
+            + p21.0
+            + p22.0
+            + p23.0;
         let mut resp = next.run(req).await;
         resp.headers_mut()
             .insert("x-sum", HeaderValue::from_str(&sum.to_string()).unwrap());
@@ -445,27 +478,27 @@ mod states {
     }
 
     #[test]
-    fn a_handler_and_a_middleware_can_take_sixteen_states() {
+    fn a_handler_and_a_middleware_can_take_23_states() {
         let router = Router::new()
-            .at("/sum", get(sum_of_sixteen))
-            .wrap(product_of_sixteen_sums);
-        let states = all_sixteen();
+            .at("/sum", get(sum_of_all))
+            .wrap(sum_of_all_backwards);
+        let states = numbered_states();
         router.validate(&states).unwrap();
 
         crate::runtime::block_on(async {
             let resp = router.dispatch(&states, request("/sum")).await;
-            assert_eq!(resp.headers().get("x-sum").unwrap(), "136");
+            assert_eq!(resp.headers().get("x-sum").unwrap(), "276");
             let body = resp.into_body().collect().await.unwrap().to_bytes();
-            assert_eq!(body, "136".as_bytes());
+            assert_eq!(body, "276".as_bytes());
         });
     }
 
     #[test]
-    fn all_sixteen_missing_states_are_reported() {
-        let router = Router::new().at("/sum", get(sum_of_sixteen));
+    fn all_23_missing_states_are_reported() {
+        let router = Router::new().at("/sum", get(sum_of_all));
         let message = router.validate(&States::new()).unwrap_err();
 
-        for n in 1..=16 {
+        for n in 1..=23 {
             assert!(
                 message.contains(&format!("P{n}`")),
                 "P{n} is missing from:\n{message}"

@@ -2,12 +2,12 @@ use std::{any::type_name, marker::PhantomData};
 
 use crate::{
     request::Request,
-    response::{IntoResponse, ResponseFuture},
+    response::{IntoResponse, ResponseFut},
     state::{StateMetadata, States},
 };
 
 pub trait Handler: 'static {
-    fn call<'a>(&'a self, states: &'a States, req: Request) -> ResponseFuture<'a>;
+    fn call<'a>(&'a self, states: &'a States, req: Request) -> ResponseFut<'a>;
 
     fn need(&self, _out: &mut Vec<StateMetadata>) {}
 
@@ -34,9 +34,8 @@ pub struct WithStates<T>(PhantomData<fn() -> T>);
     message = "`{Self}` can't be used as a handler",
     label = "not a handler",
     note = "a handler is an `async fn` whose first parameter is the `Request`, followed by up to \
-            16 states, each as `&State`, in any order; or a type that implements `Handler`",
-    note = "for example `(Request)`, `(Request, &Auth)`, `(Request, &Config, &Auth)`",
-    note = "a state is a plain `&T`: `&Request` is not a request, and `&mut T` is not allowed"
+            23 states, each as `&State`, in any order; or a type that implements `Handler`",
+    note = "for example `(Request)`, `(Request, &Auth)`, `(Request, &Config, &Auth)`"
 )]
 pub trait IntoHandler<M>: 'static {
     type Handler: Handler;
@@ -60,7 +59,7 @@ where
     F: 'static + AsyncFn(Request) -> Resp,
     Resp: IntoResponse,
 {
-    fn call<'a>(&'a self, _states: &'a States, req: Request) -> ResponseFuture<'a> {
+    fn call<'a>(&'a self, _states: &'a States, req: Request) -> ResponseFut<'a> {
         Box::pin(async move { (self.0)(req).await.into_response() })
     }
 
@@ -84,7 +83,7 @@ where
 #[doc(hidden)]
 pub struct WithStatesFn<F, T>(F, PhantomData<fn() -> T>);
 
-macro_rules! state_forms {
+macro_rules! impl_handler {
     ($($s:ident),+) => {
         impl<F, Resp, $($s),+> Handler for WithStatesFn<F, ($($s,)+)>
         where
@@ -92,7 +91,7 @@ macro_rules! state_forms {
             Resp: IntoResponse,
             $($s: 'static,)+
         {
-            fn call<'a>(&'a self, states: &'a States, req: Request) -> ResponseFuture<'a> {
+            fn call<'a>(&'a self, states: &'a States, req: Request) -> ResponseFut<'a> {
                 Box::pin(async move {
                     (self.0)(req, $(states.expect::<$s>()),+).await.into_response()
                 })
@@ -122,23 +121,4 @@ macro_rules! state_forms {
     };
 }
 
-state_forms!(S1);
-state_forms!(S1, S2);
-state_forms!(S1, S2, S3);
-state_forms!(S1, S2, S3, S4);
-state_forms!(S1, S2, S3, S4, S5);
-state_forms!(S1, S2, S3, S4, S5, S6);
-state_forms!(S1, S2, S3, S4, S5, S6, S7);
-state_forms!(S1, S2, S3, S4, S5, S6, S7, S8);
-state_forms!(S1, S2, S3, S4, S5, S6, S7, S8, S9);
-state_forms!(S1, S2, S3, S4, S5, S6, S7, S8, S9, S10);
-state_forms!(S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11);
-state_forms!(S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12);
-state_forms!(S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12, S13);
-state_forms!(S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12, S13, S14);
-state_forms!(
-    S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12, S13, S14, S15
-);
-state_forms!(
-    S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12, S13, S14, S15, S16
-);
+all_states!(impl_handler);

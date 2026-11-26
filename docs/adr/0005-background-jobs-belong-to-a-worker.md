@@ -14,7 +14,7 @@ clone of it, and nothing waits for it when the server stops.
   to every worker after its factory returns. `Worker` has no public constructor, isn't `Clone` and
   holds an `Rc`, so it can't leave its worker. Spawning in the factory or off a worker thread is
   therefore impossible by construction.
-- A job is a future, an async closure without arguments, or an async closure that borrows up to 16
+- A job is a future, an async closure without arguments, or an async closure that borrows up to 23
   of the worker's states (see ADR 7).
 - `Worker` owns the worker's job queue: the queued jobs, the loop's waker and the worker's state
   types. `spawn` checks the job's states when it is called, so that a missing state panics in the

@@ -19,8 +19,8 @@ use std::cell::{Cell, RefCell};
 
 use http::{HeaderValue, StatusCode};
 use monet::{
-    CatchPanic, IntoResponse, Middleware, Next, Request, Response, ResponseFuture, Router, States,
-    get, state::StateMetadata,
+    IntoResponse, Middleware, Next, Request, Response, ResponseFut, Router, States, get,
+    state::StateMetadata,
 };
 
 async fn log(req: Request, next: Next<'_>) -> Response {
@@ -47,14 +47,6 @@ async fn outer(req: Request, next: Next<'_>) -> Response {
     resp.headers_mut()
         .insert("x-wrapped-by", HeaderValue::from_static("outer"));
     resp
-}
-
-fn order() -> Router {
-    Router::new()
-        .at("/order", get(handler))
-        .wrap(inner)
-        .wrap(outer)
-        .at("/order/skipped", get(handler))
 }
 
 #[derive(Default)]
@@ -84,7 +76,7 @@ impl Middleware for RequireToken {
         states: &'a States,
         req: Request,
         next: Next<'a>,
-    ) -> ResponseFuture<'a> {
+    ) -> ResponseFut<'a> {
         Box::pin(async move {
             let tokens = states.expect::<Tokens>();
             let token = req.headers().get("token").and_then(|v| v.to_str().ok());
@@ -108,29 +100,29 @@ async fn stats(_req: Request, hits: &Hits, log: &AuditLog) -> String {
     format!("{} hit(s)\n{:#?}", hits.0.get(), log.0.borrow())
 }
 
-fn private_router() -> Router {
-    Router::new()
-        .at("/private", get(private))
-        .at("/private/stats", get(stats))
-        .wrap(audit)
-        .wrap(count)
-        .wrap(RequireToken)
-}
-
 async fn panics(_req: Request) -> String {
     panic!("boom")
 }
 
-fn panic_router() -> Router {
-    Router::new().at("/panic", get(panics)).wrap(CatchPanic)
-}
-
 fn main() {
     monet::Server::new(|| {
+        let order = Router::new()
+            .at("/order", get(handler))
+            .wrap(inner)
+            .wrap(outer)
+            .at("/order/skipped", get(handler));
+
+        let secured = Router::new()
+            .at("/private", get(private))
+            .at("/private/stats", get(stats))
+            .wrap(audit)
+            .wrap(count)
+            .wrap(RequireToken);
+
         let router = Router::new()
-            .merge(order())
-            .merge(private_router())
-            .merge(panic_router())
+            .merge(order)
+            .merge(secured)
+            .at("/panic", get(panics))
             .wrap(log);
 
         let states = States::new()

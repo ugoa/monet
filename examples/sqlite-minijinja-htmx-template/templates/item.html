@@ -1,0 +1,7 @@
+<li{% if todo.done %} class="done"{% endif %}>
+  <input type="checkbox" aria-label="Done"{% if todo.done %} checked{% endif %}
+         hx-post="/todos/{{ todo.id }}/toggle">
+  <span>{{ todo.title }}</span>
+  <button hx-get="/todos/{{ todo.id }}/edit" hx-target="closest li">Edit</button>
+  <button hx-delete="/todos/{{ todo.id }}" aria-label="Delete">&times;</button>
+</li>

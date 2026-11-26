@@ -1,11 +1,10 @@
 pub mod body_limit;
-pub mod catch_panic;
 
 use std::{any::type_name, marker::PhantomData};
 
 use crate::{
     request::Request,
-    response::{IntoResponse, ResponseFuture},
+    response::{IntoResponse, ResponseFut},
     router::Next,
     state::{StateMetadata, States},
 };
@@ -17,7 +16,7 @@ pub trait Middleware: 'static {
         states: &'a States,
         request: Request,
         next: Next<'a>,
-    ) -> ResponseFuture<'a>;
+    ) -> ResponseFut<'a>;
 
     fn need(&self, _out: &mut Vec<StateMetadata>) {}
 
@@ -44,7 +43,7 @@ pub struct WithStates<T>(PhantomData<fn() -> T>);
     message = "`{Self}` can't be used as a middleware",
     label = "not a middleware",
     note = "a middleware is an `async fn` whose parameters are the `Request`, the `Next<'_>`, and \
-            then up to 16 states, each as `&State`, in any order; or a type that implements \
+            then up to 23 states, each as `&State`, in any order; or a type that implements \
             `Middleware`",
     note = "the request comes first and `next` second: \
             `async fn(req: Request, next: Next<'_>, auth: &Auth)`"
@@ -76,7 +75,7 @@ where
         _states: &'a States,
         req: Request,
         next: Next<'a>,
-    ) -> ResponseFuture<'a> {
+    ) -> ResponseFut<'a> {
         Box::pin(async move { (self.0)(req, next).await.into_response() })
     }
 
@@ -100,7 +99,7 @@ where
 #[doc(hidden)]
 pub struct WithStatesFn<F, T>(F, PhantomData<fn() -> T>);
 
-macro_rules! state_forms {
+macro_rules! impl_middleware {
     ($($s:ident),+) => {
         impl<F, Resp, $($s),+> Middleware for WithStatesFn<F, ($($s,)+)>
         where
@@ -113,7 +112,7 @@ macro_rules! state_forms {
                 states: &'a States,
                 req: Request,
                 next: Next<'a>,
-            ) -> ResponseFuture<'a> {
+            ) -> ResponseFut<'a> {
                 Box::pin(async move {
                     (self.0)(req, next, $(states.expect::<$s>()),+).await.into_response()
                 })
@@ -143,23 +142,4 @@ macro_rules! state_forms {
     };
 }
 
-state_forms!(S1);
-state_forms!(S1, S2);
-state_forms!(S1, S2, S3);
-state_forms!(S1, S2, S3, S4);
-state_forms!(S1, S2, S3, S4, S5);
-state_forms!(S1, S2, S3, S4, S5, S6);
-state_forms!(S1, S2, S3, S4, S5, S6, S7);
-state_forms!(S1, S2, S3, S4, S5, S6, S7, S8);
-state_forms!(S1, S2, S3, S4, S5, S6, S7, S8, S9);
-state_forms!(S1, S2, S3, S4, S5, S6, S7, S8, S9, S10);
-state_forms!(S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11);
-state_forms!(S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12);
-state_forms!(S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12, S13);
-state_forms!(S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12, S13, S14);
-state_forms!(
-    S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12, S13, S14, S15
-);
-state_forms!(
-    S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12, S13, S14, S15, S16
-);
+all_states!(impl_middleware);
