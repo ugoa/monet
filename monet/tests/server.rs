@@ -91,6 +91,24 @@ mod accepting {
     }
 
     #[test]
+    fn a_request_knows_the_address_of_its_client() {
+        async fn peer(req: Request) -> String {
+            format!("{:?}", req.peer_addr())
+        }
+        thread::spawn(|| {
+            Server::new(|| Router::new().at("/", get(peer)))
+                .bind(("127.0.0.1", 39620))
+                .workers(1)
+                .disable_signals()
+                .run()
+        });
+
+        let stream = connect(39620);
+        let local = stream.local_addr().unwrap();
+        assert_eq!(get_and_close(stream), format!("{:?}", Some(local)));
+    }
+
+    #[test]
     fn a_panicking_handler_gets_a_500_and_the_connection_keeps_serving() {
         async fn panics(_req: Request) -> &'static str {
             panic!("a bug in the handler")

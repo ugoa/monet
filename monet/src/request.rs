@@ -2,6 +2,7 @@ use std::{
     any::{Any, TypeId},
     collections::HashMap,
     hash::{BuildHasherDefault, Hasher},
+    net::SocketAddr,
     rc::Rc,
 };
 
@@ -36,6 +37,12 @@ pub struct Parts {
     /// The extensions that hyper attached to the request, such as its upgrade handle. Values here
     /// are `Clone + Send + Sync`; monet's own [`Extensions`] take any value.
     pub hyper_extensions: http::Extensions,
+
+    /// The address of the client's end of the connection, or `None` for a request that the
+    /// server didn't receive, such as one built in a test. Behind a reverse proxy, this is the
+    /// proxy's address; the client's own is usually in a header that the proxy sets, such as
+    /// `X-Forwarded-For`.
+    pub peer_addr: Option<SocketAddr>,
 }
 
 pub struct Request {
@@ -103,6 +110,12 @@ impl Request {
     #[inline]
     pub fn hyper_extensions_mut(&mut self) -> &mut http::Extensions {
         &mut self.parts.hyper_extensions
+    }
+
+    /// The address of the client's end of the connection. See [`Parts::peer_addr`].
+    #[inline]
+    pub fn peer_addr(&self) -> Option<SocketAddr> {
+        self.parts.peer_addr
     }
 
     pub fn path<T>(&self) -> Result<Path<T>, PathError>
@@ -249,6 +262,7 @@ impl From<http::Request<IncomingBody>> for Request {
                 headers: parts.headers,
                 extensions: Extensions::new(),
                 hyper_extensions: parts.extensions,
+                peer_addr: None,
             },
         }
     }

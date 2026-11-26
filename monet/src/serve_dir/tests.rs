@@ -37,6 +37,7 @@ impl<H: Handler> Oneshot for H {
                 headers: parts.headers,
                 extensions: Default::default(),
                 hyper_extensions: parts.extensions,
+                peer_addr: None,
             },
         };
         Ok(self.call(&States::new(), req).await)
@@ -1889,6 +1890,7 @@ mod mounted {
                 headers: parts.headers,
                 extensions: Default::default(),
                 hyper_extensions: parts.extensions,
+                peer_addr: None,
             },
         };
         router.dispatch(states, req).await

@@ -98,3 +98,38 @@ impl<T> std::ops::DerefMut for Path<T> {
         &mut self.0
     }
 }
+
+/// A response that sends the client to another URI, in its `Location` header.
+#[derive(Debug, Clone)]
+#[must_use]
+pub struct Redirect {
+    pub(crate) status: http::StatusCode,
+    pub(crate) location: String,
+}
+
+impl Redirect {
+    /// `303 See Other`: the client fetches `uri` with `GET`. This is the usual answer to a form
+    /// that was posted, so that reloading the page doesn't post the form again.
+    pub fn to(uri: impl Into<String>) -> Self {
+        Self::new(http::StatusCode::SEE_OTHER, uri)
+    }
+
+    /// `307 Temporary Redirect`: the client repeats the request at `uri`, with the same method
+    /// and body.
+    pub fn temporary(uri: impl Into<String>) -> Self {
+        Self::new(http::StatusCode::TEMPORARY_REDIRECT, uri)
+    }
+
+    /// `308 Permanent Redirect`: like [`temporary`](Self::temporary), and clients may remember
+    /// it.
+    pub fn permanent(uri: impl Into<String>) -> Self {
+        Self::new(http::StatusCode::PERMANENT_REDIRECT, uri)
+    }
+
+    fn new(status: http::StatusCode, uri: impl Into<String>) -> Self {
+        Self {
+            status,
+            location: uri.into(),
+        }
+    }
+}

@@ -185,8 +185,14 @@ started through `monet::rt`, such as `tokio::spawn`, are not part of a graceful 
 
 A handler is an `async fn` whose first argument is the `Request`, followed by 0 to 23 states as
 `&T` in any order. It returns any type that implements `IntoResponse`, such as `&'static str`,
-`String`, `StatusCode`, `(StatusCode, T)`, `Json<T>`, `Html<T>` or `Result<T, E>`. Async closures
+`String`, `StatusCode`, `Json<T>`, `Html<T>`, `Redirect` or `Result<T, E>`. Async closures
 work too, as long as every parameter has a type: `get(async |_req: Request| "ok")`.
+
+A status, headers, or both can go in front of any response in a tuple: `(StatusCode, T)`,
+`(headers, T)` or `(StatusCode, headers, T)`. The headers are a `HeaderMap` or an array of pairs,
+such as `[(header::CACHE_CONTROL, "no-store")]`, and they replace the body's headers of the same
+name. `Redirect::to(uri)` answers with a `303 See Other`, the usual reply to a posted form, and
+`Redirect::temporary` and `Redirect::permanent` with a `307` and a `308`.
 
 ### States
 
@@ -220,6 +226,10 @@ A request also carries typed extensions for data that lives for one request, suc
 authenticated user: `req.insert_ext(user)` and `req.ext::<User>()`. Their values needn't be `Send`,
 so an `Rc` works. The extensions that hyper attached to the request, such as its upgrade handle,
 are kept separately in `req.hyper_extensions()`.
+
+`req.peer_addr()` is the address of the client's end of the connection. Behind a reverse proxy it
+is the proxy's address, and the client's own is usually in a header that the proxy sets, such as
+`X-Forwarded-For`.
 
 ### Errors
 

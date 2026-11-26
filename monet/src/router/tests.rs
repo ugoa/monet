@@ -168,6 +168,7 @@ mod states {
                 headers: HeaderMap::new(),
                 extensions: Extensions::default(),
                 hyper_extensions: Default::default(),
+                peer_addr: None,
             },
         }
     }
@@ -544,6 +545,7 @@ mod path_errors {
                 headers: HeaderMap::new(),
                 extensions: Extensions::default(),
                 hyper_extensions: Default::default(),
+                peer_addr: None,
             },
         }
     }
@@ -617,6 +619,7 @@ mod fallbacks {
                 headers: HeaderMap::new(),
                 extensions: Extensions::default(),
                 hyper_extensions: Default::default(),
+                peer_addr: None,
             },
         }
     }
@@ -873,6 +876,7 @@ mod rejections {
                 headers,
                 extensions: Extensions::default(),
                 hyper_extensions: Default::default(),
+                peer_addr: None,
             },
         }
     }

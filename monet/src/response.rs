@@ -1,10 +1,18 @@
-use std::{borrow::Cow, pin::Pin};
+use std::{borrow::Cow, fmt::Display, pin::Pin};
 
 use bytes::{BufMut, Bytes, BytesMut};
-use http::{HeaderMap, HeaderValue, Response as HttpResponse, StatusCode, header::CONTENT_TYPE};
+use http::{
+    HeaderMap, HeaderName, HeaderValue, Response as HttpResponse, StatusCode,
+    header::{CONTENT_TYPE, LOCATION},
+};
 use serde::Serialize;
 
-use crate::{BoxError, Form, Json, body::Body, types::Html};
+use crate::{
+    BoxError, Form, Json,
+    body::Body,
+    error::reject,
+    types::{Html, Redirect},
+};
 
 pub type Response<T = Body> = HttpResponse<T>;
 
@@ -60,7 +68,8 @@ impl IntoResponse for Box<str> {
     }
 }
 
-impl IntoResponse for (StatusCode, String) {
+/// `(status, body)` answers with `body`'s response, under another status.
+impl<R: IntoResponse> IntoResponse for (StatusCode, R) {
     fn into_response(self) -> Response {
         let mut resp = self.1.into_response();
         *resp.status_mut() = self.0;
@@ -68,10 +77,67 @@ impl IntoResponse for (StatusCode, String) {
     }
 }
 
-impl IntoResponse for (StatusCode, &'static str) {
+/// Headers that a handler adds to its response, in a tuple: `(headers, body)` or
+/// `(status, headers, body)`. They replace the body's headers of the same name, such as its
+/// `Content-Type`; a name that appears more than once, such as `Set-Cookie`, keeps every value.
+pub trait IntoHeaders {
+    /// The headers, or why one of them isn't a valid header.
+    fn into_headers(self) -> Result<HeaderMap, String>;
+}
+
+impl IntoHeaders for HeaderMap {
+    fn into_headers(self) -> Result<HeaderMap, String> {
+        Ok(self)
+    }
+}
+
+/// Pairs of a name and a value, such as `[(header::CACHE_CONTROL, "no-store")]`. A name or a
+/// value that isn't valid makes the response a `500`.
+impl<K, V, const N: usize> IntoHeaders for [(K, V); N]
+where
+    K: TryInto<HeaderName>,
+    K::Error: Display,
+    V: TryInto<HeaderValue>,
+    V::Error: Display,
+{
+    fn into_headers(self) -> Result<HeaderMap, String> {
+        let mut headers = HeaderMap::with_capacity(N);
+        for (name, value) in self {
+            let name = name
+                .try_into()
+                .map_err(|e| format!("invalid response header name: {e}"))?;
+            let value = value
+                .try_into()
+                .map_err(|e| format!("invalid value for the response header `{name}`: {e}"))?;
+            headers.append(name, value);
+        }
+        Ok(headers)
+    }
+}
+
+/// Adds `headers` to `resp`, replacing its values for the same names.
+fn with_headers(mut resp: Response, headers: impl IntoHeaders) -> Response {
+    match headers.into_headers() {
+        Ok(headers) => {
+            resp.headers_mut().extend(headers);
+            resp
+        }
+        Err(e) => reject(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+}
+
+impl<H: IntoHeaders, R: IntoResponse> IntoResponse for (H, R) {
     fn into_response(self) -> Response {
-        let mut resp = self.1.into_response();
-        *resp.status_mut() = self.0;
+        with_headers(self.1.into_response(), self.0)
+    }
+}
+
+impl<H: IntoHeaders, R: IntoResponse> IntoResponse for (StatusCode, H, R) {
+    fn into_response(self) -> Response {
+        let mut resp = with_headers(self.2.into_response(), self.1);
+        if !resp.status().is_server_error() {
+            *resp.status_mut() = self.0;
+        }
         resp
     }
 }
@@ -262,5 +328,88 @@ where
             HeaderValue::from_static(mime::TEXT_HTML_UTF_8.as_ref()),
         );
         resp
+    }
+}
+
+impl IntoResponse for Redirect {
+    fn into_response(self) -> Response {
+        match HeaderValue::try_from(self.location) {
+            Ok(location) => {
+                let mut resp = self.status.into_response();
+                resp.headers_mut().insert(LOCATION, location);
+                resp
+            }
+            Err(e) => reject(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("invalid redirect location: {e}"),
+            ),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use http::{StatusCode, header};
+    use serde::Serialize;
+
+    use super::*;
+
+    #[derive(Serialize)]
+    struct Created {
+        id: u32,
+    }
+
+    #[test]
+    fn a_status_tuple_keeps_the_headers_of_any_body() {
+        let resp = (StatusCode::CREATED, Json(Created { id: 7 })).into_response();
+        assert_eq!(resp.status(), StatusCode::CREATED);
+        assert_eq!(resp.headers()[CONTENT_TYPE], "application/json");
+    }
+
+    #[test]
+    fn header_tuples_replace_the_bodys_headers_and_keep_repeated_ones() {
+        let resp = ([(header::CONTENT_TYPE, "text/css")], "body {}").into_response();
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(resp.headers()[CONTENT_TYPE], "text/css");
+
+        let resp = (
+            StatusCode::ACCEPTED,
+            [("set-cookie", "a=1"), ("set-cookie", "b=2")],
+            Html("<p>hi</p>"),
+        )
+            .into_response();
+        assert_eq!(resp.status(), StatusCode::ACCEPTED);
+        let cookies: Vec<_> = resp.headers().get_all(header::SET_COOKIE).iter().collect();
+        assert_eq!(cookies, ["a=1", "b=2"]);
+        assert_eq!(resp.headers()[CONTENT_TYPE], "text/html; charset=utf-8");
+
+        let mut map = HeaderMap::new();
+        map.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        let resp = (map, "fresh").into_response();
+        assert_eq!(resp.headers()[header::CACHE_CONTROL], "no-store");
+        assert_eq!(resp.headers()[CONTENT_TYPE], "text/plain; charset=utf-8");
+    }
+
+    #[test]
+    fn an_invalid_header_is_a_server_error_even_with_another_status() {
+        let resp = (StatusCode::CREATED, [("bad name", "x")], "body").into_response();
+        assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let resp = ([("x-ok", "bad\nvalue")], "body").into_response();
+        assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    }
+
+    #[test]
+    fn redirects_set_their_status_and_location() {
+        for (redirect, status) in [
+            (Redirect::to("/done"), StatusCode::SEE_OTHER),
+            (Redirect::temporary("/done"), StatusCode::TEMPORARY_REDIRECT),
+            (Redirect::permanent("/done"), StatusCode::PERMANENT_REDIRECT),
+        ] {
+            let resp = redirect.into_response();
+            assert_eq!(resp.status(), status);
+            assert_eq!(resp.headers()[LOCATION], "/done");
+        }
+        let resp = Redirect::to("/bad\nlocation").into_response();
+        assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
     }
 }

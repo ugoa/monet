@@ -13,13 +13,19 @@
 //! curl -i 0.0.0.0:9527/form
 //! curl -i 0.0.0.0:9527/bytes
 //! curl -i 0.0.0.0:9527/headers
+//! curl -i 0.0.0.0:9527/headers-and-body
+//! curl -i 0.0.0.0:9527/created
+//! curl -i 0.0.0.0:9527/redirect
 //! curl -i 0.0.0.0:9527/empty
 //! curl -i 0.0.0.0:9527/builder
 //! ```
 
 use bytes::Bytes;
-use http::{HeaderMap, HeaderValue, StatusCode};
-use monet::{Form, Json, Request, Router, get, types::Html};
+use http::{HeaderMap, HeaderValue, StatusCode, header};
+use monet::{
+    Form, IntoResponse, Json, Request, Router, get,
+    types::{Html, Redirect},
+};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -36,7 +42,7 @@ async fn status(_req: Request) -> StatusCode {
 }
 
 async fn status_and_body(_req: Request) -> (StatusCode, &'static str) {
-    (StatusCode::CREATED, "created")
+    (StatusCode::IM_A_TEAPOT, "short and stout")
 }
 
 async fn html(_req: Request) -> Html<&'static str> {
@@ -67,6 +73,28 @@ async fn headers(_req: Request) -> HeaderMap {
     headers
 }
 
+/// Headers in front of any body replace the body's own, here its `Content-Type`.
+async fn headers_and_body(_req: Request) -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "text/css"), (header::CACHE_CONTROL, "max-age=60")],
+        "h1 { color: teal; }",
+    )
+}
+
+/// A status, headers and a body together: the usual answer to a request that created something.
+async fn created(_req: Request) -> impl IntoResponse {
+    (
+        StatusCode::CREATED,
+        [(header::LOCATION, "/json")],
+        Json(json!({ "id": 1 })),
+    )
+}
+
+/// `303 See Other`, the usual answer to a posted form.
+async fn redirect(_req: Request) -> Redirect {
+    Redirect::to("/html")
+}
+
 async fn empty(_req: Request) {}
 
 async fn builder(_req: Request) -> http::Response<String> {
@@ -89,6 +117,9 @@ fn main() {
             .at("/form", get(form))
             .at("/bytes", get(bytes))
             .at("/headers", get(headers))
+            .at("/headers-and-body", get(headers_and_body))
+            .at("/created", get(created))
+            .at("/redirect", get(redirect))
             .at("/empty", get(empty))
             .at("/builder", get(builder))
     })

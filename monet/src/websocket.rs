@@ -626,6 +626,7 @@ mod tests {
             headers: map,
             extensions: Default::default(),
             hyper_extensions: Default::default(),
+            peer_addr: None,
         };
         Request::from_parts(parts, Body::empty())
     }
