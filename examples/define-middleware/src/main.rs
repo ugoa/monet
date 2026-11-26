@@ -49,14 +49,6 @@ async fn outer(req: Request, next: Next<'_>) -> Response {
     resp
 }
 
-fn order() -> Router {
-    Router::new()
-        .at("/order", get(handler))
-        .wrap(inner)
-        .wrap(outer)
-        .at("/order/skipped", get(handler))
-}
-
 #[derive(Default)]
 struct Hits(Cell<u64>);
 
@@ -108,29 +100,31 @@ async fn stats(_req: Request, hits: &Hits, log: &AuditLog) -> String {
     format!("{} hit(s)\n{:#?}", hits.0.get(), log.0.borrow())
 }
 
-fn private_router() -> Router {
-    Router::new()
-        .at("/private", get(private))
-        .at("/private/stats", get(stats))
-        .wrap(audit)
-        .wrap(count)
-        .wrap(RequireToken)
-}
-
 async fn panics(_req: Request) -> String {
     panic!("boom")
 }
 
-fn panic_router() -> Router {
-    Router::new().at("/panic", get(panics)).wrap(CatchPanic)
-}
-
 fn main() {
     monet::Server::new(|| {
+        let order = Router::new()
+            .at("/order", get(handler))
+            .wrap(inner)
+            .wrap(outer)
+            .at("/order/skipped", get(handler));
+
+        let secured = Router::new()
+            .at("/private", get(private))
+            .at("/private/stats", get(stats))
+            .wrap(audit)
+            .wrap(count)
+            .wrap(RequireToken);
+
+        let panic = Router::new().at("/panic", get(panics)).wrap(CatchPanic);
+
         let router = Router::new()
-            .merge(order())
-            .merge(private_router())
-            .merge(panic_router())
+            .merge(order)
+            .merge(secured)
+            .merge(panic)
             .wrap(log);
 
         let states = States::new()
