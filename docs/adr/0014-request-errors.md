@@ -1,4 +1,4 @@
-# 15. Request errors
+# 14. Request errors
 
 - Status: Accepted
 - Date: 2026-11-24
@@ -11,9 +11,16 @@
   The types are `#[non_exhaustive]`, so a new variant doesn't break an app's `match`.
 - Each error has `status()`, and its `Display` text is the body of the response that it converts
   into. An app can therefore build its own error format, such as JSON, without repeating monet's
-  mapping from errors to statuses. `monet::Error` wraps any of the five types, and
-  `websocket::UpgradeError` with the `ws` feature, and converts from each with `?`, for handlers
-  that read several kinds of input. Its response is the wrapped error's own response.
+  mapping from errors to statuses. Every request error implements the sealed `Rejection` trait,
+  which names "any of monet's request errors" in a bound, so one `impl<E: Rejection> From<E>`
+  converts all of them into the app's error with `?`. A trait needs no enum with a variant for
+  each error type, and covers the error types behind features, and any that are added later.
+- `?` can also turn a request error into a general error, such as `anyhow::Error` or
+  `Box<dyn Error>`, through their blanket `From` impls. The error's type, and so its status, is
+  then hidden, and a catch-all app error would answer a client's mistake with a 500.
+  `find_rejection(&dyn Error)` walks the error and its `source()` chain, downcasts each one to
+  monet's error types, and returns the first match's own response. It finds the error even behind
+  context that the app added, and returns `None` for an error that monet didn't produce.
 - `ErrorResponse` holds a finished response and converts from anything that implements
   `IntoResponse`. With `monet::response::Result<T>`, whose error defaults to `ErrorResponse`, one
   handler can use `?` on monet's errors, a `StatusCode` and the app's own errors. `ErrorResponse`

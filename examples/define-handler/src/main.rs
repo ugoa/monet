@@ -2,16 +2,16 @@
 //! that implements `Handler` by hand.
 //!
 //! Run it with `cargo run -p define-handler`, then try these in another terminal. It listens on
-//! `0.0.0.0:9527`.
+//! `127.0.0.1:9527`.
 //!
 //! ```sh
-//! curl 0.0.0.0:9527/
-//! curl 0.0.0.0:9527/fn
-//! curl 0.0.0.0:9527/fn-with-state
-//! curl 0.0.0.0:9527/fn-with-states
-//! curl 0.0.0.0:9527/closure
-//! curl 0.0.0.0:9527/closure-with-state
-//! curl 0.0.0.0:9527/custom
+//! curl 127.0.0.1:9527/
+//! curl 127.0.0.1:9527/fn
+//! curl 127.0.0.1:9527/fn-with-state
+//! curl 127.0.0.1:9527/fn-with-states
+//! curl 127.0.0.1:9527/closure
+//! curl 127.0.0.1:9527/closure-with-state
+//! curl 127.0.0.1:9527/custom
 //! ```
 
 use monet::{Handler, IntoResponse, Request, ResponseFut, Router, States, get};
@@ -65,6 +65,6 @@ fn main() {
             .add(Greeting("hello"));
         (router, states)
     })
-    .bind("0.0.0.0:9527")
+    .bind("127.0.0.1:9527")
     .run();
 }

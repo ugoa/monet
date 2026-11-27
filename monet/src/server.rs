@@ -22,6 +22,7 @@ use crate::{
 };
 
 const DEFAULT_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(30);
+const DEFAULT_HEADER_READ_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[diagnostic::on_unimplemented(
     message = "a server factory must return `Router`, `(Router, States)` or `(States, Router)`",
@@ -111,6 +112,7 @@ pub struct Server<F, A = Unbound, M = SyncFactory, B = ()> {
     signals: bool,
     shutdown_signal: Option<ShutdownSignal>,
     shutdown_timeout: Duration,
+    header_read_timeout: Option<Duration>,
     on_ready: B,
     _marker: PhantomData<fn() -> M>,
 }
@@ -130,6 +132,7 @@ where
             signals: true,
             shutdown_signal: None,
             shutdown_timeout: DEFAULT_SHUTDOWN_TIMEOUT,
+            header_read_timeout: Some(DEFAULT_HEADER_READ_TIMEOUT),
             on_ready: (),
             _marker: PhantomData,
         }
@@ -153,6 +156,7 @@ where
             signals: self.signals,
             shutdown_signal: self.shutdown_signal,
             shutdown_timeout: self.shutdown_timeout,
+            header_read_timeout: self.header_read_timeout,
             on_ready: self.on_ready,
             _marker: PhantomData,
         }
@@ -165,6 +169,15 @@ where
 
     pub fn shutdown_timeout(mut self, timeout: Duration) -> Self {
         self.shutdown_timeout = timeout;
+        self
+    }
+
+    /// How long a client may take to send the headers of a request, 30 seconds by default. A
+    /// client that is slower, whether by accident or to hold connections open, is disconnected
+    /// without a response. The time also runs while a kept-alive connection waits for its next
+    /// request, so an idle connection is closed after it too. `None` turns the limit off.
+    pub fn header_read_timeout(mut self, timeout: impl Into<Option<Duration>>) -> Self {
+        self.header_read_timeout = timeout.into();
         self
     }
 
@@ -196,6 +209,7 @@ where
             signals: self.signals,
             shutdown_signal: self.shutdown_signal,
             shutdown_timeout: self.shutdown_timeout,
+            header_read_timeout: self.header_read_timeout,
             on_ready: (self.on_ready, Ready(job, PhantomData)),
             _marker: PhantomData,
         }
@@ -247,6 +261,7 @@ where
             &Arc::new(app_factory),
             self.on_ready,
             &shutdown,
+            self.header_read_timeout,
         );
         shutdown.control.draining.fire();
     }
@@ -258,6 +273,7 @@ fn spawn_workers<R, F, B>(
     factory: &Arc<F>,
     on_ready: B,
     shutdown: &Shutdown,
+    header_read_timeout: Option<Duration>,
 ) where
     B: ReadyJobs,
     R: IntoApp,
@@ -276,7 +292,13 @@ fn spawn_workers<R, F, B>(
 
                 core_affinity::set_for_current(core_id);
 
-                worker::run(async move { factory().await }, inbox, ready, shutdown);
+                worker::run(
+                    async move { factory().await },
+                    inbox,
+                    ready,
+                    shutdown,
+                    header_read_timeout,
+                );
             });
         }
         drop(ready_tx);

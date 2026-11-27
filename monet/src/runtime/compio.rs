@@ -27,6 +27,42 @@ pub async fn sleep(duration: std::time::Duration) {
     compio::time::sleep(duration).await
 }
 
+/// The timer that hyper's connections use for their timeouts.
+pub fn timer() -> Timer {
+    Timer
+}
+
+/// hyper's timer on compio's timers. hyper asks for sleeps that are `Send + Sync`, and compio's
+/// are neither, but a connection and its sleeps never leave the worker that serves it.
+#[derive(Clone, Copy, Debug)]
+pub struct Timer;
+
+impl hyper::rt::Timer for Timer {
+    fn sleep(&self, duration: std::time::Duration) -> Pin<Box<dyn hyper::rt::Sleep>> {
+        Box::pin(Sleep(SendWrapper::new(Box::pin(compio::time::sleep(
+            duration,
+        )))))
+    }
+
+    fn sleep_until(&self, deadline: std::time::Instant) -> Pin<Box<dyn hyper::rt::Sleep>> {
+        Box::pin(Sleep(SendWrapper::new(Box::pin(
+            compio::time::sleep_until(deadline),
+        ))))
+    }
+}
+
+struct Sleep(SendWrapper<Pin<Box<dyn Future<Output = ()>>>>);
+
+impl Future for Sleep {
+    type Output = ();
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+        self.0.as_mut().poll(cx)
+    }
+}
+
+impl hyper::rt::Sleep for Sleep {}
+
 #[cfg(unix)]
 pub async fn signal(signum: i32) -> io::Result<()> {
     compio::signal::unix::signal(signum).await

@@ -59,7 +59,7 @@ fn main() {
             .add(Visits::default());
         (router, states)
     })
-    .bind("0.0.0.0:9527")
+    .bind("127.0.0.1:9527")
     .run();
 }
 ```
@@ -127,6 +127,12 @@ core where the platform allows it (macOS does not). `.workers(n)` sets a smaller
 A single accept thread hands new connections to the workers in turn. The factory returns a
 `Router`, or a router and its `States` in either order.
 
+A client that takes longer than 30 seconds to send a request's headers is disconnected, so slow
+clients can't hold connections open; a kept-alive connection that stays idle that long is closed
+too. `.header_read_timeout(duration)` changes the limit, and `None` turns it off. To limit how long
+a handler may take, wrap its routes in `.wrap(Timeout::new(duration))`, which answers a request
+that runs out of time with a 503, or with the status set by `.status(..)`.
+
 ### Graceful shutdown
 
 SIGINT and SIGTERM stop the server gracefully. The server stops accepting connections, in-flight
@@ -193,7 +199,9 @@ work too, as long as every parameter has a type: `get(async |_req: Request| "ok"
 A status, headers, or both can go in front of any response in a tuple: `(StatusCode, T)`,
 `(headers, T)` or `(StatusCode, headers, T)`. The headers are a `HeaderMap` or an array of pairs,
 such as `[(header::CACHE_CONTROL, "no-store")]`, and they replace the body's headers of the same
-name. `Redirect::to(uri)` answers with a `303 See Other`, the usual reply to a posted form, and
+name. Headers alone are a response too, with an empty body, so `(StatusCode::CREATED,
+[(header::LOCATION, url)])` works. A status in front never hides a 5xx, such as the 500 for an
+invalid header. `Redirect::to(uri)` answers with a `303 See Other`, the usual reply to a posted form, and
 `Redirect::temporary` and `Redirect::permanent` with a `307` and a `308`.
 
 ### States
@@ -218,16 +226,44 @@ name. `Redirect::to(uri)` answers with a `303 See Other`, the usual reply to a p
 | Form body | `req.into_form::<T>().await` | `Form<T>` | `FormError` |
 | JSON body | `req.into_json::<T>().await` | `Json<T>` | `JsonError` |
 | Raw body | `req.into_bytes().await` | `Bytes` | `BytesError` |
+| Multipart form | `req.into_multipart()` | `Multipart` | `MultipartError` |
+| Cookies | `req.cookie(name)`, `req.cookies()` | `Option<Cookie>`, an iterator | none |
 | WebSocket handshake | `req.into_websocket()` | `WebSocketUpgrade` | `websocket::UpgradeError` |
 
 Each method deserializes with `serde` and returns its own error type, so a `match` covers only
 the ways that method can fail. Each error has a `status()`, and its `Display` text is the message
-of the response that it converts into. `monet::Error` wraps any of them.
+of the response that it converts into. All of them implement the `Rejection` trait, so an app
+can give them its own format with a single `impl<E: Rejection> From<E> for ApiError`. An app whose
+handlers return one catch-all error, such as one built on `anyhow::Error`, can call
+`monet::find_rejection(&err)` to find monet's error inside it, even behind `.context(..)`, and
+answer with that error's own response. The `handle-errors` example shows both.
 
 A request also carries typed extensions for data that lives for one request, such as the
 authenticated user: `req.insert_ext(user)` and `req.ext::<User>()`. Their values needn't be `Send`,
 so an `Rc` works. The extensions that hyper attached to the request, such as its upgrade handle,
 are kept separately in `req.hyper_extensions()`.
+
+Multipart forms, which browsers use to upload files, need the `multipart` feature. `Multipart`
+gives the fields one at a time, and each field is read whole with `bytes()` or `text()`, or chunk by
+chunk with `chunk()`. A field borrows the form until it is dropped, so asking for the next field
+while one is still alive doesn't compile.
+
+Cookies need the `cookie` feature, which re-exports the `cookie` crate as `monet::cookie`. A cookie
+goes in the headers slot of a response tuple, or stands alone as a response with an empty body, and
+an array of cookies sets several:
+
+```rust
+use monet::cookie::{Cookie, SameSite};
+
+async fn login(req: Request) -> impl IntoResponse {
+    let session = Cookie::build(("session", new_session_id()))
+        .http_only(true)
+        .same_site(SameSite::Lax);
+    (session, Redirect::to("/"))
+}
+```
+
+To delete a cookie, send one with the same name and path, built with `.removal()`.
 
 `req.peer_addr()` is the address of the client's end of the connection. Behind a reverse proxy it
 is the proxy's address, and the client's own is usually in a header that the proxy sets, such as
@@ -252,12 +288,73 @@ async fn balance(req: Request) -> Result<String> {
 }
 ```
 
-- **Bodies have a size limit.** `into_bytes`, `into_json` and `into_form` read at most 2 MiB and
-  answer a larger body with a 413. `.wrap(BodyLimit(n))` sets another limit for the routes it wraps.
+- **Bodies have a size limit.** `into_bytes`, `into_json`, `into_form` and `into_multipart` read at
+  most 2 MiB and answer a larger body with a 413. `.wrap(BodyLimit(n))` sets another limit for the routes it wraps.
 - **Rejections are logged** under the `monet::rejection` target: a 4xx at `TRACE`, and a 5xx, which
   means a bug in the app, at `ERROR`.
 - **A panicking handler gets a 500**, and the panic is logged with the request's method and URI.
   The connection stays open for its next request.
+
+### CORS and compression
+
+`Cors` lets pages on other origins call the routes it wraps. It answers a browser's preflight
+`OPTIONS` request itself, even on a route without an `OPTIONS` handler, and adds the CORS headers to
+other responses. A request without an `Origin` header passes through untouched.
+
+```rust
+let cors = Cors::new()
+    .allow_origins(["https://app.example.com"])
+    .allow_methods([Method::PUT, Method::DELETE])
+    .allow_headers([header::CONTENT_TYPE])
+    .allow_credentials();
+Router::new().at("/api/items", get(list).put(save)).wrap(cors)
+```
+
+`Compression`, from the `compression` feature, compresses responses with Brotli, Zstandard, gzip or
+deflate, whichever the client prefers in `Accept-Encoding`. It compresses text, JSON, JavaScript,
+XML, SVG and WebAssembly bodies of at least 1 KiB, a size that `.min_size(bytes)` changes. It leaves
+alone a response that is already encoded, such as a precompressed file from `ServeDir`, and a
+partial response to a range request. A streaming body is compressed chunk by chunk, so each chunk
+still reaches the client as soon as it's ready.
+
+A middleware wrapped around a route also runs for the methods the route doesn't handle, before the
+`405`, which is how `Cors` can answer a preflight. Wrap `Cors` last, so that it runs before
+middleware such as authentication: a preflight never carries credentials, so authentication would
+reject it. The `cors` example shows a simple request, a preflighted one and a refused one in a
+browser.
+
+### Streaming responses
+
+`Body::from_stream(stream)` sends each chunk of a stream as soon as it is ready, for example the
+lines of a long report. `monet::stream` re-exports the stream tools of `futures-util`, such as
+`stream::unfold` and `StreamExt`, so an app doesn't need that crate itself. The stream needn't be `Send`, and an error ends the response early.
+
+`Sse::new(events)` answers with server-sent events, which a browser reads with `EventSource`:
+
+```rust
+use std::time::Duration;
+
+use monet::{Request, rt::time::sleep, sse::{Event, Sse}, stream};
+
+async fn clock(_req: Request) -> Sse {
+    let ticks = stream::unfold(0, async |n| {
+        sleep(Duration::from_secs(1)).await;
+        Some((Event::new().event("tick").data(n.to_string()), n + 1))
+    });
+    Sse::new(ticks).keep_alive(Duration::from_secs(15))
+}
+```
+
+- **An `Event` is built field by field**: `data`, `json_data`, `event`, `id`, `retry` and
+  `comment`. Text with several lines is sent as several `data` lines, which the browser joins again.
+- **`keep_alive(interval)` sends an empty comment** after that long without an event, so that
+  proxies don't close a quiet stream.
+- **An event stream ends when the server starts a graceful stop**, so that open pages don't keep
+  the stop waiting. The browser reconnects by itself, and sends the last event ID that it saw in
+  `Last-Event-ID`. A response from `Body::from_stream` isn't ended early, because a cut-off body
+  would look complete to the client, so it keeps a stop waiting until the shutdown timeout.
+
+The `server-sent-events` example shows both.
 
 ### WebSockets
 
@@ -294,7 +391,8 @@ async fn echo(req: Request) -> Result<Response> {
   WebSocket to any server, with the user's cookies, so a socket that relies on cookies should
   check the `Origin` of the page.
 - **A message may be up to 2 MiB** by default, like a request body; `max_message_size(n)` changes
-  that. A larger message makes `recv()` return an error.
+  that. A larger message ends the socket: the client gets a `Close` with code 1009 (message too
+  big), and `recv()` returns the error.
 - **`keepalive(interval)` pings the client** while the socket is being read, and ends the socket
   if the client stops answering, as one that lost its network does.
 - **`protocols([..])` picks a subprotocol** from the ones the client offers, and
@@ -303,7 +401,8 @@ async fn echo(req: Request) -> Result<Response> {
   timeout, and then drops it. A long-lived socket should wait for `socket.server_stopping()` and
   `close()` itself, which finishes the closing handshake, as the `websocket-upgrade` example
   shows.
-- **The socket is a `Stream` and a `Sink` of messages**, so `split()` gives a reader and a writer.
+- **The socket is a `Stream` and a `Sink` of messages**, so `split()`, from
+  `monet::stream::StreamExt`, gives a reader and a writer.
   Pings are answered automatically.
 
 ## Status

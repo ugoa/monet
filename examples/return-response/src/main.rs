@@ -1,29 +1,34 @@
 //! The types a handler can return, and how each one sets the status, the headers and the body.
 //!
 //! Run it with `cargo run -p return-response`, then try these in another terminal. It listens on
-//! `0.0.0.0:9527`.
+//! `127.0.0.1:9527`.
 //!
 //! ```sh
-//! curl -i 0.0.0.0:9527/str
-//! curl -i 0.0.0.0:9527/string
-//! curl -i 0.0.0.0:9527/status
-//! curl -i 0.0.0.0:9527/status-and-body
-//! curl -i 0.0.0.0:9527/html
-//! curl -i 0.0.0.0:9527/json
-//! curl -i 0.0.0.0:9527/form
-//! curl -i 0.0.0.0:9527/bytes
-//! curl -i 0.0.0.0:9527/headers
-//! curl -i 0.0.0.0:9527/headers-and-body
-//! curl -i 0.0.0.0:9527/created
-//! curl -i 0.0.0.0:9527/redirect
-//! curl -i 0.0.0.0:9527/empty
-//! curl -i 0.0.0.0:9527/builder
+//! curl -i 127.0.0.1:9527/str
+//! curl -i 127.0.0.1:9527/string
+//! curl -i 127.0.0.1:9527/status
+//! curl -i 127.0.0.1:9527/status-and-body
+//! curl -i 127.0.0.1:9527/html
+//! curl -i 127.0.0.1:9527/json
+//! curl -i 127.0.0.1:9527/form
+//! curl -i 127.0.0.1:9527/bytes
+//! curl -i 127.0.0.1:9527/headers
+//! curl -i 127.0.0.1:9527/headers-and-body
+//! curl -i 127.0.0.1:9527/created
+//! curl -i 127.0.0.1:9527/accepted
+//! curl -i 127.0.0.1:9527/cookies/set
+//! curl -i 127.0.0.1:9527/cookies/clear
+//! curl -i 127.0.0.1:9527/redirect
+//! curl -i 127.0.0.1:9527/empty
+//! curl -i 127.0.0.1:9527/builder
 //! ```
 
 use bytes::Bytes;
 use http::{HeaderMap, HeaderValue, StatusCode, header};
 use monet::{
-    Form, IntoResponse, Json, Request, Router, get,
+    Form, IntoResponse, Json, Request, Router,
+    cookie::{Cookie, SameSite},
+    get,
     types::{Html, Redirect},
 };
 use serde::Serialize;
@@ -76,7 +81,10 @@ async fn headers(_req: Request) -> HeaderMap {
 /// Headers in front of any body replace the body's own, here its `Content-Type`.
 async fn headers_and_body(_req: Request) -> impl IntoResponse {
     (
-        [(header::CONTENT_TYPE, "text/css"), (header::CACHE_CONTROL, "max-age=60")],
+        [
+            (header::CONTENT_TYPE, "text/css"),
+            (header::CACHE_CONTROL, "max-age=60"),
+        ],
         "h1 { color: teal; }",
     )
 }
@@ -87,6 +95,33 @@ async fn created(_req: Request) -> impl IntoResponse {
         StatusCode::CREATED,
         [(header::LOCATION, "/json")],
         Json(json!({ "id": 1 })),
+    )
+}
+
+/// A status and headers without a body: the job was accepted, and `Location` says where to check on
+/// it.
+async fn accepted(_req: Request) -> impl IntoResponse {
+    (StatusCode::ACCEPTED, [(header::LOCATION, "/jobs/7")])
+}
+
+/// Cookies go where headers go, and each one becomes its own `Set-Cookie` header. The
+/// `parse-request` example reads them back.
+async fn set_cookies(_req: Request) -> impl IntoResponse {
+    let theme = Cookie::build(("theme", "dark"))
+        .path("/")
+        .http_only(true)
+        .same_site(SameSite::Lax)
+        .build();
+    let lang = Cookie::build(("lang", "en")).path("/").build();
+    ([theme, lang], "two cookies set")
+}
+
+/// A cookie alone is a response too. To delete a cookie, send it again with the same name and
+/// path, already expired.
+async fn clear_cookie(_req: Request) -> impl IntoResponse {
+    (
+        StatusCode::NO_CONTENT,
+        Cookie::build("theme").path("/").removal(),
     )
 }
 
@@ -119,10 +154,13 @@ fn main() {
             .at("/headers", get(headers))
             .at("/headers-and-body", get(headers_and_body))
             .at("/created", get(created))
+            .at("/accepted", get(accepted))
+            .at("/cookies/set", get(set_cookies))
+            .at("/cookies/clear", get(clear_cookie))
             .at("/redirect", get(redirect))
             .at("/empty", get(empty))
             .at("/builder", get(builder))
     })
-    .bind("0.0.0.0:9527")
+    .bind("127.0.0.1:9527")
     .run();
 }

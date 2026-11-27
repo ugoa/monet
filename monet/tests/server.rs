@@ -90,6 +90,78 @@ mod accepting {
         assert_eq!(ids[1], ids[3]);
     }
 
+    fn serve_with_header_timeout(port: u16, timeout: Option<Duration>) {
+        thread::spawn(move || {
+            Server::new(|| Router::new().at("/", get(who)))
+                .bind(("127.0.0.1", port))
+                .workers(1)
+                .header_read_timeout(timeout)
+                .disable_signals()
+                .run()
+        });
+    }
+
+    /// Reads until the server closes the connection, and returns how long that took.
+    fn time_to_close(stream: &mut TcpStream) -> Duration {
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let start = Instant::now();
+        let mut buf = [0; 1024];
+        while stream
+            .read(&mut buf)
+            .expect("the server should close the connection")
+            > 0
+        {}
+        start.elapsed()
+    }
+
+    #[test]
+    fn a_client_too_slow_to_send_its_headers_is_disconnected() {
+        serve_with_header_timeout(39616, Some(Duration::from_millis(200)));
+
+        let mut stream = connect(39616);
+        stream.write_all(b"GET / HTTP/1.1\r\nHost:").unwrap();
+        let waited = time_to_close(&mut stream);
+        assert!(waited < Duration::from_secs(2), "waited {waited:?}");
+
+        // A kept-alive connection that sends nothing more is closed too.
+        let mut stream = connect(39616);
+        stream
+            .write_all(b"GET / HTTP/1.1\r\nHost: t\r\n\r\n")
+            .unwrap();
+        let waited = time_to_close(&mut stream);
+        assert!(waited < Duration::from_secs(2), "waited {waited:?}");
+    }
+
+    #[test]
+    fn without_a_header_timeout_a_slow_client_keeps_its_connection() {
+        serve_with_header_timeout(39617, None);
+
+        let mut stream = connect(39617);
+        stream.write_all(b"GET / HTTP/1.1\r\nHost:").unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_millis(500)))
+            .unwrap();
+        let err = stream.read(&mut [0; 16]).unwrap_err();
+        assert!(
+            matches!(
+                err.kind(),
+                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+            ),
+            "{err}"
+        );
+        stream
+            .write_all(b" t\r\nConnection: close\r\n\r\n")
+            .unwrap();
+        let mut response = String::new();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        stream.read_to_string(&mut response).unwrap();
+        assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    }
+
     #[test]
     fn a_request_knows_the_address_of_its_client() {
         async fn peer(req: Request) -> String {
@@ -181,7 +253,12 @@ mod stopping {
     };
 
     use super::accepting::{connect, get_and_close};
-    use monet::{Request, Router, Server, ShutdownHandle, Worker, get, rt::time::sleep};
+    use monet::{
+        Request, Router, Server, ShutdownHandle, Worker, get,
+        rt::time::sleep,
+        sse::{Event, Sse},
+        stream::{self, StreamExt},
+    };
 
     async fn ok(_req: Request) -> &'static str {
         "ok"
@@ -215,9 +292,15 @@ mod stopping {
         "stopping soon"
     }
 
+    async fn events(_req: Request) -> Sse {
+        let hello = stream::iter([Event::new().data("hello")]);
+        Sse::new(hello.chain(stream::pending()))
+    }
+
     fn router() -> Router {
         Router::new()
             .at("/", get(ok))
+            .at("/events", get(events))
             .at("/slow", get(slow))
             .at("/quit", get(quit))
             .at("/watch", get(watch))
@@ -264,6 +347,28 @@ mod stopping {
         let mut response = String::new();
         stream.read_to_string(&mut response).unwrap();
         response
+    }
+
+    #[test]
+    fn an_event_stream_ends_when_the_server_starts_to_stop() {
+        let (shutdown, rx) = serve(39618, |s| s);
+        let mut stream = connect(39618);
+        send(&mut stream, "/events");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut seen = String::new();
+        let mut buf = [0; 1024];
+        while !seen.contains("data: hello") {
+            let n = stream.read(&mut buf).unwrap();
+            assert!(n > 0, "the stream closed early: {seen}");
+            seen.push_str(&String::from_utf8_lossy(&buf[..n]));
+        }
+
+        shutdown.start();
+        let rest = read_all(&mut stream);
+        assert!(rest.ends_with("0\r\n\r\n"), "the body didn't end: {rest:?}");
+        assert!(stopped(&rx, Duration::from_secs(5)) < Duration::from_secs(2));
     }
 
     #[test]

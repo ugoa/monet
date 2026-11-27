@@ -10,6 +10,7 @@ use std::{
     rc::Rc,
     sync::Arc,
     task::{Context, Poll, Waker},
+    time::Duration,
 };
 
 use futures::{
@@ -202,9 +203,11 @@ pub fn run<R>(
     mut inbox: acceptor::Inbox,
     ready: std::sync::mpsc::Sender<()>,
     shutdown: &Shutdown,
+    header_read_timeout: Option<Duration>,
 ) where
     R: IntoApp,
 {
+    crate::shutdown::enter_worker(ShutdownHandle(Arc::clone(&shutdown.control)));
     let app = async {
         let (router, mut states) = init.await.into_app();
         if !states.contains::<ShutdownHandle>() {
@@ -292,6 +295,8 @@ pub fn run<R>(
                         #[cfg(feature = "ws")]
                         let websocket = crate::websocket::Slot::new(states);
                         let conn = http1::Builder::new()
+                            .timer(runtime::timer())
+                            .header_read_timeout(header_read_timeout)
                             .keep_alive(true)
                             .serve_connection(
                                 io,

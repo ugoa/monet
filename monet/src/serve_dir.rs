@@ -311,11 +311,11 @@ impl Handler for ServeDir {
             match open_file_output {
                 Ok(OpenFileOutput::FileOpened(file_output)) => build_response(*file_output),
 
-                Ok(OpenFileOutput::Redirect { location }) => {
-                    let mut resp = StatusCode::TEMPORARY_REDIRECT.into_response();
-                    resp.headers_mut().insert(http::header::LOCATION, location);
-                    resp
-                }
+                Ok(OpenFileOutput::Redirect { location }) => (
+                    StatusCode::TEMPORARY_REDIRECT,
+                    [(header::LOCATION, location)],
+                )
+                    .into_response(),
 
                 Ok(OpenFileOutput::FileNotFound | OpenFileOutput::InvalidFilename) => {
                     self.call_fallback(states, req).await

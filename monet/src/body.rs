@@ -4,8 +4,9 @@ use std::{
 };
 
 use bytes::Bytes;
+use futures_util::{TryStream, TryStreamExt};
 use http_body::Frame;
-use http_body_util::BodyExt;
+use http_body_util::{BodyExt, StreamBody};
 
 use crate::error::{BodyError, BoxError};
 
@@ -33,6 +34,23 @@ impl Body {
 
     pub fn empty() -> Self {
         Self::new(http_body_util::Empty::new())
+    }
+
+    /// A body that sends each chunk of `stream` as it comes, such as the lines of a long report or
+    /// the bytes of a file. The stream needn't be `Send`. An error ends the response early, and
+    /// the client sees the connection close before the body is complete.
+    ///
+    /// A response that streams for long keeps a graceful stop waiting until the shutdown timeout,
+    /// like any other unfinished response.
+    pub fn from_stream<S>(stream: S) -> Self
+    where
+        S: TryStream + 'static,
+        S::Ok: Into<Bytes>,
+        S::Error: Into<BoxError>,
+    {
+        Self::new(StreamBody::new(
+            stream.map_ok(|chunk| Frame::data(chunk.into())),
+        ))
     }
 }
 
@@ -77,5 +95,36 @@ impl http_body::Body for Body {
     #[inline]
     fn is_end_stream(&self) -> bool {
         self.0.is_end_stream()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+
+    use bytes::Bytes;
+    use futures_util::stream;
+    use http_body_util::BodyExt;
+
+    use super::Body;
+    use crate::runtime;
+
+    #[test]
+    fn a_stream_body_sends_each_chunk_and_ends_early_on_an_error() {
+        let chunks = stream::iter([Ok::<_, io::Error>("one, "), Ok("two")]);
+        let body = runtime::block_on(Body::from_stream(chunks).collect()).unwrap();
+        assert_eq!(body.to_bytes(), "one, two");
+
+        let chunks = stream::iter([
+            Ok(Bytes::from_static(b"partial")),
+            Err(io::Error::other("the disk failed")),
+        ]);
+        let mut body = Body::from_stream(chunks);
+        runtime::block_on(async {
+            let first = body.frame().await.unwrap().unwrap();
+            assert_eq!(first.into_data().unwrap(), "partial");
+            let err = body.frame().await.unwrap().unwrap_err();
+            assert!(err.to_string().contains("the disk failed"), "{err}");
+        });
     }
 }

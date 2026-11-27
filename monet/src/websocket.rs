@@ -46,6 +46,7 @@ use std::{
 use async_tungstenite::{
     WebSocketStream,
     tungstenite::{
+        error::CapacityError,
         handshake::derive_accept_key,
         protocol::{Role, WebSocketConfig},
     },
@@ -60,8 +61,7 @@ use thiserror::Error as ThisError;
 
 use crate::{
     Request, ShutdownHandle, States,
-    body::Body,
-    error::reject,
+    error::{impl_rejection, reject},
     middleware::body_limit::DEFAULT_BODY_LIMIT,
     response::{IntoResponse, Response},
     state::StateMetadata,
@@ -106,24 +106,22 @@ impl UpgradeError {
     }
 }
 
-impl IntoResponse for UpgradeError {
-    fn into_response(self) -> Response {
-        let status = self.status();
-        let mut resp = reject(status, self.to_string());
-        let headers = resp.headers_mut();
-        if status == StatusCode::BAD_REQUEST || status == StatusCode::UPGRADE_REQUIRED {
-            headers.insert(
-                header::SEC_WEBSOCKET_VERSION,
-                HeaderValue::from_static("13"),
-            );
-        }
-        // HTTP requires a 426 to name the protocol to upgrade to.
-        if status == StatusCode::UPGRADE_REQUIRED {
-            headers.insert(header::UPGRADE, HeaderValue::from_static("websocket"));
-        }
-        resp
+impl_rejection!(UpgradeError, |err| {
+    let status = err.status();
+    let mut resp = reject(status, err.to_string());
+    let headers = resp.headers_mut();
+    if status == StatusCode::BAD_REQUEST || status == StatusCode::UPGRADE_REQUIRED {
+        headers.insert(
+            header::SEC_WEBSOCKET_VERSION,
+            HeaderValue::from_static("13"),
+        );
     }
-}
+    // HTTP requires a 426 to name the protocol to upgrade to.
+    if status == StatusCode::UPGRADE_REQUIRED {
+        headers.insert(header::UPGRADE, HeaderValue::from_static("websocket"));
+    }
+    resp
+});
 
 impl Request {
     /// Checks the request's WebSocket handshake. Call [`WebSocketUpgrade::on_upgrade`] on the
@@ -242,8 +240,9 @@ impl WebSocketUpgrade {
     }
 
     /// The largest message, and the largest frame, that the client may send. It defaults to
-    /// 2 MiB, like the request body limit. A larger message makes [`WebSocket::recv`] return an
-    /// [`Error::Capacity`].
+    /// 2 MiB, like the request body limit. A larger message ends the socket: the client gets a
+    /// `Close` with [`CloseCode::Size`] (1009), the connection is closed, and then
+    /// [`WebSocket::recv`] returns an [`Error::Capacity`], and then `None`.
     pub fn max_message_size(mut self, bytes: usize) -> Self {
         self.max_message_size = bytes;
         self
@@ -298,7 +297,7 @@ impl WebSocketUpgrade {
                 let socket = WebSocket {
                     inner,
                     protocol,
-                    closing: None,
+                    ending: None,
                     keepalive: keepalive.map(Keepalive::new),
                     timed_out: false,
                     shutdown: states.expect::<ShutdownHandle>().clone(),
@@ -307,27 +306,32 @@ impl WebSocketUpgrade {
             })
         })));
 
-        let mut resp = Response::new(Body::empty());
-        *resp.status_mut() = StatusCode::SWITCHING_PROTOCOLS;
-        let headers = resp.headers_mut();
-        headers.insert(header::CONNECTION, HeaderValue::from_static("upgrade"));
-        headers.insert(header::UPGRADE, HeaderValue::from_static("websocket"));
         let accept = HeaderValue::try_from(self.accept).expect(crate::NEVER_FAIL);
-        headers.insert(header::SEC_WEBSOCKET_ACCEPT, accept);
+        let mut resp = (
+            StatusCode::SWITCHING_PROTOCOLS,
+            [
+                (header::CONNECTION, HeaderValue::from_static("upgrade")),
+                (header::UPGRADE, HeaderValue::from_static("websocket")),
+                (header::SEC_WEBSOCKET_ACCEPT, accept),
+            ],
+        )
+            .into_response();
         if let Some(protocol) = self.protocol {
-            headers.insert(header::SEC_WEBSOCKET_PROTOCOL, protocol);
+            resp.headers_mut()
+                .insert(header::SEC_WEBSOCKET_PROTOCOL, protocol);
         }
         resp
     }
 }
 
 /// An open WebSocket. Besides [`recv`](Self::recv) and [`send`](Self::send), it is a `Stream`
-/// and a `Sink` of messages, so `StreamExt::split` gives a reader and a writer.
+/// and a `Sink` of messages, so [`StreamExt::split`] gives a reader and a writer.
 pub struct WebSocket {
     inner: WebSocketStream<Io>,
     protocol: Option<HeaderValue>,
-    /// The client's `Close` message, held back until the reply is sent.
-    closing: Option<Message>,
+    /// What the stream returns once the connection is closed: the client's `Close` message, held
+    /// back until the reply is sent, or the error that ended the socket.
+    ending: Option<Result<Message, Error>>,
     keepalive: Option<Keepalive>,
     /// Whether the client was found silent by the keepalive, which ends the stream.
     timed_out: bool,
@@ -397,7 +401,7 @@ impl Stream for WebSocket {
         if self.timed_out {
             return Poll::Ready(None);
         }
-        if self.closing.is_none() {
+        if self.ending.is_none() {
             let Poll::Ready(next) = self.inner.poll_next_unpin(cx) else {
                 return self.poll_keepalive(cx);
             };
@@ -405,7 +409,17 @@ impl Stream for WebSocket {
                 keepalive.answered = true;
             }
             match next {
-                Some(Ok(msg @ Message::Close(_))) => self.closing = Some(msg),
+                Some(Ok(msg @ Message::Close(_))) => self.ending = Some(Ok(msg)),
+                // The stream ends after an error, so the socket can't go on. Tell the client why
+                // before closing the connection, without waiting for its reply.
+                Some(Err(err @ Error::Capacity(CapacityError::MessageTooLong { .. }))) => {
+                    let frame = CloseFrame {
+                        code: CloseCode::Size,
+                        reason: "message too big".into(),
+                    };
+                    let _ = self.inner.start_send_unpin(Message::Close(Some(frame)));
+                    self.ending = Some(Err(err));
+                }
                 None => {
                     let _ = ready!(Pin::new(self.inner.get_mut()).poll_close(cx));
                     return Poll::Ready(None);
@@ -418,7 +432,7 @@ impl Stream for WebSocket {
         // matters on compio, where writes are buffered until they're flushed.
         let _ = ready!(self.inner.poll_flush_unpin(cx));
         let _ = ready!(Pin::new(self.inner.get_mut()).poll_close(cx));
-        Poll::Ready(self.closing.take().map(Ok))
+        Poll::Ready(self.ending.take())
     }
 }
 
@@ -612,7 +626,7 @@ impl AsyncWrite for Io {
 mod tests {
     use http::{HeaderMap, Method, StatusCode, Version};
 
-    use crate::{IntoResponse, Request, body::Body, request::Parts};
+    use crate::{Request, body::Body, request::Parts};
 
     fn handshake(method: Method, headers: &[(&'static str, &str)]) -> Request {
         let mut map = HeaderMap::new();
@@ -678,14 +692,13 @@ mod tests {
     }
 
     #[test]
-    fn monet_error_keeps_the_status_and_headers_of_an_upgrade_error() {
+    fn an_upgrade_error_found_in_an_error_chain_keeps_its_headers() {
         let err = handshake(Method::GET, &VALID)
             .into_websocket()
             .err()
             .unwrap();
-        let err = crate::Error::from(err);
-        assert_eq!(err.status(), StatusCode::UPGRADE_REQUIRED);
-        let resp = err.into_response();
+        let err: Box<dyn std::error::Error + Send + Sync> = err.into();
+        let resp = crate::find_rejection(&*err).unwrap();
         assert_eq!(resp.status(), StatusCode::UPGRADE_REQUIRED);
         assert_eq!(resp.headers()["sec-websocket-version"], "13");
         assert_eq!(resp.headers()["upgrade"], "websocket");

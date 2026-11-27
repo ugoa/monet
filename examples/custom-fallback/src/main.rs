@@ -2,8 +2,8 @@
 //! nested router's fallback handles the paths under its prefix, and the router's fallback handles
 //! everything else. Each one answers 200 here, to show that a fallback can return any response.
 //!
-//! Run it with `cargo run -p custom-fallback`, then try these in another terminal. Unlike the other
-//! examples, it listens on `127.0.0.1:9527`.
+//! Run it with `cargo run -p custom-fallback`, then try these in another terminal. It listens on
+//! `127.0.0.1:9527`.
 //!
 //! ```sh
 //! curl 127.0.0.1:9527/item                       # read

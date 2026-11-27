@@ -2,12 +2,12 @@
 //! also stops when a handler asks it to, and by itself after 10 minutes.
 //!
 //! Run it with `cargo run -p graceful-shutdown`, then try these in another terminal. It listens on
-//! `0.0.0.0:9527`.
+//! `127.0.0.1:9527`.
 //!
 //! ```sh
-//! curl 0.0.0.0:9527/slow         # press Ctrl-C within 5s: the request still gets its answer
-//! curl 0.0.0.0:9527/log/hello    # buffered, and written out once the server has stopped
-//! curl 0.0.0.0:9527/quit         # a handler stops the server
+//! curl 127.0.0.1:9527/slow       # press Ctrl-C within 5s: the request still gets its answer
+//! curl 127.0.0.1:9527/log/hello  # buffered, and written out once the server has stopped
+//! curl 127.0.0.1:9527/quit       # a handler stops the server
 //! ```
 //!
 //! A graceful stop waits up to 10s for requests to finish, then drops what is left.
@@ -62,7 +62,7 @@ fn main() {
             .at("/quit", get(quit));
         (router, States::new().add(buffer.clone()))
     })
-    .bind("0.0.0.0:9527")
+    .bind("127.0.0.1:9527")
     .workers(2)
     .shutdown_timeout(Duration::from_secs(10));
 

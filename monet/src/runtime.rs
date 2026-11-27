@@ -13,7 +13,7 @@ mod tokio;
 #[cfg(all(feature = "tokio-rt", not(feature = "compio-rt")))]
 use self::tokio as imp;
 
-pub(crate) use imp::{connection, fs, sleep};
+pub(crate) use imp::{connection, fs, sleep, timer};
 
 pub fn block_on<F: Future>(future: F) -> F::Output {
     imp::block_on(future)

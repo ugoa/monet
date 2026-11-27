@@ -1,4 +1,4 @@
-# 16. WebSockets
+# 15. WebSockets
 
 - Status: Accepted
 - Date: 2026-11-26
@@ -10,9 +10,9 @@
   of its own. A small adapter gives hyper's upgraded connection those traits, so one
   implementation serves both tokio and compio.
 - `req.into_websocket()` checks the handshake and returns a `WebSocketUpgrade`, or an
-  `UpgradeError` with its own status, like the other request methods. With the `ws` feature,
-  `monet::Error` also wraps `UpgradeError`. It is `#[non_exhaustive]`, so the extra variant doesn't
-  break a `match` in an app that turns the feature on. `on_upgrade(callback)` returns
+  `UpgradeError` with its own status, like the other request methods. It implements `Rejection`,
+  and `find_rejection` finds it, with the `Sec-WebSocket-Version` header of its response kept.
+  `on_upgrade(callback)` returns
   the `101 Switching Protocols` response, which the handler returns like any other.
 - hyper puts its upgrade handle in the extensions of a request that asks for an upgrade, and the
   handle stays in the request's `hyper_extensions`. Only such a request also gets a slot for the
@@ -35,6 +35,10 @@
   `socket.close()` waits for the client to finish the closing handshake.
 - A message, and a frame, may be up to 2 MiB by default, the same as a request body, rather than
   tungstenite's 64 MiB. Browsers usually send a message as one frame, so one setting covers both.
+- A larger message ends the socket, because the stream can't be read after the error. monet
+  sends a `Close` with code 1009 (message too big) and closes the connection without waiting for
+  the client's reply, as RFC 6455 does when it fails a connection. The callback gets the error
+  afterwards, so the client learns why even when the callback stops reading at the first error.
 - `keepalive(interval)` is off by default. When on, the socket pings the client at each interval
   and ends with a `TimedOut` error if nothing arrived since the last ping. It runs inside the
   socket's `Stream`, so it needs no task of its own, but it only works while the socket is read.

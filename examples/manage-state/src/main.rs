@@ -2,25 +2,25 @@
 //! along with its router.
 //!
 //! Run it with `cargo run -p manage-state`, then try these in another terminal. It listens on
-//! `0.0.0.0:9527`.
+//! `127.0.0.1:9527`.
 //!
 //! ```sh
-//! curl 0.0.0.0:9527/
-//! curl 0.0.0.0:9527/visits              # the visits of all workers
+//! curl 127.0.0.1:9527/
+//! curl 127.0.0.1:9527/visits            # the visits of all workers
 //!
-//! curl -X PUT -d 'blue' 0.0.0.0:9527/kv/color
-//! curl 0.0.0.0:9527/kv/color
-//! curl 0.0.0.0:9527/kv/size             # 404
+//! curl -X PUT -d 'blue' 127.0.0.1:9527/kv/color
+//! curl 127.0.0.1:9527/kv/color
+//! curl 127.0.0.1:9527/kv/size           # 404
 //!
-//! curl 0.0.0.0:9527/metrics             # each worker counts its own reports
-//! curl 0.0.0.0:9527/stats               # the keys of all workers, and the ones this worker wrote
+//! curl 127.0.0.1:9527/metrics           # each worker counts its own reports
+//! curl 127.0.0.1:9527/stats             # the keys of all workers, and the ones this worker wrote
 //! ```
 //!
 //! Each curl opens a connection, and connections go to the workers in turn. The login counter
 //! belongs to each worker, so check it over the same connection:
 //!
 //! ```sh
-//! curl 0.0.0.0:9527/auth/login 0.0.0.0:9527/auth/stats    # login #1, then 1 login(s)
+//! curl 127.0.0.1:9527/auth/login 127.0.0.1:9527/auth/stats    # login #1, then 1 login(s)
 //! ```
 
 use std::{
@@ -194,6 +194,6 @@ fn main() {
             .merge(metrics::states());
         (router, states)
     })
-    .bind("0.0.0.0:9527")
+    .bind("127.0.0.1:9527")
     .run();
 }

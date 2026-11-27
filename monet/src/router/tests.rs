@@ -252,6 +252,20 @@ mod states {
     }
 
     #[test]
+    fn validate_checks_the_middleware_of_a_route_with_only_a_method_fallback() {
+        async fn any_method(_req: Request) -> &'static str {
+            "any"
+        }
+
+        let router = Router::new()
+            .at("/any", crate::router::fallback(any_method))
+            .wrap(count_visits);
+        let message = router.validate(&States::new()).unwrap_err();
+        assert!(message.contains("count_visits"), "{message}");
+        assert!(message.contains("Visits"), "{message}");
+    }
+
+    #[test]
     fn validate_reports_everything_that_is_missing() {
         async fn fallback(_req: Request, _cfg: &Config) -> &'static str {
             "not found"
@@ -633,6 +647,77 @@ mod fallbacks {
         })
     }
 
+    // A gate that answers every request itself, to show which requests a middleware sees.
+    async fn teapot(_req: Request, _next: crate::Next<'_>) -> StatusCode {
+        StatusCode::IM_A_TEAPOT
+    }
+
+    #[test]
+    fn an_unhandled_method_runs_through_the_routes_middleware() {
+        let router = Router::new().at("/page", get(page)).wrap(teapot);
+        assert_eq!(
+            send(&router, Method::PUT, "/page").0,
+            StatusCode::IM_A_TEAPOT
+        );
+
+        let router = Router::new().at("/any", fallback(page)).wrap(teapot);
+        assert_eq!(
+            send(&router, Method::PUT, "/any").0,
+            StatusCode::IM_A_TEAPOT
+        );
+    }
+
+    #[test]
+    fn merged_routes_without_a_fallback_answer_the_405_through_both_sides_middleware() {
+        let gated = || Router::new().at("/page", get(page)).wrap(teapot);
+        let open = || Router::new().at("/page", post(page));
+
+        for router in [gated().merge(open()), open().merge(gated())] {
+            assert_eq!(
+                send(&router, Method::GET, "/page").0,
+                StatusCode::IM_A_TEAPOT
+            );
+            assert_eq!(send(&router, Method::POST, "/page").0, StatusCode::OK);
+            assert_eq!(
+                send(&router, Method::PUT, "/page").0,
+                StatusCode::IM_A_TEAPOT
+            );
+        }
+
+        let router = Router::new()
+            .at("/page", get(page))
+            .merge(Router::new().at("/page", post(page)));
+        assert_eq!(
+            send(&router, Method::PUT, "/page").0,
+            StatusCode::METHOD_NOT_ALLOWED
+        );
+    }
+
+    #[test]
+    fn a_method_fallback_keeps_its_own_middleware_through_a_merge() {
+        let gated = || {
+            Router::new()
+                .at("/page", get(page).fallback(api_fallback))
+                .wrap(teapot)
+        };
+        let open = || Router::new().at("/page", post(page));
+        for router in [gated().merge(open()), open().merge(gated())] {
+            assert_eq!(
+                send(&router, Method::PUT, "/page").0,
+                StatusCode::IM_A_TEAPOT
+            );
+        }
+
+        // The other side's middleware doesn't follow a fallback that came without it.
+        let gated = || Router::new().at("/page", get(page)).wrap(teapot);
+        let open = || Router::new().at("/page", post(page).fallback(api_fallback));
+        for router in [gated().merge(open()), open().merge(gated())] {
+            let (status, body) = send(&router, Method::PUT, "/page");
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(body, "api fallback for /page");
+        }
+    }
+
     #[test]
     fn an_unmatched_path_gets_a_404_without_a_fallback() {
         let router = Router::new().at("/page", get(page));
@@ -831,7 +916,7 @@ mod rejections {
     use serde::Deserialize;
 
     use crate::{
-        BodyLimit, Error, Form, IntoResponse, Json, JsonError, Path, Request, Router, States,
+        BodyLimit, Form, IntoResponse, Json, JsonError, Path, Rejection, Request, Router, States,
         body::Body,
         get, post,
         request::{Extensions, Parts},
@@ -1049,11 +1134,23 @@ mod rejections {
 
     #[test]
     fn an_app_can_build_its_own_error_response_from_the_status_and_the_message() {
-        async fn api(req: Request) -> crate::Response {
-            match req.into_json::<Signup>().await.map_err(Error::from) {
-                Ok(_) => "ok".into_response(),
-                Err(err) => (err.status(), format!("error: {err}")).into_response(),
+        struct ApiError(StatusCode, String);
+
+        impl<E: Rejection> From<E> for ApiError {
+            fn from(err: E) -> Self {
+                Self(err.status(), err.to_string())
             }
+        }
+
+        impl IntoResponse for ApiError {
+            fn into_response(self) -> crate::Response {
+                (self.0, format!("error: {}", self.1)).into_response()
+            }
+        }
+
+        async fn api(req: Request) -> std::result::Result<&'static str, ApiError> {
+            let Json(_) = req.into_json::<Signup>().await?;
+            Ok("ok")
         }
 
         let router = Router::new().at("/api", post(api));
