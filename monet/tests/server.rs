@@ -81,6 +81,21 @@ mod accepting {
     }
 
     #[test]
+    fn a_server_serves_every_address_that_it_binds() {
+        thread::spawn(|| {
+            Server::new(|| Router::new().at("/", get(who)))
+                .bind(("127.0.0.1", 39640))
+                .bind(("127.0.0.1", 39641))
+                .workers(1)
+                .disable_signals()
+                .run()
+        });
+        for port in [39640, 39641, 39640] {
+            assert!(get_and_close(connect(port)).starts_with("ThreadId"));
+        }
+    }
+
+    #[test]
     fn connections_go_to_the_workers_in_turn() {
         serve(39601, 2);
         let ids: Vec<String> = (0..4).map(|_| get_and_close(connect(39601))).collect();
@@ -856,6 +871,34 @@ mod unix_socket {
             assert!(response.starts_with("HTTP/1.1 200"), "{response}");
             assert!(response.ends_with("peer: None"), "{response}");
         }
+
+        stop(&shutdown, &stopped);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn a_server_serves_a_unix_socket_and_a_tcp_address_together() {
+        let path = socket_path("both");
+        let server = Server::new(|| Router::new().at("/", get(peer)))
+            .bind(("127.0.0.1", 39642))
+            .bind_unix(&path)
+            .workers(1)
+            .disable_signals();
+        let shutdown = server.shutdown_handle();
+        let (tx, stopped) = mpsc::channel();
+        thread::spawn(move || {
+            server.run();
+            let _ = tx.send(());
+        });
+
+        let response = get_root(&path);
+        assert!(response.ends_with("peer: None"), "{response}");
+        let mut tcp = super::accepting::connect(39642);
+        tcp.write_all(b"GET / HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n")
+            .unwrap();
+        let mut response = String::new();
+        tcp.read_to_string(&mut response).unwrap();
+        assert!(response.contains("peer: Some(127.0.0.1:"), "{response}");
 
         stop(&shutdown, &stopped);
         assert!(!path.exists());

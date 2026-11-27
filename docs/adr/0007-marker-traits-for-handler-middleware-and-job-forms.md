@@ -19,7 +19,7 @@ different signatures. Blanket implementations of one trait for every signature w
   adapter type serves every arity, and the tuple of state types tells the implementations apart.
 - Each trait has a `diagnostic::on_unimplemented` message that lists the accepted forms. Bounds
   that use these traits are placed on the method rather than the `impl` block, such as `A:
-  ListenAddr` on `run` and `J: ReadyJob<K>` on `on_ready`, so that rustc reports the custom message
+  IsBound` on `run` and `J: ReadyJob<K>` on `on_ready`, so that rustc reports the custom message
   instead of "the method exists but its trait bounds were not satisfied".
 
 ## Consequences

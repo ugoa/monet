@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::{
     future::Future,
     marker::PhantomData,
-    net::ToSocketAddrs,
+    net::{SocketAddr, ToSocketAddrs},
     pin::Pin,
     sync::{Arc, mpsc},
     thread,
@@ -53,48 +53,45 @@ impl IntoApp for (States, Router) {
     }
 }
 
+/// A server that has nothing to listen on yet: call [`Server::bind`] or [`Server::bind_unix`].
 pub struct Unbound;
 
-/// What a server can listen on: a TCP address, which [`Server::bind`] takes, or on Unix the path
-/// of a Unix socket, which [`Server::bind_unix`] takes.
+/// A server with at least one address or socket to listen on.
+pub struct Bound;
+
+/// Implemented by [`Bound`] only, so that `run` on a server without an address gets this message.
 #[diagnostic::on_unimplemented(
-    message = "this server has no address to listen on, or `{Self}` is not a usable address",
+    message = "this server has no address to listen on",
     label = "call `.bind(addr)` or `.bind_unix(path)` before `.run()`"
 )]
-pub trait ListenAddr: listen::Sealed {}
+pub trait IsBound {}
+
+impl IsBound for Bound {}
+
+/// An address that [`Server::bind`] can listen on: anything that implements [`ToSocketAddrs`],
+/// such as `"127.0.0.1:9527"` or `("::1", 9527)`.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not an address that a server can listen on",
+    label = "expected a TCP address, such as `\"127.0.0.1:9527\"` or `(\"::1\", 9527)`"
+)]
+pub trait ListenAddr: ToSocketAddrs {}
 
 impl<A: ToSocketAddrs> ListenAddr for A {}
 
-/// The path of the Unix socket that a server listens on, from [`Server::bind_unix`].
-#[cfg(unix)]
-pub struct UnixSocket(PathBuf);
-
-#[cfg(unix)]
-impl ListenAddr for UnixSocket {}
-
-mod listen {
-    use std::net::{SocketAddr, ToSocketAddrs};
-
-    use crate::acceptor::{self, Listener};
-
-    pub trait Sealed {
-        fn listen(&self) -> Listener;
-    }
-
-    impl<A: ToSocketAddrs> Sealed for A {
-        fn listen(&self) -> Listener {
-            let addrs: Vec<SocketAddr> = self
-                .to_socket_addrs()
-                .expect("should resolve the address passed to `bind`")
-                .collect();
-            Listener::Tcp(acceptor::bind_any(&addrs))
-        }
-    }
-
+/// One thing that the server listens on, bound when it starts.
+enum Listen {
+    /// The addresses that one call to `bind` resolved to; the first that can be bound is used.
+    Tcp(Vec<SocketAddr>),
     #[cfg(unix)]
-    impl Sealed for super::UnixSocket {
-        fn listen(&self) -> Listener {
-            Listener::Unix(acceptor::bind_unix(&self.0), self.0.clone())
+    Unix(PathBuf),
+}
+
+impl Listen {
+    fn bind(&self) -> acceptor::Listener {
+        match self {
+            Self::Tcp(addrs) => acceptor::Listener::Tcp(acceptor::bind_any(addrs)),
+            #[cfg(unix)]
+            Self::Unix(path) => acceptor::Listener::Unix(acceptor::bind_unix(path), path.clone()),
         }
     }
 }
@@ -144,7 +141,7 @@ where
 
 pub struct Server<F, A = Unbound, M = SyncFactory, B = ()> {
     factory: Arc<F>,
-    socket_addrs: A,
+    listen: Vec<Listen>,
     workers: usize,
     control: Arc<Control>,
     signals: bool,
@@ -152,7 +149,7 @@ pub struct Server<F, A = Unbound, M = SyncFactory, B = ()> {
     shutdown_timeout: Duration,
     header_read_timeout: Option<Duration>,
     on_ready: B,
-    _marker: PhantomData<fn() -> M>,
+    _marker: PhantomData<fn() -> (A, M)>,
 }
 
 type ShutdownSignal = Box<dyn FnOnce() -> Pin<Box<dyn Future<Output = ()>>> + Send>;
@@ -164,7 +161,7 @@ where
     pub fn new(factory: F) -> Self {
         Self {
             factory: Arc::new(factory),
-            socket_addrs: Unbound,
+            listen: Vec::new(),
             workers: 0,
             control: Control::new(),
             signals: true,
@@ -182,13 +179,46 @@ where
     F: AppFactory<M>,
     B: ReadyJobs,
 {
-    pub fn bind<A2>(self, addrs: A2) -> Server<F, A2, M, B>
+    /// Listens on a TCP address. If `addr` resolves to several addresses, as `"localhost:9527"`
+    /// does to `127.0.0.1` and `::1`, the server listens on the first one that it can bind.
+    ///
+    /// Each call adds an address, and the server serves all of them, together with the sockets of
+    /// [`bind_unix`](Self::bind_unix). Bind `127.0.0.1` and `::1` separately, for example, to accept
+    /// clients on both IPv4 and IPv6. The server fails to start if any of them can't be bound.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `addr` can't be resolved.
+    pub fn bind<A2>(mut self, addr: A2) -> Server<F, Bound, M, B>
     where
         A2: ListenAddr,
     {
+        let addrs = addr
+            .to_socket_addrs()
+            .expect("should resolve the address passed to `bind`")
+            .collect();
+        self.listen.push(Listen::Tcp(addrs));
+        self.into_bound()
+    }
+
+    /// Listens on a Unix socket at `path`. A reverse proxy on the same machine can reach the
+    /// server through the socket's file, and the file's permissions decide who else can. Requests
+    /// that arrive on it have no [`peer_addr`](crate::Request::peer_addr).
+    ///
+    /// Each call adds a socket, and the server serves all of them, together with the addresses of
+    /// [`bind`](Self::bind). A socket file that a stopped server left behind is replaced. The
+    /// server fails to start if another server is listening on `path`, or if `path` is a file
+    /// that isn't a socket. It removes the socket file when it stops.
+    #[cfg(unix)]
+    pub fn bind_unix(mut self, path: impl Into<PathBuf>) -> Server<F, Bound, M, B> {
+        self.listen.push(Listen::Unix(path.into()));
+        self.into_bound()
+    }
+
+    fn into_bound(self) -> Server<F, Bound, M, B> {
         Server {
             factory: self.factory,
-            socket_addrs: addrs,
+            listen: self.listen,
             workers: self.workers,
             control: self.control,
             signals: self.signals,
@@ -198,18 +228,6 @@ where
             on_ready: self.on_ready,
             _marker: PhantomData,
         }
-    }
-
-    /// Listens on a Unix socket at `path`, instead of a TCP address. A reverse proxy on the same
-    /// machine can reach the server through the socket's file, and the file's permissions decide
-    /// who else can. Requests have no [`peer_addr`](crate::Request::peer_addr).
-    ///
-    /// A socket file that a stopped server left behind is replaced. The server fails to start if
-    /// another server is listening on `path`, or if `path` is a file that isn't a socket. It
-    /// removes the socket file when it stops.
-    #[cfg(unix)]
-    pub fn bind_unix(self, path: impl Into<PathBuf>) -> Server<F, UnixSocket, M, B> {
-        self.bind(UnixSocket(path.into()))
     }
 
     pub fn workers(mut self, num: usize) -> Self {
@@ -253,7 +271,7 @@ where
     {
         Server {
             factory: self.factory,
-            socket_addrs: self.socket_addrs,
+            listen: self.listen,
             workers: self.workers,
             control: self.control,
             signals: self.signals,
@@ -271,7 +289,7 @@ where
 
     pub fn run(self)
     where
-        A: ListenAddr,
+        A: IsBound,
     {
         let mut core_ids = core_affinity::get_core_ids().expect("no reason to fail");
         if self.workers > 0 && self.workers < core_ids.len() {
@@ -281,9 +299,12 @@ where
         let factory = self.factory;
         let app_factory = async move || factory.build().await;
 
-        let listener = listen::Sealed::listen(&self.socket_addrs);
-        trace!("Listening on {listener:?}");
-        let socket_file = listener.socket_file();
+        let listeners: Vec<_> = self.listen.iter().map(Listen::bind).collect();
+        trace!("Listening on {listeners:?}");
+        let socket_files: Vec<_> = listeners
+            .iter()
+            .filter_map(acceptor::Listener::socket_file)
+            .collect();
 
         if let Some(signal) = self.shutdown_signal {
             let shutdown = ShutdownHandle(Arc::clone(&self.control));
@@ -303,14 +324,14 @@ where
         };
         spawn_workers(
             core_ids,
-            listener,
+            listeners,
             &Arc::new(app_factory),
             self.on_ready,
             &shutdown,
             self.header_read_timeout,
         );
         shutdown.control.draining.fire();
-        if let Some(path) = socket_file {
+        for path in socket_files {
             let _ = std::fs::remove_file(path);
         }
     }
@@ -318,7 +339,7 @@ where
 
 fn spawn_workers<R, F, B>(
     core_ids: Vec<core_affinity::CoreId>,
-    listener: acceptor::Listener,
+    listeners: Vec<acceptor::Listener>,
     factory: &Arc<F>,
     on_ready: B,
     shutdown: &Shutdown,
@@ -352,7 +373,7 @@ fn spawn_workers<R, F, B>(
         }
         drop(ready_tx);
 
-        let accept = move || acceptor.run(listener, ready_rx, &shutdown.control, shutdown.signals);
+        let accept = move || acceptor.run(listeners, ready_rx, &shutdown.control, shutdown.signals);
         if on_ready.is_empty() {
             return accept();
         }
