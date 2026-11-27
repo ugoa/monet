@@ -4,7 +4,10 @@ pub mod compression;
 pub mod cors;
 pub mod timeout;
 
-use std::{any::type_name, marker::PhantomData};
+use std::{
+    any::{Any, type_name},
+    marker::PhantomData,
+};
 
 use crate::{
     request::Request,
@@ -13,7 +16,7 @@ use crate::{
     state::{StateMetadata, States},
 };
 
-pub trait Middleware: 'static {
+pub trait Middleware: Any {
     #[must_use]
     fn transform<'a>(
         &'a self,

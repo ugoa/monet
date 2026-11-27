@@ -199,7 +199,9 @@ work too, as long as every parameter has a type: `get(async |_req: Request| "ok"
 A status, headers, or both can go in front of any response in a tuple: `(StatusCode, T)`,
 `(headers, T)` or `(StatusCode, headers, T)`. The headers are a `HeaderMap` or an array of pairs,
 such as `[(header::CACHE_CONTROL, "no-store")]`, and they replace the body's headers of the same
-name. `Redirect::to(uri)` answers with a `303 See Other`, the usual reply to a posted form, and
+name. Headers alone are a response too, with an empty body, so `(StatusCode::CREATED,
+[(header::LOCATION, url)])` works. A status in front never hides a 5xx, such as the 500 for an
+invalid header. `Redirect::to(uri)` answers with a `303 See Other`, the usual reply to a posted form, and
 `Redirect::temporary` and `Redirect::permanent` with a `307` and a `308`.
 
 ### States
@@ -243,7 +245,8 @@ chunk with `chunk()`. A field borrows the form until it is dropped, so asking fo
 while one is still alive doesn't compile.
 
 Cookies need the `cookie` feature, which re-exports the `cookie` crate as `monet::cookie`. A cookie
-goes in the headers slot of a response tuple, and an array of cookies sets several:
+goes in the headers slot of a response tuple, or stands alone as a response with an empty body, and
+an array of cookies sets several:
 
 ```rust
 use monet::cookie::{Cookie, SameSite};

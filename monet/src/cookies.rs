@@ -4,7 +4,10 @@
 use cookie::{Cookie, CookieBuilder};
 use http::{HeaderMap, HeaderValue, header};
 
-use crate::{Request, response::IntoHeaders};
+use crate::{
+    Request,
+    response::{IntoHeaders, IntoResponse, Response, with_headers},
+};
 
 impl Request {
     /// The cookies that the client sent, in its `Cookie` headers. A cookie that can't be parsed is
@@ -56,6 +59,26 @@ impl<const N: usize> IntoHeaders for [Cookie<'_>; N] {
             set_cookie(&mut headers, cookie)?;
         }
         Ok(headers)
+    }
+}
+
+/// Cookies alone are a response with an empty body, so a status can go in front of them:
+/// `(StatusCode::NO_CONTENT, cookie)`.
+impl IntoResponse for Cookie<'_> {
+    fn into_response(self) -> Response {
+        with_headers(().into_response(), self)
+    }
+}
+
+impl IntoResponse for CookieBuilder<'_> {
+    fn into_response(self) -> Response {
+        with_headers(().into_response(), self)
+    }
+}
+
+impl<const N: usize> IntoResponse for [Cookie<'_>; N] {
+    fn into_response(self) -> Response {
+        with_headers(().into_response(), self)
     }
 }
 
@@ -126,8 +149,24 @@ mod tests {
     }
 
     #[test]
+    fn cookies_alone_are_a_response_with_an_empty_body() {
+        let resp = (StatusCode::NO_CONTENT, Cookie::new("theme", "dark")).into_response();
+        assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+        assert_eq!(resp.headers()[header::SET_COOKIE], "theme=dark");
+
+        let resp = Cookie::build(("lang", "en")).path("/").into_response();
+        assert_eq!(resp.headers()[header::SET_COOKIE], "lang=en; Path=/");
+
+        let resp = [Cookie::new("a", "1"), Cookie::new("b", "2")].into_response();
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(resp.headers().get_all(header::SET_COOKIE).iter().count(), 2);
+    }
+
+    #[test]
     fn a_cookie_that_isnt_a_valid_header_is_a_server_error() {
         let resp = (Cookie::new("a", "line\nbreak"), "hi").into_response();
+        assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let resp = (StatusCode::OK, Cookie::new("a", "line\nbreak")).into_response();
         assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
     }
 }

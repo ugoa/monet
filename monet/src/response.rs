@@ -68,11 +68,12 @@ impl IntoResponse for Box<str> {
     }
 }
 
-/// `(status, body)` answers with `body`'s response, under another status.
 impl<R: IntoResponse> IntoResponse for (StatusCode, R) {
     fn into_response(self) -> Response {
         let mut resp = self.1.into_response();
-        *resp.status_mut() = self.0;
+        if !resp.status().is_server_error() {
+            *resp.status_mut() = self.0;
+        }
         resp
     }
 }
@@ -115,8 +116,22 @@ where
     }
 }
 
+/// Headers alone are a response with an empty body, so a status can go in front of them:
+/// `(StatusCode::CREATED, [(header::LOCATION, "/items/7")])`.
+impl<K, V, const N: usize> IntoResponse for [(K, V); N]
+where
+    K: TryInto<HeaderName>,
+    K::Error: Display,
+    V: TryInto<HeaderValue>,
+    V::Error: Display,
+{
+    fn into_response(self) -> Response {
+        with_headers(().into_response(), self)
+    }
+}
+
 /// Adds `headers` to `resp`, replacing its values for the same names.
-fn with_headers(mut resp: Response, headers: impl IntoHeaders) -> Response {
+pub(crate) fn with_headers(mut resp: Response, headers: impl IntoHeaders) -> Response {
     match headers.into_headers() {
         Ok(headers) => {
             resp.headers_mut().extend(headers);
@@ -391,8 +406,22 @@ mod tests {
     }
 
     #[test]
+    fn headers_alone_are_a_response_with_an_empty_body() {
+        let resp = (StatusCode::CREATED, [(header::LOCATION, "/items/7")]).into_response();
+        assert_eq!(resp.status(), StatusCode::CREATED);
+        assert_eq!(resp.headers()[header::LOCATION], "/items/7");
+        assert_eq!(http_body::Body::size_hint(resp.body()).exact(), Some(0));
+
+        let resp = [("x-a", "1"), ("x-a", "2")].into_response();
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(resp.headers().get_all("x-a").iter().count(), 2);
+    }
+
+    #[test]
     fn an_invalid_header_is_a_server_error_even_with_another_status() {
         let resp = (StatusCode::CREATED, [("bad name", "x")], "body").into_response();
+        assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let resp = (StatusCode::CREATED, [("bad name", "x")]).into_response();
         assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
         let resp = ([("x-ok", "bad\nvalue")], "body").into_response();
         assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
