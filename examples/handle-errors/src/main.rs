@@ -148,9 +148,11 @@ impl<E: Into<Error>> From<E> for ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        let mut resp = Json(json!({ "error": self.0.to_string() })).into_response();
-        *resp.status_mut() = self.0.status();
-        resp
+        (
+            self.0.status(),
+            Json(json!({ "error": self.0.to_string() })),
+        )
+            .into_response()
     }
 }
 

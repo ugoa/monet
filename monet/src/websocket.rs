@@ -60,7 +60,6 @@ use thiserror::Error as ThisError;
 
 use crate::{
     Request, ShutdownHandle, States,
-    body::Body,
     error::reject,
     middleware::body_limit::DEFAULT_BODY_LIMIT,
     response::{IntoResponse, Response},
@@ -307,15 +306,19 @@ impl WebSocketUpgrade {
             })
         })));
 
-        let mut resp = Response::new(Body::empty());
-        *resp.status_mut() = StatusCode::SWITCHING_PROTOCOLS;
-        let headers = resp.headers_mut();
-        headers.insert(header::CONNECTION, HeaderValue::from_static("upgrade"));
-        headers.insert(header::UPGRADE, HeaderValue::from_static("websocket"));
         let accept = HeaderValue::try_from(self.accept).expect(crate::NEVER_FAIL);
-        headers.insert(header::SEC_WEBSOCKET_ACCEPT, accept);
+        let mut resp = (
+            StatusCode::SWITCHING_PROTOCOLS,
+            [
+                (header::CONNECTION, HeaderValue::from_static("upgrade")),
+                (header::UPGRADE, HeaderValue::from_static("websocket")),
+                (header::SEC_WEBSOCKET_ACCEPT, accept),
+            ],
+        )
+            .into_response();
         if let Some(protocol) = self.protocol {
-            headers.insert(header::SEC_WEBSOCKET_PROTOCOL, protocol);
+            resp.headers_mut()
+                .insert(header::SEC_WEBSOCKET_PROTOCOL, protocol);
         }
         resp
     }

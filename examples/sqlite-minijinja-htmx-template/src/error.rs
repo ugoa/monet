@@ -2,7 +2,7 @@
 //! to its form, and an internal failure is logged with its causes while the client only learns
 //! that something went wrong.
 
-use http::{HeaderValue, StatusCode};
+use http::StatusCode;
 use monet::{FormError, IntoResponse, PathError, QueryError, Response};
 
 #[derive(Debug, thiserror::Error)]
@@ -60,11 +60,6 @@ impl IntoResponse for AppError {
 /// A 422 that htmx swaps into `error_target`, instead of into the target of the request, which
 /// stays unchanged. The page lets htmx swap a 422, while it leaves other errors to the banner.
 fn invalid(message: &'static str, error_target: &str) -> Response {
-    let mut resp = (StatusCode::UNPROCESSABLE_ENTITY, message).into_response();
-    let headers = resp.headers_mut();
-    if let Ok(target) = HeaderValue::from_str(error_target) {
-        headers.insert("hx-retarget", target);
-    }
-    headers.insert("hx-reswap", HeaderValue::from_static("innerHTML"));
-    resp
+    let headers = [("hx-retarget", error_target), ("hx-reswap", "innerHTML")];
+    (StatusCode::UNPROCESSABLE_ENTITY, headers, message).into_response()
 }
