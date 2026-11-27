@@ -1,7 +1,7 @@
 //! Cross-origin requests with `Cors`: a page on one origin calls an API on another.
 //!
 //! Run it with `cargo run -p cors`, or on compio with `cargo run -p cors --features compio`, then
-//! open http://localhost:9527 in a browser. It listens on `0.0.0.0:9527`. The page calls the API
+//! open http://localhost:9527 in a browser. It listens on `127.0.0.1:9527`. The page calls the API
 //! at http://127.0.0.1:9527. The host differs, so the browser treats it as another origin and
 //! applies CORS, although both are this server. Each button shows one case:
 //!
@@ -15,8 +15,8 @@
 //!
 //! The terminal logs each request with its origin, so you can watch the preflights arrive. Open
 //! the page at http://127.0.0.1:9527 instead, and the API is on the page's own origin: the browser
-//! sends no preflights, and the buttons work without any CORS headers. Open it at
-//! http://0.0.0.0:9527, an origin that the API doesn't allow, and every call fails.
+//! sends no preflights, and the buttons work without any CORS headers. Change the origin that
+//! `allow_origins` lists in `main`, and every call from the page fails.
 //!
 //! The same requests from a terminal, where nothing enforces CORS:
 //!
@@ -131,6 +131,6 @@ fn main() {
         (router, States::new().add(Note::default()))
     })
     .workers(1)
-    .bind("0.0.0.0:9527")
+    .bind("127.0.0.1:9527")
     .run();
 }

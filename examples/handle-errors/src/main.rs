@@ -1,38 +1,38 @@
 //! How monet rejects a request that it can't read, and how a handler reports its own failures.
 //!
 //! Run it with `cargo run -p handle-errors`, then try these in another terminal. It listens on
-//! `0.0.0.0:9527`. The server logs every rejection under the `monet::rejection` target: a 4xx at
+//! `127.0.0.1:9527`. The server logs every rejection under the `monet::rejection` target: a 4xx at
 //! TRACE, and a 5xx, which means a bug in the app, at ERROR.
 //!
 //! ```sh
 //! # Each request method has its own error, and each error has its own status.
 //! J='content-type: application/json'
-//! curl -i -H "$J" -d '{"name":"bob","age":30}' 0.0.0.0:9527/signup         # 200
-//! curl -i -d '{"name":"bob","age":30}' 0.0.0.0:9527/signup                 # 415: not JSON
-//! curl -i -H "$J" -d '{"name":' 0.0.0.0:9527/signup                         # 400: broken JSON
-//! curl -i -H "$J" -d '{"name":"bob","age":"old"}' 0.0.0.0:9527/signup       # 422: wrong type
-//! curl -i -d 'name=bob&age=old' 0.0.0.0:9527/signup-form                    # 422: wrong type
-//! curl -i '0.0.0.0:9527/search?page=two'                                    # 400
-//! curl -i 0.0.0.0:9527/users/abc                                            # 400
+//! curl -i -H "$J" -d '{"name":"bob","age":30}' 127.0.0.1:9527/signup       # 200
+//! curl -i -d '{"name":"bob","age":30}' 127.0.0.1:9527/signup               # 415: not JSON
+//! curl -i -H "$J" -d '{"name":' 127.0.0.1:9527/signup                       # 400: broken JSON
+//! curl -i -H "$J" -d '{"name":"bob","age":"old"}' 127.0.0.1:9527/signup     # 422: wrong type
+//! curl -i -d 'name=bob&age=old' 127.0.0.1:9527/signup-form                  # 422: wrong type
+//! curl -i '127.0.0.1:9527/search?page=two'                                  # 400
+//! curl -i 127.0.0.1:9527/users/abc                                          # 400
 //!
 //! # A body is read up to 2 MiB, unless `BodyLimit` sets another limit.
-//! head -c 3000000 /dev/zero | curl -i --data-binary @- 0.0.0.0:9527/upload      # 413
-//! head -c 3000000 /dev/zero | curl -i --data-binary @- 0.0.0.0:9527/big/upload  # 200
+//! head -c 3000000 /dev/zero | curl -i --data-binary @- 127.0.0.1:9527/upload      # 413
+//! head -c 3000000 /dev/zero | curl -i --data-binary @- 127.0.0.1:9527/big/upload  # 200
 //!
 //! # One handler uses `?` on monet's errors, the app's own error and a `StatusCode`.
-//! curl -i 0.0.0.0:9527/balance/alice                                        # 200
-//! curl -i 0.0.0.0:9527/balance/bob                                          # 402
-//! curl -i 0.0.0.0:9527/balance/carol                                        # 404
+//! curl -i 127.0.0.1:9527/balance/alice                                      # 200
+//! curl -i 127.0.0.1:9527/balance/bob                                        # 402
+//! curl -i 127.0.0.1:9527/balance/carol                                      # 404
 //!
 //! # The app's own error format, built from the status and the message of monet's error.
-//! curl -i -H "$J" -d '{"name":"bob","age":"old"}' 0.0.0.0:9527/api/signup   # 422, as JSON
+//! curl -i -H "$J" -d '{"name":"bob","age":"old"}' 127.0.0.1:9527/api/signup # 422, as JSON
 //!
 //! # A handler matches only the errors that its request method can return.
-//! curl -i -d '{"name":"bob","age":30}' 0.0.0.0:9527/strict-signup          # 415, its own text
+//! curl -i -d '{"name":"bob","age":30}' 127.0.0.1:9527/strict-signup        # 415, its own text
 //!
 //! # An app error type derived with thiserror. Each variant picks its status, and monet's errors
 //! # convert into it with `#[from]`.
-//! T='0.0.0.0:9527/transfer'
+//! T='127.0.0.1:9527/transfer'
 //! curl -i -H "$J" -d '{"from":"alice","to":"bob","amount":10}' $T          # 200
 //! curl -i -H "$J" -d '{"from":"alice","to":"zed","amount":10}' $T          # 404: no such account
 //! curl -i -H "$J" -d '{"from":"bob","to":"alice","amount":10}' $T          # 409: not enough money
@@ -41,14 +41,14 @@
 //!
 //! # anyhow for failures that aren't the client's fault: the client gets a bare 500, and the log
 //! # gets the whole chain of causes.
-//! curl -i 0.0.0.0:9527/reports/2024                                         # 200
-//! curl -i 0.0.0.0:9527/reports/2025                                         # 500: corrupt data
-//! curl -i 0.0.0.0:9527/reports/1999                                         # 404
-//! curl -i 0.0.0.0:9527/reports/last-year                                    # 400: from monet
+//! curl -i 127.0.0.1:9527/reports/2024                                       # 200
+//! curl -i 127.0.0.1:9527/reports/2025                                       # 500: corrupt data
+//! curl -i 127.0.0.1:9527/reports/1999                                       # 404
+//! curl -i 127.0.0.1:9527/reports/last-year                                  # 400: from monet
 //!
 //! # Bugs in the app are 500s, and are logged at ERROR.
-//! curl -i 0.0.0.0:9527/route-bug    # the route has no path parameters
-//! curl -i 0.0.0.0:9527/panic        # the handler panics; the connection stays open
+//! curl -i 127.0.0.1:9527/route-bug  # the route has no path parameters
+//! curl -i 127.0.0.1:9527/panic      # the handler panics; the connection stays open
 //! ```
 
 use std::io;
@@ -306,6 +306,6 @@ fn main() {
             .at("/route-bug", get(route_bug))
             .at("/panic", get(panic))
     })
-    .bind("0.0.0.0:9527")
+    .bind("127.0.0.1:9527")
     .run();
 }

@@ -4,10 +4,10 @@
 //!
 //! Run it with `cargo run -p custom-shutdown-signal`, or on compio with
 //! `cargo run -p custom-shutdown-signal --features compio`. It prints its pid and listens on
-//! `0.0.0.0:9527`. In another terminal:
+//! `127.0.0.1:9527`. In another terminal:
 //!
 //! ```sh
-//! curl 0.0.0.0:9527/slow &    # a 5s request, then within 5s:
+//! curl 127.0.0.1:9527/slow &  # a 5s request, then within 5s:
 //! kill -HUP <pid>             # the request still gets its answer, then the server stops
 //! ```
 //!
@@ -59,7 +59,7 @@ fn main() {
 
     println!("pid {}", process::id());
     monet::Server::new(|| Router::new().at("/slow", get(slow)))
-        .bind("0.0.0.0:9527")
+        .bind("127.0.0.1:9527")
         .workers(2)
         .shutdown_timeout(Duration::from_secs(10))
         .shutdown_signal(stop_trigger)

@@ -2,22 +2,22 @@
 //! the raw body, and a value that a middleware adds.
 //!
 //! Run it with `cargo run -p parse-request`, then try these in another terminal. It listens on
-//! `0.0.0.0:9527`.
+//! `127.0.0.1:9527`.
 //!
 //! ```sh
-//! curl 0.0.0.0:9527/path/42/alice
-//! curl '0.0.0.0:9527/query?page=2&per_page=10'
-//! curl '0.0.0.0:9527/raw-query?a=1&b'
-//! curl -H 'user-agent: demo' 0.0.0.0:9527/headers
-//! curl -b 'theme=dark; lang=en' 0.0.0.0:9527/cookies
-//! curl -d 'name=alice&email=a@b.c' 0.0.0.0:9527/form
-//! curl -F title=holiday -F photo=@Cargo.toml 0.0.0.0:9527/upload
-//! curl -i -d 'title=holiday' 0.0.0.0:9527/upload           # 415: not a multipart form
-//! curl -H 'content-type: application/json' -d '{"email":"a@b.c","password":"x"}' 0.0.0.0:9527/json
-//! curl -d 'raw bytes' 0.0.0.0:9527/bytes
+//! curl 127.0.0.1:9527/path/42/alice
+//! curl '127.0.0.1:9527/query?page=2&per_page=10'
+//! curl '127.0.0.1:9527/raw-query?a=1&b'
+//! curl -H 'user-agent: demo' 127.0.0.1:9527/headers
+//! curl -b 'theme=dark; lang=en' 127.0.0.1:9527/cookies
+//! curl -d 'name=alice&email=a@b.c' 127.0.0.1:9527/form
+//! curl -F title=holiday -F photo=@Cargo.toml 127.0.0.1:9527/upload
+//! curl -i -d 'title=holiday' 127.0.0.1:9527/upload         # 415: not a multipart form
+//! curl -H 'content-type: application/json' -d '{"email":"a@b.c","password":"x"}' 127.0.0.1:9527/json
+//! curl -d 'raw bytes' 127.0.0.1:9527/bytes
 //!
-//! curl -H 'user: alice' 0.0.0.0:9527/me
-//! curl 0.0.0.0:9527/me                                    # 401
+//! curl -H 'user: alice' 127.0.0.1:9527/me
+//! curl 127.0.0.1:9527/me                                  # 401
 //! ```
 
 use http::StatusCode;
@@ -150,6 +150,6 @@ fn main() {
             .at("/bytes", post(bytes))
             .merge(Router::new().at("/me", get(me)).wrap(authenticate))
     })
-    .bind("0.0.0.0:9527")
+    .bind("127.0.0.1:9527")
     .run();
 }

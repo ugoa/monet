@@ -59,7 +59,7 @@ fn main() {
             .add(Visits::default());
         (router, states)
     })
-    .bind("0.0.0.0:9527")
+    .bind("127.0.0.1:9527")
     .run();
 }
 ```

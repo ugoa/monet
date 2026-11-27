@@ -3,11 +3,11 @@
 //!
 //! Run it with `cargo run -p server-sent-events`, or on compio with
 //! `cargo run -p server-sent-events --features compio`, then open http://localhost:9527 in a
-//! browser. It listens on `0.0.0.0:9527`. From a terminal:
+//! browser. It listens on `127.0.0.1:9527`. From a terminal:
 //!
 //! ```sh
-//! curl -N 0.0.0.0:9527/clock   # an event every second, and a comment after 5s of silence
-//! curl -N 0.0.0.0:9527/lines   # five lines, one every half second
+//! curl -N 127.0.0.1:9527/clock # an event every second, and a comment after 5s of silence
+//! curl -N 127.0.0.1:9527/lines # five lines, one every half second
 //! ```
 //!
 //! The clock never ends on its own, but it ends when the server starts a graceful stop, so Ctrl-C
@@ -90,6 +90,6 @@ fn main() {
             .at("/clock", get(clock))
             .at("/lines", get(lines))
     })
-    .bind("0.0.0.0:9527")
+    .bind("127.0.0.1:9527")
     .run();
 }

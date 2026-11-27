@@ -2,17 +2,17 @@
 //! wraps.
 //!
 //! Run it with `cargo run -p define-middleware`, then try these in another terminal. It listens on
-//! `0.0.0.0:9527`.
+//! `127.0.0.1:9527`.
 //!
 //! ```sh
-//! curl -i 0.0.0.0:9527/order            # stdout: GET /order, outer >, inner >, handler, inner <, outer <
-//! curl -i 0.0.0.0:9527/order/skipped    # stdout: GET /order/skipped, handler
+//! curl -i 127.0.0.1:9527/order          # stdout: GET /order, outer >, inner >, handler, inner <, outer <
+//! curl -i 127.0.0.1:9527/order/skipped  # stdout: GET /order/skipped, handler
 //!
-//! curl 0.0.0.0:9527/private             # 401
-//! curl -H 'token: secret' 0.0.0.0:9527/private
-//! curl -H 'token: secret' 0.0.0.0:9527/private/stats
+//! curl 127.0.0.1:9527/private           # 401
+//! curl -H 'token: secret' 127.0.0.1:9527/private
+//! curl -H 'token: secret' 127.0.0.1:9527/private/stats
 //!
-//! curl -i 0.0.0.0:9527/panic            # 500, and the worker keeps serving
+//! curl -i 127.0.0.1:9527/panic          # 500, and the worker keeps serving
 //! ```
 
 use std::cell::{Cell, RefCell};
@@ -131,7 +131,7 @@ fn main() {
             .add(Tokens(vec!["secret"]));
         (router, states)
     })
-    .bind("0.0.0.0:9527")
+    .bind("127.0.0.1:9527")
     .workers(1)
     .run();
 }
