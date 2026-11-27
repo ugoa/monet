@@ -46,6 +46,7 @@ use std::{
 use async_tungstenite::{
     WebSocketStream,
     tungstenite::{
+        error::CapacityError,
         handshake::derive_accept_key,
         protocol::{Role, WebSocketConfig},
     },
@@ -239,8 +240,9 @@ impl WebSocketUpgrade {
     }
 
     /// The largest message, and the largest frame, that the client may send. It defaults to
-    /// 2 MiB, like the request body limit. A larger message makes [`WebSocket::recv`] return an
-    /// [`Error::Capacity`].
+    /// 2 MiB, like the request body limit. A larger message ends the socket: the client gets a
+    /// `Close` with [`CloseCode::Size`] (1009), the connection is closed, and then
+    /// [`WebSocket::recv`] returns an [`Error::Capacity`], and then `None`.
     pub fn max_message_size(mut self, bytes: usize) -> Self {
         self.max_message_size = bytes;
         self
@@ -295,7 +297,7 @@ impl WebSocketUpgrade {
                 let socket = WebSocket {
                     inner,
                     protocol,
-                    closing: None,
+                    ending: None,
                     keepalive: keepalive.map(Keepalive::new),
                     timed_out: false,
                     shutdown: states.expect::<ShutdownHandle>().clone(),
@@ -327,8 +329,9 @@ impl WebSocketUpgrade {
 pub struct WebSocket {
     inner: WebSocketStream<Io>,
     protocol: Option<HeaderValue>,
-    /// The client's `Close` message, held back until the reply is sent.
-    closing: Option<Message>,
+    /// What the stream returns once the connection is closed: the client's `Close` message, held
+    /// back until the reply is sent, or the error that ended the socket.
+    ending: Option<Result<Message, Error>>,
     keepalive: Option<Keepalive>,
     /// Whether the client was found silent by the keepalive, which ends the stream.
     timed_out: bool,
@@ -398,7 +401,7 @@ impl Stream for WebSocket {
         if self.timed_out {
             return Poll::Ready(None);
         }
-        if self.closing.is_none() {
+        if self.ending.is_none() {
             let Poll::Ready(next) = self.inner.poll_next_unpin(cx) else {
                 return self.poll_keepalive(cx);
             };
@@ -406,7 +409,17 @@ impl Stream for WebSocket {
                 keepalive.answered = true;
             }
             match next {
-                Some(Ok(msg @ Message::Close(_))) => self.closing = Some(msg),
+                Some(Ok(msg @ Message::Close(_))) => self.ending = Some(Ok(msg)),
+                // The stream ends after an error, so the socket can't go on. Tell the client why
+                // before closing the connection, without waiting for its reply.
+                Some(Err(err @ Error::Capacity(CapacityError::MessageTooLong { .. }))) => {
+                    let frame = CloseFrame {
+                        code: CloseCode::Size,
+                        reason: "message too big".into(),
+                    };
+                    let _ = self.inner.start_send_unpin(Message::Close(Some(frame)));
+                    self.ending = Some(Err(err));
+                }
                 None => {
                     let _ = ready!(Pin::new(self.inner.get_mut()).poll_close(cx));
                     return Poll::Ready(None);
@@ -419,7 +432,7 @@ impl Stream for WebSocket {
         // matters on compio, where writes are buffered until they're flushed.
         let _ = ready!(self.inner.poll_flush_unpin(cx));
         let _ = ready!(Pin::new(self.inner.get_mut()).poll_close(cx));
-        Poll::Ready(self.closing.take().map(Ok))
+        Poll::Ready(self.ending.take())
     }
 }
 

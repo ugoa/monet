@@ -35,6 +35,10 @@
   `socket.close()` waits for the client to finish the closing handshake.
 - A message, and a frame, may be up to 2 MiB by default, the same as a request body, rather than
   tungstenite's 64 MiB. Browsers usually send a message as one frame, so one setting covers both.
+- A larger message ends the socket, because the stream can't be read after the error. monet
+  sends a `Close` with code 1009 (message too big) and closes the connection without waiting for
+  the client's reply, as RFC 6455 does when it fails a connection. The callback gets the error
+  afterwards, so the client learns why even when the callback stops reading at the first error.
 - `keepalive(interval)` is off by default. When on, the socket pings the client at each interval
   and ends with a `TimedOut` error if nothing arrived since the last ping. It runs inside the
   socket's `Stream`, so it needs no task of its own, but it only works while the socket is read.

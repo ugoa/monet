@@ -4,7 +4,10 @@ use std::{
     io::{Read, Write},
     net::TcpStream,
     rc::Rc,
-    sync::mpsc,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -92,6 +95,9 @@ async fn needs_missing_state(req: Request) -> Result<Response> {
         .on_upgrade(async |_socket: WebSocket, _missing: &Missing| {}))
 }
 
+/// Whether the `small` callback got the error for a message over its limit.
+static SAW_TOO_BIG: AtomicBool = AtomicBool::new(false);
+
 async fn small(req: Request) -> Result<Response> {
     Ok(req
         .into_websocket()?
@@ -99,11 +105,14 @@ async fn small(req: Request) -> Result<Response> {
         .on_upgrade(async |mut socket: WebSocket| {
             while let Some(msg) = socket.recv().await {
                 let reply = match msg {
-                    Ok(Message::Text(text)) => text,
-                    Err(Error::Capacity(_)) => "too big".into(),
+                    Ok(msg @ Message::Text(_)) => msg,
+                    Err(Error::Capacity(_)) => {
+                        SAW_TOO_BIG.store(true, Ordering::SeqCst);
+                        continue;
+                    }
                     _ => continue,
                 };
-                if socket.send(Message::text(reply)).await.is_err() {
+                if socket.send(reply).await.is_err() {
                     break;
                 }
             }
@@ -412,7 +421,7 @@ fn a_callback_that_needs_a_missing_state_fails_the_handshake() {
 }
 
 #[test]
-fn a_message_over_the_size_limit_is_an_error() {
+fn a_message_over_the_size_limit_closes_the_socket_with_1009() {
     serve(39672);
     let (mut socket, _) =
         tungstenite::client("ws://127.0.0.1:39672/small", connect(39672)).unwrap();
@@ -422,7 +431,21 @@ fn a_message_over_the_size_limit_is_an_error() {
         .send(Message::text("much longer than sixteen bytes"))
         .unwrap();
     let messages = read_to_end(&mut socket);
-    assert!(messages == [Message::text("too big")], "{messages:?}");
+    let close = Message::Close(Some(CloseFrame {
+        code: CloseCode::Size,
+        reason: "message too big".into(),
+    }));
+    assert!(messages == [close], "{messages:?}");
+
+    // The callback still gets the error, after the connection is closed.
+    let start = Instant::now();
+    while !SAW_TOO_BIG.load(Ordering::SeqCst) {
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "no error in the callback"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
 }
 
 #[test]
