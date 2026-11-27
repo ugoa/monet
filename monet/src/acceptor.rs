@@ -20,7 +20,6 @@ use tracing::{error, trace};
 use crate::shutdown::{Control, ShutdownHandle, SignalGuard, watch_signals};
 
 const BACKLOG: i32 = 1024;
-const LISTENER: usize = 0;
 
 pub(super) fn bind_any(addrs: &[SocketAddr]) -> TcpListener {
     let mut last_err = None;
@@ -192,7 +191,7 @@ pub(super) fn channels(n: usize) -> (Acceptor, Vec<Inbox>) {
 impl Acceptor {
     pub(super) fn run(
         mut self,
-        listener: Listener,
+        listeners: Vec<Listener>,
         ready: mpsc::Receiver<()>,
         control: &Arc<Control>,
         signals: bool,
@@ -211,24 +210,28 @@ impl Acceptor {
         control.ready.fire();
 
         let guard = signals.then(|| watch_signals(control));
-        if let Err(e) = self.accept(&listener, control) {
+        if let Err(e) = self.accept(&listeners, control) {
             error!("cannot accept connections: {e}");
         }
         guard
     }
 
-    fn accept(&mut self, listener: &Listener, control: &Control) -> io::Result<()> {
-        listener.set_nonblocking()?;
+    /// Accepts connections on every listener until the server drains. Each listener is registered
+    /// with the poller under its index.
+    fn accept(&mut self, listeners: &[Listener], control: &Control) -> io::Result<()> {
         if control.poller.get().is_none() {
             let _ = control.poller.set(Poller::new()?);
         }
         let poller = control.poller.get().expect(crate::NEVER_FAIL);
-        // SAFETY: the listener is removed from the poller below, before it is dropped.
-        unsafe { poller.add(listener, Event::readable(LISTENER))? };
-        trace!("Accepting connections on {listener:?}");
+        for (key, listener) in listeners.iter().enumerate() {
+            listener.set_nonblocking()?;
+            // SAFETY: every listener is removed from the poller below, before it is dropped.
+            unsafe { poller.add(listener, Event::readable(key))? };
+            trace!("Accepting connections on {listener:?}");
+        }
 
         let mut events = Events::new();
-        let result = loop {
+        let result = 'accept: loop {
             if control.draining.has_fired() {
                 break Ok(());
             }
@@ -238,17 +241,22 @@ impl Acceptor {
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                 Err(e) => break Err(e),
             }
-            if events.iter().all(|event| event.key != LISTENER) {
-                continue;
-            }
-            if !self.accept_ready(listener) {
-                break Ok(());
-            }
-            if let Err(e) = poller.modify(listener, Event::readable(LISTENER)) {
-                break Err(e);
+            // A wake-up from the shutdown has no event, so only listeners come up here.
+            for key in events.iter().map(|event| event.key) {
+                let Some(listener) = listeners.get(key) else {
+                    continue;
+                };
+                if !self.accept_ready(listener) {
+                    break 'accept Ok(());
+                }
+                if let Err(e) = poller.modify(listener, Event::readable(key)) {
+                    break 'accept Err(e);
+                }
             }
         };
-        poller.delete(listener)?;
+        for listener in listeners {
+            poller.delete(listener)?;
+        }
         result
     }
 

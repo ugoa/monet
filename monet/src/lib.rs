@@ -57,7 +57,7 @@ pub use crate::{
     router::{Next, Router, get, post},
     runtime::block_on,
     serve_dir::{ServeDir, ServeFile},
-    server::{IntoApp, ListenAddr, Server, Unbound},
+    server::{Bound, IntoApp, ListenAddr, Server, Unbound},
     shutdown::ShutdownHandle,
     state::States,
     types::{Form, Json, Path},
