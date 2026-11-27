@@ -47,6 +47,10 @@ pub enum Route {
 pub struct MethodRoute {
     pub map: HashMap<Method, Layers>,
     pub method_fallback: Option<Rc<dyn Handler>>,
+    /// The middlewares wrapped around the whole route. A request for a method that the route
+    /// doesn't handle runs through them on its way to the method fallback or the `405`, so that
+    /// a middleware such as `Cors` can answer it.
+    pub middlewares: Vec<Rc<dyn Middleware>>,
 }
 
 #[derive(Debug)]
@@ -158,10 +162,15 @@ impl Router {
                     {
                         Next::new(layers, states).run(req)
                     } else {
-                        return match &mr.method_fallback {
-                            Some(fallback) => fallback.call(states, req),
-                            None => Box::pin(ready(method_not_allowed(mr.allow()))),
+                        let unhandled: Rc<dyn Handler> = match &mr.method_fallback {
+                            Some(fallback) => Rc::clone(fallback),
+                            None => Rc::new(MethodNotAllowed(mr.allow())),
                         };
+                        let layers = Layers(Rc::new(RefCell::new(SharedLayers {
+                            handler: unhandled,
+                            middlewares: mr.middlewares.clone(),
+                        })));
+                        return Box::pin(Next::new(&layers, states).run(req));
                     }
                 }
             },
@@ -312,14 +321,17 @@ impl Router {
     }
 
     pub fn wrap<M>(mut self, mw: impl IntoMiddleware<M>) -> Self {
-        let shared: Rc<dyn Middleware> = Rc::new(mw.into_middleware());
+        let mw: Rc<dyn Middleware> = Rc::new(mw.into_middleware());
 
         self.routes.iter_mut().for_each(|route| match route {
-            Route::MethodRoute(mr) => mr.map.iter_mut().for_each(|(_, layers)| {
-                layers.push(Rc::clone(&shared));
-            }),
+            Route::MethodRoute(mr) => {
+                mr.map.iter_mut().for_each(|(_, layers)| {
+                    layers.push(Rc::clone(&mw));
+                });
+                mr.middlewares.push(Rc::clone(&mw));
+            }
             Route::Service(layers) => {
-                layers.push(Rc::clone(&shared));
+                layers.push(Rc::clone(&mw));
             }
             Route::FallBack(_) => (),
         });
@@ -355,6 +367,12 @@ impl Router {
             handler.need(&mut needs);
             record(problems, states, "handler", handler.name(), needs);
         };
+        let check_middleware = |problems: &mut Vec<(String, &'static str)>,
+                                middleware: &Rc<dyn Middleware>| {
+            let mut needs = Vec::new();
+            middleware.need(&mut needs);
+            record(problems, states, "middleware", middleware.name(), needs);
+        };
 
         if let Some(fallback) = &self.fallback {
             check_handler(&mut problems, fallback);
@@ -369,22 +387,19 @@ impl Router {
                         check_handler(&mut problems, fallback);
                     }
                     layers_of_route.extend(mr.map.values());
+                    // These run for unhandled methods, also on a route with no methods of its own.
+                    mr.middlewares
+                        .iter()
+                        .for_each(|mw| check_middleware(&mut problems, mw));
                 }
             }
             for layers in layers_of_route {
                 let shared = layers.0.borrow();
                 check_handler(&mut problems, &shared.handler);
-                for middleware in &shared.middlewares {
-                    let mut needs = Vec::new();
-                    middleware.need(&mut needs);
-                    record(
-                        &mut problems,
-                        states,
-                        "middleware",
-                        middleware.name(),
-                        needs,
-                    );
-                }
+                shared
+                    .middlewares
+                    .iter()
+                    .for_each(|mw| check_middleware(&mut problems, mw));
             }
         }
 
@@ -491,6 +506,7 @@ impl Route {
                             this.method_fallback = Some(Rc::clone(f))
                         }
                     }
+                    this.merge_middlewares(other);
                     other.map.iter().for_each(|(method, chain)| {
                         match this.map.entry(method.clone()) {
                             Entry::Vacant(e) => e.insert(chain.clone()),
@@ -531,6 +547,7 @@ impl Route {
                     .map(|(method, layers)| (method.clone(), layers.deep_clone()))
                     .collect(),
                 method_fallback: mr.method_fallback.clone(),
+                middlewares: mr.middlewares.clone(),
             }),
             Route::Service(layers) => Route::Service(layers.deep_clone()),
             Route::FallBack(handler) => Route::FallBack(Rc::clone(handler)),
@@ -586,6 +603,23 @@ impl MethodRoute {
         self.method_fallback = Some(Rc::new(handler.into_handler()));
     }
 
+    /// An unhandled method runs only the middlewares that both routes were wrapped in. A
+    /// middleware wrapped around just one of them stays with that route's own methods, and a
+    /// `wrap` around the merged router covers unhandled methods again. A route with no methods
+    /// and no fallback has nothing to keep, so the other's middlewares stay.
+    fn merge_middlewares(&mut self, other: &MethodRoute) {
+        let is_empty = |mr: &MethodRoute| mr.map.is_empty() && mr.method_fallback.is_none();
+        if is_empty(other) {
+            return;
+        }
+        if is_empty(self) {
+            self.middlewares = other.middlewares.clone();
+            return;
+        }
+        self.middlewares
+            .retain(|mw| other.middlewares.iter().any(|o| Rc::ptr_eq(mw, o)));
+    }
+
     fn register(&mut self, handler: impl Handler, method: Method) {
         match self.map.entry(method.clone()) {
             Entry::Vacant(e) => e.insert(Layers::new(handler)),
@@ -595,6 +629,16 @@ impl MethodRoute {
                 )
             }
         };
+    }
+}
+
+/// Answers a method that a route doesn't handle, listing the ones it does.
+#[derive(Debug)]
+struct MethodNotAllowed(HeaderValue);
+
+impl Handler for MethodNotAllowed {
+    fn call<'a>(&'a self, _states: &'a States, _req: Request) -> ResponseFut<'a> {
+        Box::pin(ready(method_not_allowed(self.0.clone())))
     }
 }
 

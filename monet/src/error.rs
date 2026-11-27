@@ -142,6 +142,43 @@ impl PathError {
 }
 rejection!(PathError);
 
+/// Why reading a [`Multipart`](crate::multipart::Multipart) form failed.
+#[cfg(feature = "multipart")]
+#[derive(ThisError, Debug)]
+#[non_exhaustive]
+pub enum MultipartError {
+    #[error("Expected a request with `Content-Type: multipart/form-data` and a boundary")]
+    MissingContentType,
+    #[error("The request body is larger than the limit of {limit} bytes")]
+    TooLarge { limit: u64 },
+    #[error("Failed to read the multipart form: {0}")]
+    Malformed(#[source] multer::Error),
+}
+
+#[cfg(feature = "multipart")]
+impl From<multer::Error> for MultipartError {
+    fn from(err: multer::Error) -> Self {
+        match err {
+            multer::Error::StreamSizeExceeded { limit }
+            | multer::Error::FieldSizeExceeded { limit, .. } => Self::TooLarge { limit },
+            err => Self::Malformed(err),
+        }
+    }
+}
+
+#[cfg(feature = "multipart")]
+impl MultipartError {
+    pub fn status(&self) -> StatusCode {
+        match self {
+            Self::MissingContentType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            Self::TooLarge { .. } => StatusCode::PAYLOAD_TOO_LARGE,
+            Self::Malformed(_) => StatusCode::BAD_REQUEST,
+        }
+    }
+}
+#[cfg(feature = "multipart")]
+rejection!(MultipartError);
+
 /// Any error from reading a request, for handlers that use `?` on several kinds of input.
 #[derive(ThisError, Debug)]
 #[non_exhaustive]
@@ -156,6 +193,9 @@ pub enum Error {
     Query(#[from] QueryError),
     #[error(transparent)]
     Path(#[from] PathError),
+    #[cfg(feature = "multipart")]
+    #[error(transparent)]
+    Multipart(#[from] MultipartError),
     #[cfg(feature = "ws")]
     #[error(transparent)]
     Upgrade(#[from] crate::websocket::UpgradeError),
@@ -169,6 +209,8 @@ impl Error {
             Self::Form(err) => err.status(),
             Self::Query(err) => err.status(),
             Self::Path(err) => err.status(),
+            #[cfg(feature = "multipart")]
+            Self::Multipart(err) => err.status(),
             #[cfg(feature = "ws")]
             Self::Upgrade(err) => err.status(),
         }
@@ -185,6 +227,8 @@ impl IntoResponse for Error {
             Self::Form(err) => err.into_response(),
             Self::Query(err) => err.into_response(),
             Self::Path(err) => err.into_response(),
+            #[cfg(feature = "multipart")]
+            Self::Multipart(err) => err.into_response(),
             #[cfg(feature = "ws")]
             Self::Upgrade(err) => err.into_response(),
         }

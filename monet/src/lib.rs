@@ -3,10 +3,14 @@ mod macros;
 
 mod acceptor;
 pub mod body;
+#[cfg(feature = "cookie")]
+mod cookies;
 pub mod error;
 pub mod handler;
 pub mod logging;
 pub mod middleware;
+#[cfg(feature = "multipart")]
+pub mod multipart;
 mod on_ready;
 pub mod request;
 pub mod response;
@@ -35,11 +39,16 @@ pub use ::futures_concurrency as fc;
 /// [`Body::from_stream`](crate::body::Body::from_stream) take streams, and a WebSocket is one.
 pub use ::futures_util::stream;
 
+/// The `cookie` crate, for building the cookies that a response sets, such as
+/// `Cookie::build(("session", id)).http_only(true)`. A handler reads the request's cookies with
+/// [`Request::cookie`] and [`Request::cookies`].
+#[cfg(feature = "cookie")]
+pub use ::cookie;
 
 pub use crate::{
     error::{BodyError, BoxError, BytesError, Error, FormError, JsonError, PathError, QueryError},
     handler::Handler,
-    middleware::{Middleware, body_limit::BodyLimit, timeout::Timeout},
+    middleware::{Middleware, body_limit::BodyLimit, cors::Cors, timeout::Timeout},
     request::Request,
     response::{ErrorResponse, IntoResponse, Response, ResponseFut},
     router::{Next, Router, get, post},
@@ -52,6 +61,8 @@ pub use crate::{
     worker::Worker,
 };
 
+#[cfg(feature = "compression")]
+pub use crate::middleware::compression::Compression;
 #[cfg(unix)]
 pub use crate::runtime::signal;
 

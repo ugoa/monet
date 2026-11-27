@@ -224,6 +224,8 @@ name. `Redirect::to(uri)` answers with a `303 See Other`, the usual reply to a p
 | Form body | `req.into_form::<T>().await` | `Form<T>` | `FormError` |
 | JSON body | `req.into_json::<T>().await` | `Json<T>` | `JsonError` |
 | Raw body | `req.into_bytes().await` | `Bytes` | `BytesError` |
+| Multipart form | `req.into_multipart()` | `Multipart` | `MultipartError` |
+| Cookies | `req.cookie(name)`, `req.cookies()` | `Option<Cookie>`, an iterator | none |
 | WebSocket handshake | `req.into_websocket()` | `WebSocketUpgrade` | `websocket::UpgradeError` |
 
 Each method deserializes with `serde` and returns its own error type, so a `match` covers only
@@ -234,6 +236,27 @@ A request also carries typed extensions for data that lives for one request, suc
 authenticated user: `req.insert_ext(user)` and `req.ext::<User>()`. Their values needn't be `Send`,
 so an `Rc` works. The extensions that hyper attached to the request, such as its upgrade handle,
 are kept separately in `req.hyper_extensions()`.
+
+Multipart forms, which browsers use to upload files, need the `multipart` feature. `Multipart`
+gives the fields one at a time, and each field is read whole with `bytes()` or `text()`, or chunk by
+chunk with `chunk()`. A field borrows the form until it is dropped, so asking for the next field
+while one is still alive doesn't compile.
+
+Cookies need the `cookie` feature, which re-exports the `cookie` crate as `monet::cookie`. A cookie
+goes in the headers slot of a response tuple, and an array of cookies sets several:
+
+```rust
+use monet::cookie::{Cookie, SameSite};
+
+async fn login(req: Request) -> impl IntoResponse {
+    let session = Cookie::build(("session", new_session_id()))
+        .http_only(true)
+        .same_site(SameSite::Lax);
+    (session, Redirect::to("/"))
+}
+```
+
+To delete a cookie, send one with the same name and path, built with `.removal()`.
 
 `req.peer_addr()` is the address of the client's end of the connection. Behind a reverse proxy it
 is the proxy's address, and the client's own is usually in a header that the proxy sets, such as
@@ -258,12 +281,37 @@ async fn balance(req: Request) -> Result<String> {
 }
 ```
 
-- **Bodies have a size limit.** `into_bytes`, `into_json` and `into_form` read at most 2 MiB and
-  answer a larger body with a 413. `.wrap(BodyLimit(n))` sets another limit for the routes it wraps.
+- **Bodies have a size limit.** `into_bytes`, `into_json`, `into_form` and `into_multipart` read at
+  most 2 MiB and answer a larger body with a 413. `.wrap(BodyLimit(n))` sets another limit for the routes it wraps.
 - **Rejections are logged** under the `monet::rejection` target: a 4xx at `TRACE`, and a 5xx, which
   means a bug in the app, at `ERROR`.
 - **A panicking handler gets a 500**, and the panic is logged with the request's method and URI.
   The connection stays open for its next request.
+
+### CORS and compression
+
+`Cors` lets pages on other origins call the routes it wraps. It answers a browser's preflight
+`OPTIONS` request itself, even on a route without an `OPTIONS` handler, and adds the CORS headers to
+other responses. A request without an `Origin` header passes through untouched.
+
+```rust
+let cors = Cors::new()
+    .allow_origins(["https://app.example.com"])
+    .allow_methods([Method::PUT, Method::DELETE])
+    .allow_headers([header::CONTENT_TYPE])
+    .allow_credentials();
+Router::new().at("/api/items", get(list).put(save)).wrap(cors)
+```
+
+`Compression`, from the `compression` feature, compresses responses with Brotli, Zstandard, gzip or
+deflate, whichever the client prefers in `Accept-Encoding`. It compresses text, JSON, JavaScript,
+XML, SVG and WebAssembly bodies of at least 1 KiB, a size that `.min_size(bytes)` changes. It leaves
+alone a response that is already encoded, such as a precompressed file from `ServeDir`, and a
+partial response to a range request. A streaming body is compressed chunk by chunk, so each chunk
+still reaches the client as soon as it's ready.
+
+A middleware wrapped around a route also runs for the methods the route doesn't handle, before the
+`405`, which is how `Cors` can answer a preflight.
 
 ### Streaming responses
 

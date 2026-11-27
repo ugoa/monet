@@ -1,4 +1,7 @@
 pub mod body_limit;
+#[cfg(feature = "compression")]
+pub mod compression;
+pub mod cors;
 pub mod timeout;
 
 use std::{any::type_name, marker::PhantomData};

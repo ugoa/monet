@@ -252,6 +252,20 @@ mod states {
     }
 
     #[test]
+    fn validate_checks_the_middleware_of_a_route_with_only_a_method_fallback() {
+        async fn any_method(_req: Request) -> &'static str {
+            "any"
+        }
+
+        let router = Router::new()
+            .at("/any", crate::router::fallback(any_method))
+            .wrap(count_visits);
+        let message = router.validate(&States::new()).unwrap_err();
+        assert!(message.contains("count_visits"), "{message}");
+        assert!(message.contains("Visits"), "{message}");
+    }
+
+    #[test]
     fn validate_reports_everything_that_is_missing() {
         async fn fallback(_req: Request, _cfg: &Config) -> &'static str {
             "not found"
@@ -631,6 +645,51 @@ mod fallbacks {
             let body = resp.into_body().collect().await.unwrap().to_bytes();
             (status, String::from_utf8(body.to_vec()).unwrap())
         })
+    }
+
+    // A gate that answers every request itself, to show which requests a middleware sees.
+    async fn teapot(_req: Request, _next: crate::Next<'_>) -> StatusCode {
+        StatusCode::IM_A_TEAPOT
+    }
+
+    #[test]
+    fn an_unhandled_method_runs_through_the_routes_middleware() {
+        let router = Router::new().at("/page", get(page)).wrap(teapot);
+        assert_eq!(
+            send(&router, Method::PUT, "/page").0,
+            StatusCode::IM_A_TEAPOT
+        );
+
+        let router = Router::new().at("/any", fallback(page)).wrap(teapot);
+        assert_eq!(
+            send(&router, Method::PUT, "/any").0,
+            StatusCode::IM_A_TEAPOT
+        );
+    }
+
+    #[test]
+    fn a_merged_route_runs_only_the_shared_middleware_for_unhandled_methods() {
+        let gated = || Router::new().at("/page", get(page)).wrap(teapot);
+        let open = || Router::new().at("/page", post(page));
+
+        for router in [gated().merge(open()), open().merge(gated())] {
+            assert_eq!(
+                send(&router, Method::GET, "/page").0,
+                StatusCode::IM_A_TEAPOT
+            );
+            assert_eq!(send(&router, Method::POST, "/page").0, StatusCode::OK);
+            assert_eq!(
+                send(&router, Method::PUT, "/page").0,
+                StatusCode::METHOD_NOT_ALLOWED
+            );
+
+            // A middleware wrapped around the merged router covers every method again.
+            let router = router.wrap(teapot);
+            assert_eq!(
+                send(&router, Method::PUT, "/page").0,
+                StatusCode::IM_A_TEAPOT
+            );
+        }
     }
 
     #[test]

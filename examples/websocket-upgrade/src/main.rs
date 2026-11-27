@@ -3,8 +3,8 @@
 //! request, so it can borrow the worker's states, which needn't be `Send`.
 //!
 //! Run it with `cargo run -p websocket-upgrade`, or on compio with
-//! `cargo run -p websocket-upgrade --features compio`, then open http://localhost:9527 in a
-//! browser. It listens on `0.0.0.0:9527`. Any WebSocket client works, too:
+//! `cargo run -p websocket-upgrade --features compio`. It listens on `0.0.0.0:9527`, and any
+//! WebSocket client can talk to it, such as `websocat`:
 //!
 //! ```sh
 //! websocat ws://localhost:9527/echo    # echoes each message
