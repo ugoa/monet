@@ -21,15 +21,16 @@ use self::tokio as imp;
 
 pub(crate) use imp::{connection, fs, sleep, timer};
 
-/// A connection on a TCP or a Unix socket, so that a worker serves both as one type.
+/// The transport that a connection runs over, a TCP or a Unix socket, so that a worker serves
+/// both as one type.
 #[cfg(unix)]
-pub(crate) enum TcpOrUnix<T, U> {
+pub(crate) enum Transport<T, U> {
     Tcp(T),
     Unix(U),
 }
 
 #[cfg(unix)]
-impl<T, U> hyper::rt::Read for TcpOrUnix<T, U>
+impl<T, U> hyper::rt::Read for Transport<T, U>
 where
     T: hyper::rt::Read + Unpin,
     U: hyper::rt::Read + Unpin,
@@ -47,7 +48,7 @@ where
 }
 
 #[cfg(unix)]
-impl<T, U> hyper::rt::Write for TcpOrUnix<T, U>
+impl<T, U> hyper::rt::Write for Transport<T, U>
 where
     T: hyper::rt::Write + Unpin,
     U: hyper::rt::Write + Unpin,

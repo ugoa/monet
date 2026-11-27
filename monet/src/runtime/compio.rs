@@ -23,7 +23,7 @@ pub fn block_on<F: Future>(future: F) -> F::Output {
 
 #[cfg(unix)]
 pub type Connection =
-    super::TcpOrUnix<HyperStream<TcpStream>, HyperStream<compio::net::UnixStream>>;
+    super::Transport<HyperStream<TcpStream>, HyperStream<compio::net::UnixStream>>;
 #[cfg(not(unix))]
 pub type Connection = HyperStream<TcpStream>;
 
@@ -32,12 +32,12 @@ pub fn connection(stream: Stream) -> io::Result<Connection> {
         Stream::Tcp(stream) => {
             let io = TcpStream::from_std(stream).map(HyperStream::new_plain)?;
             #[cfg(unix)]
-            let io = super::TcpOrUnix::Tcp(io);
+            let io = super::Transport::Tcp(io);
             Ok(io)
         }
         #[cfg(unix)]
         Stream::Unix(stream) => compio::net::UnixStream::from_std(stream)
-            .map(|stream| super::TcpOrUnix::Unix(HyperStream::new_plain(stream))),
+            .map(|stream| super::Transport::Unix(HyperStream::new_plain(stream))),
     }
 }
 

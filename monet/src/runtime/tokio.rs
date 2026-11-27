@@ -14,7 +14,7 @@ pub fn block_on<F: Future>(future: F) -> F::Output {
 }
 
 #[cfg(unix)]
-pub type Connection = super::TcpOrUnix<TokioIo<TcpStream>, TokioIo<tokio::net::UnixStream>>;
+pub type Connection = super::Transport<TokioIo<TcpStream>, TokioIo<tokio::net::UnixStream>>;
 #[cfg(not(unix))]
 pub type Connection = TokioIo<TcpStream>;
 
@@ -24,14 +24,14 @@ pub fn connection(stream: Stream) -> io::Result<Connection> {
             stream.set_nonblocking(true)?;
             let io = TokioIo::new(TcpStream::from_std(stream)?);
             #[cfg(unix)]
-            let io = super::TcpOrUnix::Tcp(io);
+            let io = super::Transport::Tcp(io);
             Ok(io)
         }
         #[cfg(unix)]
         Stream::Unix(stream) => {
             stream.set_nonblocking(true)?;
             let io = TokioIo::new(tokio::net::UnixStream::from_std(stream)?);
-            Ok(super::TcpOrUnix::Unix(io))
+            Ok(super::Transport::Unix(io))
         }
     }
 }

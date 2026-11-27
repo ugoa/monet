@@ -412,8 +412,8 @@ async fn echo(req: Request) -> Result<Response> {
 
 ## Status
 
-monet is at an early stage, and its API is still changing. It does not yet support HTTP/2, HTTP/3,
-TLS or range requests.
+monet is at an early stage, and its API is still changing. It does not yet support HTTP/2, HTTP/3
+or TLS.
 
 ## License
 
