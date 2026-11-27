@@ -15,6 +15,9 @@ use crate::{
 /// have no `OPTIONS` handler, with a `204` that lists what is allowed, or a `403` for an origin
 /// that isn't. For other requests, it adds the CORS headers to the route's response.
 ///
+/// Wrap it last, so that it runs before middleware such as authentication: a preflight never
+/// carries credentials, so authentication would reject it.
+///
 /// ```
 /// use std::time::Duration;
 ///

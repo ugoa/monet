@@ -47,10 +47,10 @@ pub enum Route {
 pub struct MethodRoute {
     pub map: HashMap<Method, Layers>,
     pub method_fallback: Option<Rc<dyn Handler>>,
-    /// The middlewares wrapped around the whole route. A request for a method that the route
-    /// doesn't handle runs through them on its way to the method fallback or the `405`, so that
-    /// a middleware such as `Cors` can answer it.
-    pub middlewares: Vec<Rc<dyn Middleware>>,
+    /// The middlewares wrapped around the method fallback, or around the `405` without one. A
+    /// request for a method that the route doesn't handle runs through them, so that a
+    /// middleware such as `Cors` can answer it.
+    pub(crate) fallback_middlewares: Vec<Rc<dyn Middleware>>,
 }
 
 #[derive(Debug)]
@@ -168,7 +168,7 @@ impl Router {
                         };
                         let layers = Layers(Rc::new(RefCell::new(SharedLayers {
                             handler: unhandled,
-                            middlewares: mr.middlewares.clone(),
+                            middlewares: mr.fallback_middlewares.clone(),
                         })));
                         return Box::pin(Next::new(&layers, states).run(req));
                     }
@@ -328,7 +328,7 @@ impl Router {
                 mr.map.iter_mut().for_each(|(_, layers)| {
                     layers.push(Rc::clone(&mw));
                 });
-                mr.middlewares.push(Rc::clone(&mw));
+                mr.fallback_middlewares.push(Rc::clone(&mw));
             }
             Route::Service(layers) => {
                 layers.push(Rc::clone(&mw));
@@ -388,7 +388,7 @@ impl Router {
                     }
                     layers_of_route.extend(mr.map.values());
                     // These run for unhandled methods, also on a route with no methods of its own.
-                    mr.middlewares
+                    mr.fallback_middlewares
                         .iter()
                         .for_each(|mw| check_middleware(&mut problems, mw));
                 }
@@ -497,16 +497,7 @@ impl Route {
                 if let &mut Route::MethodRoute(ref mut this) = self
                     && let Route::MethodRoute(ref other) = other
                 {
-                    match (&this.method_fallback, &other.method_fallback) {
-                        (Some(_), Some(_)) => {
-                            panic!("Cannot merge two Routes on same path that both have a fallback")
-                        }
-                        (None, None) => (),
-                        (Some(f), None) | (None, Some(f)) => {
-                            this.method_fallback = Some(Rc::clone(f))
-                        }
-                    }
-                    this.merge_middlewares(other);
+                    this.merge_fallback(other);
                     other.map.iter().for_each(|(method, chain)| {
                         match this.map.entry(method.clone()) {
                             Entry::Vacant(e) => e.insert(chain.clone()),
@@ -547,7 +538,7 @@ impl Route {
                     .map(|(method, layers)| (method.clone(), layers.deep_clone()))
                     .collect(),
                 method_fallback: mr.method_fallback.clone(),
-                middlewares: mr.middlewares.clone(),
+                fallback_middlewares: mr.fallback_middlewares.clone(),
             }),
             Route::Service(layers) => Route::Service(layers.deep_clone()),
             Route::FallBack(handler) => Route::FallBack(Rc::clone(handler)),
@@ -603,21 +594,28 @@ impl MethodRoute {
         self.method_fallback = Some(Rc::new(handler.into_handler()));
     }
 
-    /// An unhandled method runs only the middlewares that both routes were wrapped in. A
-    /// middleware wrapped around just one of them stays with that route's own methods, and a
-    /// `wrap` around the merged router covers unhandled methods again. A route with no methods
-    /// and no fallback has nothing to keep, so the other's middlewares stay.
-    fn merge_middlewares(&mut self, other: &MethodRoute) {
-        let is_empty = |mr: &MethodRoute| mr.map.is_empty() && mr.method_fallback.is_none();
-        if is_empty(other) {
-            return;
+    /// A method fallback keeps the middlewares that it was wrapped in, whichever route it came
+    /// from. Without a fallback on either side, the merged route's `405` runs the middlewares of
+    /// both, so it doesn't depend on the order of the merge, and a `Cors` wrapped around either
+    /// one still answers preflights. It's only a `405`, so the extra middlewares expose nothing.
+    fn merge_fallback(&mut self, other: &MethodRoute) {
+        match (&self.method_fallback, &other.method_fallback) {
+            (Some(_), Some(_)) => {
+                panic!("Cannot merge two Routes on same path that both have a fallback")
+            }
+            (Some(_), None) => (),
+            (None, Some(fallback)) => {
+                self.method_fallback = Some(Rc::clone(fallback));
+                self.fallback_middlewares = other.fallback_middlewares.clone();
+            }
+            (None, None) => {
+                for mw in &other.fallback_middlewares {
+                    if !self.fallback_middlewares.iter().any(|m| Rc::ptr_eq(m, mw)) {
+                        self.fallback_middlewares.push(Rc::clone(mw));
+                    }
+                }
+            }
         }
-        if is_empty(self) {
-            self.middlewares = other.middlewares.clone();
-            return;
-        }
-        self.middlewares
-            .retain(|mw| other.middlewares.iter().any(|o| Rc::ptr_eq(mw, o)));
     }
 
     fn register(&mut self, handler: impl Handler, method: Method) {

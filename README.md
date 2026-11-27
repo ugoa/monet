@@ -311,7 +311,10 @@ partial response to a range request. A streaming body is compressed chunk by chu
 still reaches the client as soon as it's ready.
 
 A middleware wrapped around a route also runs for the methods the route doesn't handle, before the
-`405`, which is how `Cors` can answer a preflight.
+`405`, which is how `Cors` can answer a preflight. Wrap `Cors` last, so that it runs before
+middleware such as authentication: a preflight never carries credentials, so authentication would
+reject it. The `cors` example shows a simple request, a preflighted one and a refused one in a
+browser.
 
 ### Streaming responses
 

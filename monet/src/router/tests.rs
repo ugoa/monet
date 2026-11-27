@@ -668,7 +668,7 @@ mod fallbacks {
     }
 
     #[test]
-    fn a_merged_route_runs_only_the_shared_middleware_for_unhandled_methods() {
+    fn merged_routes_without_a_fallback_answer_the_405_through_both_sides_middleware() {
         let gated = || Router::new().at("/page", get(page)).wrap(teapot);
         let open = || Router::new().at("/page", post(page));
 
@@ -680,15 +680,41 @@ mod fallbacks {
             assert_eq!(send(&router, Method::POST, "/page").0, StatusCode::OK);
             assert_eq!(
                 send(&router, Method::PUT, "/page").0,
-                StatusCode::METHOD_NOT_ALLOWED
+                StatusCode::IM_A_TEAPOT
             );
+        }
 
-            // A middleware wrapped around the merged router covers every method again.
-            let router = router.wrap(teapot);
+        let router = Router::new()
+            .at("/page", get(page))
+            .merge(Router::new().at("/page", post(page)));
+        assert_eq!(
+            send(&router, Method::PUT, "/page").0,
+            StatusCode::METHOD_NOT_ALLOWED
+        );
+    }
+
+    #[test]
+    fn a_method_fallback_keeps_its_own_middleware_through_a_merge() {
+        let gated = || {
+            Router::new()
+                .at("/page", get(page).fallback(api_fallback))
+                .wrap(teapot)
+        };
+        let open = || Router::new().at("/page", post(page));
+        for router in [gated().merge(open()), open().merge(gated())] {
             assert_eq!(
                 send(&router, Method::PUT, "/page").0,
                 StatusCode::IM_A_TEAPOT
             );
+        }
+
+        // The other side's middleware doesn't follow a fallback that came without it.
+        let gated = || Router::new().at("/page", get(page)).wrap(teapot);
+        let open = || Router::new().at("/page", post(page).fallback(api_fallback));
+        for router in [gated().merge(open()), open().merge(gated())] {
+            let (status, body) = send(&router, Method::PUT, "/page");
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(body, "api fallback for /page");
         }
     }
 

@@ -1,0 +1,37 @@
+<!doctype html>
+<title>CORS</title>
+<p>This page's origin is <b id="origin"></b>. It calls the API at <b id="api"></b>.</p>
+<p>
+  <button id="read">Read the note</button>
+  <input id="text" value="Buy milk">
+  <button id="save">Save the note</button>
+  <button id="debug">Send a header that isn't allowed</button>
+</p>
+<pre id="out"></pre>
+<script>
+  const api = `http://127.0.0.1:${location.port}/api/note`;
+  document.getElementById("origin").textContent = location.origin;
+  document.getElementById("api").textContent = api;
+  const out = document.getElementById("out");
+  const show = (text) => { out.textContent = text + "\n" + out.textContent; };
+
+  async function call(label, options) {
+    try {
+      const resp = await fetch(api, options);
+      show(`${label}: ${resp.status}, ETag ${resp.headers.get("etag")}, ${await resp.text()}`);
+    } catch (err) {
+      // The browser hides why: the details are only in its developer console.
+      show(`${label}: blocked by the browser (${err.message})`);
+    }
+  }
+
+  document.getElementById("read").onclick = () => call("GET", {});
+  document.getElementById("save").onclick = () => call("PUT", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", "Authorization": "Bearer secret" },
+    body: JSON.stringify({ text: document.getElementById("text").value }),
+  });
+  document.getElementById("debug").onclick = () => call("GET with X-Debug", {
+    headers: { "X-Debug": "1" },
+  });
+</script>
