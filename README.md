@@ -127,6 +127,11 @@ core where the platform allows it (macOS does not). `.workers(n)` sets a smaller
 A single accept thread hands new connections to the workers in turn. The factory returns a
 `Router`, or a router and its `States` in either order.
 
+On Unix, `.bind_unix(path)` listens on a Unix socket instead of a TCP address, which suits a
+reverse proxy on the same machine. Only programs on the machine can connect, through the socket's
+file, and requests have no `peer_addr()`. A socket file that a stopped server left behind is
+replaced, and the server removes its file when it stops. The `unix-socket` example shows it.
+
 A client that takes longer than 30 seconds to send a request's headers is disconnected, so slow
 clients can't hold connections open; a kept-alive connection that stays idle that long is closed
 too. `.header_read_timeout(duration)` changes the limit, and `None` turns it off. To limit how long
@@ -407,8 +412,8 @@ async fn echo(req: Request) -> Result<Response> {
 
 ## Status
 
-monet is at an early stage, and its API is still changing. It does not yet support HTTP/2, HTTP/3,
-TLS or range requests.
+monet is at an early stage, and its API is still changing. It does not yet support HTTP/2, HTTP/3
+or TLS.
 
 ## License
 

@@ -782,3 +782,94 @@ mod on_ready {
         assert!(!STARTED.load(Ordering::SeqCst));
     }
 }
+
+#[cfg(unix)]
+mod unix_socket {
+    use std::{
+        io::{Read, Write},
+        os::unix::net::{UnixListener, UnixStream},
+        path::{Path, PathBuf},
+        sync::mpsc,
+        thread,
+        time::{Duration, Instant},
+    };
+
+    use monet::{Request, Router, Server, ShutdownHandle, get};
+
+    async fn peer(req: Request) -> String {
+        format!("peer: {:?}", req.peer_addr())
+    }
+
+    fn socket_path(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("monet-test-{}-{name}.sock", std::process::id()))
+    }
+
+    /// Runs a server on the socket at `path`, and returns its handle and a channel that receives
+    /// once `run` returns.
+    fn serve(path: &Path, workers: usize) -> (ShutdownHandle, mpsc::Receiver<()>) {
+        let server = Server::new(|| Router::new().at("/", get(peer)))
+            .bind_unix(path)
+            .workers(workers)
+            .disable_signals();
+        let shutdown = server.shutdown_handle();
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            server.run();
+            let _ = tx.send(());
+        });
+        (shutdown, rx)
+    }
+
+    /// Sends `GET /` on a new connection, once the server listens, and returns the response.
+    fn get_root(path: &Path) -> String {
+        let start = Instant::now();
+        let mut stream = loop {
+            match UnixStream::connect(path) {
+                Ok(stream) => break stream,
+                Err(_) if start.elapsed() < Duration::from_secs(5) => {
+                    thread::sleep(Duration::from_millis(20))
+                }
+                Err(e) => panic!("cannot connect: {e}"),
+            }
+        };
+        stream
+            .write_all(b"GET / HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n")
+            .unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        response
+    }
+
+    fn stop(shutdown: &ShutdownHandle, stopped: &mpsc::Receiver<()>) {
+        shutdown.start();
+        stopped
+            .recv_timeout(Duration::from_secs(5))
+            .expect("`run` didn't return");
+    }
+
+    #[test]
+    fn a_server_on_a_unix_socket_serves_requests_and_removes_its_file_when_it_stops() {
+        let path = socket_path("serves");
+        let (shutdown, stopped) = serve(&path, 2);
+        for _ in 0..2 {
+            let response = get_root(&path);
+            assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+            assert!(response.ends_with("peer: None"), "{response}");
+        }
+
+        stop(&shutdown, &stopped);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn a_server_replaces_the_socket_file_of_a_stopped_server() {
+        let path = socket_path("stale");
+        drop(UnixListener::bind(&path).unwrap());
+        assert!(path.exists());
+
+        let (shutdown, stopped) = serve(&path, 1);
+        let response = get_root(&path);
+        assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+        stop(&shutdown, &stopped);
+    }
+}

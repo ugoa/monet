@@ -1,9 +1,15 @@
 use std::{
-    io,
+    fmt, io,
     net::{SocketAddr, TcpListener, TcpStream},
     sync::{Arc, mpsc},
     thread,
     time::Duration,
+};
+#[cfg(unix)]
+use std::{
+    fs,
+    os::unix::net::{UnixListener, UnixStream},
+    path::{Path, PathBuf},
 };
 
 use futures::channel::mpsc as futures_mpsc;
@@ -39,10 +45,142 @@ fn bind(addr: SocketAddr) -> io::Result<TcpListener> {
     Ok(socket.into())
 }
 
-pub(super) type Inbox = futures_mpsc::UnboundedReceiver<TcpStream>;
+/// Listens on the Unix socket at `path`.
+#[cfg(unix)]
+pub(super) fn bind_unix(path: &Path) -> UnixListener {
+    bind_unix_socket(path).unwrap_or_else(|e| panic!("cannot listen on {}: {e}", path.display()))
+}
+
+/// A socket file that a server left behind when it stopped is replaced, but a running server's
+/// socket isn't, and neither is a file that isn't a socket.
+#[cfg(unix)]
+fn bind_unix_socket(path: &Path) -> io::Result<UnixListener> {
+    if is_stale_socket(path) {
+        fs::remove_file(path)?;
+    }
+    let socket = Socket::new(Domain::UNIX, Type::STREAM, None)?;
+    socket.bind(&socket2::SockAddr::unix(path)?)?;
+    socket.listen(BACKLOG)?;
+    Ok(socket.into())
+}
+
+/// Whether `path` is a socket file that nothing listens on.
+#[cfg(unix)]
+fn is_stale_socket(path: &Path) -> bool {
+    use std::os::unix::fs::FileTypeExt;
+
+    fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_socket())
+        && UnixStream::connect(path).is_err_and(|e| e.kind() == io::ErrorKind::ConnectionRefused)
+}
+
+/// What the server listens on.
+pub enum Listener {
+    Tcp(TcpListener),
+    /// A Unix socket, and the path of its file.
+    #[cfg(unix)]
+    Unix(UnixListener, PathBuf),
+}
+
+impl Listener {
+    /// The file of a Unix socket, which the server removes when it stops.
+    pub(super) fn socket_file(&self) -> Option<PathBuf> {
+        match self {
+            Self::Tcp(_) => None,
+            #[cfg(unix)]
+            Self::Unix(_, path) => Some(path.clone()),
+        }
+    }
+
+    fn set_nonblocking(&self) -> io::Result<()> {
+        match self {
+            Self::Tcp(listener) => listener.set_nonblocking(true),
+            #[cfg(unix)]
+            Self::Unix(listener, _) => listener.set_nonblocking(true),
+        }
+    }
+
+    fn accept(&self) -> io::Result<Stream> {
+        match self {
+            Self::Tcp(listener) => {
+                let (stream, _) = listener.accept()?;
+                // Without TCP_NODELAY, a body written after the head waits for the client's
+                // delayed ACK, which takes up to 40 ms on Linux. If setting it fails, the
+                // connection is most likely already gone, and serving it fails on its own.
+                // Ref: https://github.com/tower-rs/tower-http/issues/352
+                let _ = stream.set_nodelay(true);
+                Ok(Stream::Tcp(stream))
+            }
+            #[cfg(unix)]
+            Self::Unix(listener, _) => listener.accept().map(|(stream, _)| Stream::Unix(stream)),
+        }
+    }
+}
+
+impl fmt::Debug for Listener {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Tcp(listener) => write!(f, "{:?}", listener.local_addr()),
+            #[cfg(unix)]
+            Self::Unix(_, path) => write!(f, "{}", path.display()),
+        }
+    }
+}
+
+#[cfg(unix)]
+impl std::os::fd::AsFd for Listener {
+    fn as_fd(&self) -> std::os::fd::BorrowedFd<'_> {
+        match self {
+            Self::Tcp(listener) => listener.as_fd(),
+            Self::Unix(listener, _) => listener.as_fd(),
+        }
+    }
+}
+
+#[cfg(unix)]
+impl std::os::fd::AsRawFd for Listener {
+    fn as_raw_fd(&self) -> std::os::fd::RawFd {
+        std::os::fd::AsFd::as_fd(self).as_raw_fd()
+    }
+}
+
+#[cfg(windows)]
+impl std::os::windows::io::AsSocket for Listener {
+    fn as_socket(&self) -> std::os::windows::io::BorrowedSocket<'_> {
+        let Self::Tcp(listener) = self;
+        listener.as_socket()
+    }
+}
+
+#[cfg(windows)]
+impl std::os::windows::io::AsRawSocket for Listener {
+    fn as_raw_socket(&self) -> std::os::windows::io::RawSocket {
+        let Self::Tcp(listener) = self;
+        listener.as_raw_socket()
+    }
+}
+
+/// An accepted connection, on its way to a worker.
+pub(crate) enum Stream {
+    Tcp(TcpStream),
+    #[cfg(unix)]
+    Unix(UnixStream),
+}
+
+impl Stream {
+    /// The address of the client, which only a TCP connection has.
+    pub(crate) fn peer_addr(&self) -> Option<SocketAddr> {
+        match self {
+            Self::Tcp(stream) => stream.peer_addr().ok(),
+            #[cfg(unix)]
+            Self::Unix(_) => None,
+        }
+    }
+}
+
+pub(super) type Inbox = futures_mpsc::UnboundedReceiver<Stream>;
 
 pub(super) struct Acceptor {
-    workers: Vec<futures_mpsc::UnboundedSender<TcpStream>>,
+    workers: Vec<futures_mpsc::UnboundedSender<Stream>>,
     next: usize,
 }
 
@@ -54,7 +192,7 @@ pub(super) fn channels(n: usize) -> (Acceptor, Vec<Inbox>) {
 impl Acceptor {
     pub(super) fn run(
         mut self,
-        listener: TcpListener,
+        listener: Listener,
         ready: mpsc::Receiver<()>,
         control: &Arc<Control>,
         signals: bool,
@@ -79,15 +217,15 @@ impl Acceptor {
         guard
     }
 
-    fn accept(&mut self, listener: &TcpListener, control: &Control) -> io::Result<()> {
-        listener.set_nonblocking(true)?;
+    fn accept(&mut self, listener: &Listener, control: &Control) -> io::Result<()> {
+        listener.set_nonblocking()?;
         if control.poller.get().is_none() {
             let _ = control.poller.set(Poller::new()?);
         }
         let poller = control.poller.get().expect(crate::NEVER_FAIL);
         // SAFETY: the listener is removed from the poller below, before it is dropped.
         unsafe { poller.add(listener, Event::readable(LISTENER))? };
-        trace!("Accepting connections on {:?}", listener.local_addr());
+        trace!("Accepting connections on {listener:?}");
 
         let mut events = Events::new();
         let result = loop {
@@ -114,15 +252,10 @@ impl Acceptor {
         result
     }
 
-    fn accept_ready(&mut self, listener: &TcpListener) -> bool {
+    fn accept_ready(&mut self, listener: &Listener) -> bool {
         loop {
             match listener.accept() {
-                Ok((stream, _)) => {
-                    // Without TCP_NODELAY, a body written after the head waits for the client's
-                    // delayed ACK, which takes up to 40 ms on Linux. If setting it fails, the
-                    // connection is most likely already gone, and serving it fails on its own.
-                    // Ref: https://github.com/tower-rs/tower-http/issues/352
-                    let _ = stream.set_nodelay(true);
+                Ok(stream) => {
                     if !self.dispatch(stream) {
                         return false;
                     }
@@ -138,7 +271,7 @@ impl Acceptor {
         }
     }
 
-    fn dispatch(&mut self, mut stream: TcpStream) -> bool {
+    fn dispatch(&mut self, mut stream: Stream) -> bool {
         while !self.workers.is_empty() {
             let i = self.next % self.workers.len();
             match self.workers[i].unbounded_send(stream) {
@@ -177,9 +310,74 @@ mod tests {
         let _client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
 
         let (mut acceptor, mut inboxes) = channels(1);
-        assert!(acceptor.accept_ready(&listener));
+        assert!(acceptor.accept_ready(&Listener::Tcp(listener)));
 
-        let stream = inboxes[0].try_recv().unwrap();
+        #[allow(irrefutable_let_patterns)]
+        let Stream::Tcp(stream) = inboxes[0].try_recv().unwrap() else {
+            panic!("not a TCP connection");
+        };
         assert!(stream.nodelay().unwrap());
+    }
+
+    #[cfg(unix)]
+    mod unix {
+        use std::{fs, os::unix::net::UnixListener, path::PathBuf};
+
+        use super::super::*;
+
+        /// A path for a socket in the temporary directory, free of any old file.
+        fn socket_path(name: &str) -> PathBuf {
+            let path =
+                std::env::temp_dir().join(format!("monet-{}-{name}.sock", std::process::id()));
+            let _ = fs::remove_file(&path);
+            path
+        }
+
+        #[test]
+        fn a_unix_socket_accepts_connections() {
+            let path = socket_path("accepts");
+            let listener = Listener::Unix(bind_unix(&path), path.clone());
+            listener.set_nonblocking().unwrap();
+            let _client = UnixStream::connect(&path).unwrap();
+
+            let (mut acceptor, mut inboxes) = channels(1);
+            assert!(acceptor.accept_ready(&listener));
+            let stream = inboxes[0].try_recv().unwrap();
+            assert!(matches!(stream, Stream::Unix(_)));
+            assert_eq!(stream.peer_addr(), None);
+            fs::remove_file(path).unwrap();
+        }
+
+        #[test]
+        fn a_socket_file_that_nothing_listens_on_is_replaced() {
+            let path = socket_path("stale");
+            drop(UnixListener::bind(&path).unwrap());
+            assert!(path.exists());
+
+            let _listener = bind_unix_socket(&path).unwrap();
+            assert!(UnixStream::connect(&path).is_ok());
+            fs::remove_file(path).unwrap();
+        }
+
+        #[test]
+        fn the_socket_of_a_running_server_is_kept() {
+            let path = socket_path("live");
+            let _running = UnixListener::bind(&path).unwrap();
+
+            let err = bind_unix_socket(&path).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::AddrInUse);
+            assert!(UnixStream::connect(&path).is_ok());
+            fs::remove_file(path).unwrap();
+        }
+
+        #[test]
+        fn a_file_that_is_not_a_socket_is_kept() {
+            let path = socket_path("file");
+            fs::write(&path, "keep me").unwrap();
+
+            assert!(bind_unix_socket(&path).is_err());
+            assert_eq!(fs::read_to_string(&path).unwrap(), "keep me");
+            fs::remove_file(path).unwrap();
+        }
     }
 }

@@ -4,7 +4,6 @@ use std::{
     convert::Infallible,
     future::Future,
     marker::PhantomData,
-    net::TcpStream,
     panic::AssertUnwindSafe,
     pin::{Pin, pin},
     rc::Rc,
@@ -169,7 +168,7 @@ where
 }
 
 enum Event {
-    NewConnection(TcpStream),
+    NewConnection(acceptor::Stream),
     AcceptorStopped,
     RequestProcessed,
     BackgroundJobCompleted,
@@ -281,7 +280,7 @@ pub fn run<R>(
                 .await
             {
                 Event::NewConnection(stream) => {
-                    let peer_addr = stream.peer_addr().ok();
+                    let peer_addr = stream.peer_addr();
                     let io = match runtime::connection(stream) {
                         Ok(io) => io,
                         Err(e) => {

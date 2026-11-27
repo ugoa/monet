@@ -1,4 +1,10 @@
 use std::future::Future;
+#[cfg(unix)]
+use std::{
+    io,
+    pin::Pin,
+    task::{Context, Poll},
+};
 
 #[cfg(not(any(feature = "tokio-rt", feature = "compio-rt")))]
 compile_error!("monet needs a runtime: enable the `tokio-rt` (default) or the `compio-rt` feature");
@@ -14,6 +20,82 @@ mod tokio;
 use self::tokio as imp;
 
 pub(crate) use imp::{connection, fs, sleep, timer};
+
+/// The transport that a connection runs over, a TCP or a Unix socket, so that a worker serves
+/// both as one type.
+#[cfg(unix)]
+pub(crate) enum Transport<T, U> {
+    Tcp(T),
+    Unix(U),
+}
+
+#[cfg(unix)]
+impl<T, U> hyper::rt::Read for Transport<T, U>
+where
+    T: hyper::rt::Read + Unpin,
+    U: hyper::rt::Read + Unpin,
+{
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: hyper::rt::ReadBufCursor<'_>,
+    ) -> Poll<io::Result<()>> {
+        match self.get_mut() {
+            Self::Tcp(io) => Pin::new(io).poll_read(cx, buf),
+            Self::Unix(io) => Pin::new(io).poll_read(cx, buf),
+        }
+    }
+}
+
+#[cfg(unix)]
+impl<T, U> hyper::rt::Write for Transport<T, U>
+where
+    T: hyper::rt::Write + Unpin,
+    U: hyper::rt::Write + Unpin,
+{
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        match self.get_mut() {
+            Self::Tcp(io) => Pin::new(io).poll_write(cx, buf),
+            Self::Unix(io) => Pin::new(io).poll_write(cx, buf),
+        }
+    }
+
+    fn poll_write_vectored(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bufs: &[io::IoSlice<'_>],
+    ) -> Poll<io::Result<usize>> {
+        match self.get_mut() {
+            Self::Tcp(io) => Pin::new(io).poll_write_vectored(cx, bufs),
+            Self::Unix(io) => Pin::new(io).poll_write_vectored(cx, bufs),
+        }
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        match self {
+            Self::Tcp(io) => io.is_write_vectored(),
+            Self::Unix(io) => io.is_write_vectored(),
+        }
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        match self.get_mut() {
+            Self::Tcp(io) => Pin::new(io).poll_flush(cx),
+            Self::Unix(io) => Pin::new(io).poll_flush(cx),
+        }
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        match self.get_mut() {
+            Self::Tcp(io) => Pin::new(io).poll_shutdown(cx),
+            Self::Unix(io) => Pin::new(io).poll_shutdown(cx),
+        }
+    }
+}
 
 pub fn block_on<F: Future>(future: F) -> F::Output {
     imp::block_on(future)

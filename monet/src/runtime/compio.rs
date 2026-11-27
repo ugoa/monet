@@ -13,14 +13,32 @@ use compio::{
 };
 use send_wrapper::SendWrapper;
 
+use crate::acceptor::Stream;
+
 pub fn block_on<F: Future>(future: F) -> F::Output {
     compio::runtime::Runtime::new()
         .expect("should create a compio runtime")
         .block_on(future)
 }
 
-pub fn connection(stream: std::net::TcpStream) -> io::Result<HyperStream<TcpStream>> {
-    TcpStream::from_std(stream).map(HyperStream::new_plain)
+#[cfg(unix)]
+pub type Connection =
+    super::Transport<HyperStream<TcpStream>, HyperStream<compio::net::UnixStream>>;
+#[cfg(not(unix))]
+pub type Connection = HyperStream<TcpStream>;
+
+pub fn connection(stream: Stream) -> io::Result<Connection> {
+    match stream {
+        Stream::Tcp(stream) => {
+            let io = TcpStream::from_std(stream).map(HyperStream::new_plain)?;
+            #[cfg(unix)]
+            let io = super::Transport::Tcp(io);
+            Ok(io)
+        }
+        #[cfg(unix)]
+        Stream::Unix(stream) => compio::net::UnixStream::from_std(stream)
+            .map(|stream| super::Transport::Unix(HyperStream::new_plain(stream))),
+    }
 }
 
 pub async fn sleep(duration: std::time::Duration) {
