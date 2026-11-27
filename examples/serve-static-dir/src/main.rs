@@ -1,5 +1,6 @@
 //! Serves the folders in `public/`: a static site at the root, versioned docs, a single-page app and
-//! downloads, next to ordinary routes.
+//! downloads, next to ordinary routes. `Compression` compresses the files that have no
+//! precompressed copy, for clients that accept it.
 //!
 //! Run it with `cargo run -p serve-static-dir`, then try these in another terminal. It listens on
 //! `0.0.0.0:9527`.
@@ -8,6 +9,10 @@
 //! curl -i 0.0.0.0:9527/                                   # site/index.html, with Cache-Control from a middleware
 //! curl 0.0.0.0:9527/about                                 # site/about.html, through `html_as_default_extension`
 //! curl -i -H 'accept-encoding: br' 0.0.0.0:9527/style.css # content-encoding: br, from style.css.br
+//! curl -s -D - -o /dev/null -H 'accept-encoding: zstd' 0.0.0.0:9527/style.css
+//!                                                         # no style.css.zst, so compressed on the fly
+//! curl -s -D - -o /dev/null -H 'accept-encoding: gzip' 0.0.0.0:9527/
+//!                                                         # index.html compressed on the fly, with a weak ETag
 //! curl -I 0.0.0.0:9527/style.css                          # HEAD: the headers and an ETag, no body
 //! curl -i -H 'if-none-match: "<etag>"' 0.0.0.0:9527/style.css   # 304, with the ETag from the HEAD
 //! curl -i -X POST 0.0.0.0:9527/style.css                  # 405, with Allow: GET, HEAD
@@ -30,7 +35,9 @@
 //! ```
 
 use http::{HeaderValue, StatusCode, header};
-use monet::{Next, Path, Request, Response, Router, ServeDir, ServeFile, get, response::Result};
+use monet::{
+    Compression, Next, Path, Request, Response, Router, ServeDir, ServeFile, get, response::Result,
+};
 use serde::Deserialize;
 
 const PUBLIC: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/public");
@@ -104,6 +111,9 @@ fn main() {
             .serve_dir("/downloads", downloads)
             .nest("/docs/{version}", docs)
             .merge(site)
+            // Leaves alone a response that is already encoded, such as `style.css.br`. The files
+            // here are tiny, so the threshold is lowered from its default of 1 KiB to show it.
+            .wrap(Compression::new().min_size(128))
     })
     .bind("0.0.0.0:9527")
     .run();

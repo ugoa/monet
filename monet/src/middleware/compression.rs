@@ -86,13 +86,21 @@ impl Middleware for Compression {
     ) -> ResponseFut<'a> {
         Box::pin(async move {
             let encoding = Encoding::negotiate(req.headers());
+            let if_none_match = req.headers().get(header::IF_NONE_MATCH).cloned();
             let mut resp = next.run(req).await;
+            if resp.status() == StatusCode::NOT_MODIFIED
+                && let Some(if_none_match) = if_none_match
+            {
+                weaken_etag_of_304(resp.headers_mut(), &if_none_match);
+            }
             if !self.applies_to(&resp) {
                 return resp;
             }
             // The response depends on `Accept-Encoding`, even when it goes out uncompressed.
-            resp.headers_mut()
-                .append(header::VARY, HeaderValue::from_static("accept-encoding"));
+            if !varies_on_accept_encoding(resp.headers()) {
+                resp.headers_mut()
+                    .append(header::VARY, HeaderValue::from_static("accept-encoding"));
+            }
             let Some(encoding) = encoding else {
                 return resp;
             };
@@ -152,16 +160,44 @@ fn compressible(content_type: &str) -> bool {
 /// The compressed body is a different representation from the uncompressed one, so a strong
 /// `ETag`, which promises the same bytes, becomes weak.
 fn weaken_etag(headers: &mut HeaderMap) {
-    let Some(etag) = headers.get(header::ETAG) else {
+    if let Some(weak) = headers.get(header::ETAG).and_then(weak_form) {
+        headers.insert(header::ETAG, weak);
+    }
+}
+
+/// `W/"tag"` for a strong `"tag"`, or `None` for a tag that is weak already.
+fn weak_form(etag: &HeaderValue) -> Option<HeaderValue> {
+    if !etag.as_bytes().starts_with(b"\"") {
+        return None;
+    }
+    let mut weak = b"W/".to_vec();
+    weak.extend_from_slice(etag.as_bytes());
+    HeaderValue::from_bytes(&weak).ok()
+}
+
+/// A `304` stands for the response that the client already holds, and must carry the same
+/// `ETag`. When the client's `If-None-Match` shows that it holds the compressed copy, under the
+/// weak form of the tag, the `304` gets the weak form too. With the strong one, a cache wouldn't
+/// treat the `304` as an update of its copy.
+fn weaken_etag_of_304(headers: &mut HeaderMap, if_none_match: &HeaderValue) {
+    let Some(weak) = headers.get(header::ETAG).and_then(weak_form) else {
         return;
     };
-    if etag.as_bytes().starts_with(b"\"") {
-        let mut weak = b"W/".to_vec();
-        weak.extend_from_slice(etag.as_bytes());
-        if let Ok(weak) = HeaderValue::from_bytes(&weak) {
-            headers.insert(header::ETAG, weak);
-        }
+    // Tags are quoted and can't contain quotes, so a match can't start inside another tag.
+    let held = if_none_match.as_bytes();
+    if held.windows(weak.len()).any(|tag| tag == weak.as_bytes()) {
+        headers.insert(header::ETAG, weak);
     }
+}
+
+fn varies_on_accept_encoding(headers: &HeaderMap) -> bool {
+    headers
+        .get_all(header::VARY)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .map(str::trim)
+        .any(|name| name == "*" || name.eq_ignore_ascii_case("accept-encoding"))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -383,13 +419,31 @@ mod tests {
             .at("/tagged", get(tagged))
             .at("/no-transform", get(no_transform))
             .at("/streamed", get(streamed))
+            .at("/varied", get(varied))
+            .at("/not-modified", get(not_modified))
             .wrap(Compression::new())
     }
 
+    async fn varied(_req: Request) -> Response {
+        ([(header::VARY, "Accept-Encoding")], text()).into_response()
+    }
+
+    async fn not_modified(_req: Request) -> Response {
+        (StatusCode::NOT_MODIFIED, [(header::ETAG, "\"v1\"")]).into_response()
+    }
+
     fn send(path: &str, accept: Option<&str>) -> Response {
+        let accept = accept.map(|accept| (header::ACCEPT_ENCODING.as_str(), accept));
+        send_with(path, accept.as_slice())
+    }
+
+    fn send_with(path: &str, request_headers: &[(&str, &str)]) -> Response {
         let mut headers = HeaderMap::new();
-        if let Some(accept) = accept {
-            headers.insert(header::ACCEPT_ENCODING, accept.parse().unwrap());
+        for (name, value) in request_headers {
+            headers.insert(
+                http::HeaderName::from_bytes(name.as_bytes()).unwrap(),
+                value.parse().unwrap(),
+            );
         }
         let req = Request::from_parts(
             Parts {
@@ -480,6 +534,25 @@ mod tests {
             );
             assert!(!resp.headers().contains_key(header::VARY), "{path}");
         }
+    }
+
+    #[test]
+    fn vary_is_added_only_once() {
+        let resp = send("/varied", Some("gzip"));
+        assert_eq!(resp.headers()[header::CONTENT_ENCODING], "gzip");
+        assert_eq!(resp.headers().get_all(header::VARY).iter().count(), 1);
+    }
+
+    #[test]
+    fn a_304_for_the_compressed_copy_carries_the_weak_etag() {
+        let accept = ("accept-encoding", "gzip");
+        let resp = send_with("/not-modified", &[accept, ("if-none-match", "W/\"v1\"")]);
+        assert_eq!(resp.status(), StatusCode::NOT_MODIFIED);
+        assert_eq!(resp.headers()[header::ETAG], "W/\"v1\"");
+
+        // A client that holds the uncompressed copy keeps the strong tag.
+        let resp = send_with("/not-modified", &[accept, ("if-none-match", "\"v1\"")]);
+        assert_eq!(resp.headers()[header::ETAG], "\"v1\"");
     }
 
     #[test]
