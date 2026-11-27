@@ -1,9 +1,9 @@
 //! Forms sent as `multipart/form-data`, which browsers use for forms that upload files.
 //!
 //! ```
-//! use monet::{Request, error::Error};
+//! use monet::{Request, response::Result};
 //!
-//! async fn upload(req: Request) -> Result<String, Error> {
+//! async fn upload(req: Request) -> Result<String> {
 //!     let mut form = req.into_multipart()?;
 //!     let mut report = Vec::new();
 //!     while let Some(field) = form.next_field().await? {

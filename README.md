@@ -232,7 +232,11 @@ invalid header. `Redirect::to(uri)` answers with a `303 See Other`, the usual re
 
 Each method deserializes with `serde` and returns its own error type, so a `match` covers only
 the ways that method can fail. Each error has a `status()`, and its `Display` text is the message
-of the response that it converts into. `monet::Error` wraps any of them.
+of the response that it converts into. All of them implement the `Rejection` trait, so an app
+can give them its own format with a single `impl<E: Rejection> From<E> for ApiError`. An app whose
+handlers return one catch-all error, such as one built on `anyhow::Error`, can call
+`monet::find_rejection(&err)` to find monet's error inside it, even behind `.context(..)`, and
+answer with that error's own response. The `handle-errors` example shows both.
 
 A request also carries typed extensions for data that lives for one request, such as the
 authenticated user: `req.insert_ext(user)` and `req.ext::<User>()`. Their values needn't be `Send`,

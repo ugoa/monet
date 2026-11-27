@@ -10,9 +10,9 @@
   of its own. A small adapter gives hyper's upgraded connection those traits, so one
   implementation serves both tokio and compio.
 - `req.into_websocket()` checks the handshake and returns a `WebSocketUpgrade`, or an
-  `UpgradeError` with its own status, like the other request methods. With the `ws` feature,
-  `monet::Error` also wraps `UpgradeError`. It is `#[non_exhaustive]`, so the extra variant doesn't
-  break a `match` in an app that turns the feature on. `on_upgrade(callback)` returns
+  `UpgradeError` with its own status, like the other request methods. It implements `Rejection`,
+  and `find_rejection` finds it, with the `Sec-WebSocket-Version` header of its response kept.
+  `on_upgrade(callback)` returns
   the `101 Switching Protocols` response, which the handler returns like any other.
 - hyper puts its upgrade handle in the extensions of a request that asks for an upgrade, and the
   handle stays in the request's `hyper_extensions`. Only such a request also gets a slot for the

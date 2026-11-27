@@ -60,7 +60,7 @@ use thiserror::Error as ThisError;
 
 use crate::{
     Request, ShutdownHandle, States,
-    error::reject,
+    error::{impl_rejection, reject},
     middleware::body_limit::DEFAULT_BODY_LIMIT,
     response::{IntoResponse, Response},
     state::StateMetadata,
@@ -105,24 +105,22 @@ impl UpgradeError {
     }
 }
 
-impl IntoResponse for UpgradeError {
-    fn into_response(self) -> Response {
-        let status = self.status();
-        let mut resp = reject(status, self.to_string());
-        let headers = resp.headers_mut();
-        if status == StatusCode::BAD_REQUEST || status == StatusCode::UPGRADE_REQUIRED {
-            headers.insert(
-                header::SEC_WEBSOCKET_VERSION,
-                HeaderValue::from_static("13"),
-            );
-        }
-        // HTTP requires a 426 to name the protocol to upgrade to.
-        if status == StatusCode::UPGRADE_REQUIRED {
-            headers.insert(header::UPGRADE, HeaderValue::from_static("websocket"));
-        }
-        resp
+impl_rejection!(UpgradeError, |err| {
+    let status = err.status();
+    let mut resp = reject(status, err.to_string());
+    let headers = resp.headers_mut();
+    if status == StatusCode::BAD_REQUEST || status == StatusCode::UPGRADE_REQUIRED {
+        headers.insert(
+            header::SEC_WEBSOCKET_VERSION,
+            HeaderValue::from_static("13"),
+        );
     }
-}
+    // HTTP requires a 426 to name the protocol to upgrade to.
+    if status == StatusCode::UPGRADE_REQUIRED {
+        headers.insert(header::UPGRADE, HeaderValue::from_static("websocket"));
+    }
+    resp
+});
 
 impl Request {
     /// Checks the request's WebSocket handshake. Call [`WebSocketUpgrade::on_upgrade`] on the
@@ -615,7 +613,7 @@ impl AsyncWrite for Io {
 mod tests {
     use http::{HeaderMap, Method, StatusCode, Version};
 
-    use crate::{IntoResponse, Request, body::Body, request::Parts};
+    use crate::{Request, body::Body, request::Parts};
 
     fn handshake(method: Method, headers: &[(&'static str, &str)]) -> Request {
         let mut map = HeaderMap::new();
@@ -681,14 +679,13 @@ mod tests {
     }
 
     #[test]
-    fn monet_error_keeps_the_status_and_headers_of_an_upgrade_error() {
+    fn an_upgrade_error_found_in_an_error_chain_keeps_its_headers() {
         let err = handshake(Method::GET, &VALID)
             .into_websocket()
             .err()
             .unwrap();
-        let err = crate::Error::from(err);
-        assert_eq!(err.status(), StatusCode::UPGRADE_REQUIRED);
-        let resp = err.into_response();
+        let err: Box<dyn std::error::Error + Send + Sync> = err.into();
+        let resp = crate::find_rejection(&*err).unwrap();
         assert_eq!(resp.status(), StatusCode::UPGRADE_REQUIRED);
         assert_eq!(resp.headers()["sec-websocket-version"], "13");
         assert_eq!(resp.headers()["upgrade"], "websocket");

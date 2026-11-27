@@ -916,7 +916,7 @@ mod rejections {
     use serde::Deserialize;
 
     use crate::{
-        BodyLimit, Error, Form, IntoResponse, Json, JsonError, Path, Request, Router, States,
+        BodyLimit, Form, IntoResponse, Json, JsonError, Path, Rejection, Request, Router, States,
         body::Body,
         get, post,
         request::{Extensions, Parts},
@@ -1134,11 +1134,23 @@ mod rejections {
 
     #[test]
     fn an_app_can_build_its_own_error_response_from_the_status_and_the_message() {
-        async fn api(req: Request) -> crate::Response {
-            match req.into_json::<Signup>().await.map_err(Error::from) {
-                Ok(_) => "ok".into_response(),
-                Err(err) => (err.status(), format!("error: {err}")).into_response(),
+        struct ApiError(StatusCode, String);
+
+        impl<E: Rejection> From<E> for ApiError {
+            fn from(err: E) -> Self {
+                Self(err.status(), err.to_string())
             }
+        }
+
+        impl IntoResponse for ApiError {
+            fn into_response(self) -> crate::Response {
+                (self.0, format!("error: {}", self.1)).into_response()
+            }
+        }
+
+        async fn api(req: Request) -> std::result::Result<&'static str, ApiError> {
+            let Json(_) = req.into_json::<Signup>().await?;
+            Ok("ok")
         }
 
         let router = Router::new().at("/api", post(api));

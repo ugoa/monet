@@ -71,6 +71,7 @@ zstd = { version = "0.14", optional = true }
 libc = "0.2"
 
 [dev-dependencies]
+anyhow = "1"
 brotli = "9"
 flate2 = "1"
 zstd = "0.14"

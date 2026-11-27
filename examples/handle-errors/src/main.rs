@@ -39,8 +39,9 @@
 //! curl -i -H "$J" -d '{"from":"vault","to":"alice","amount":10}' $T        # 500: the cause is logged
 //! curl -i -H "$J" -d '{"from":"alice"}' $T                                  # 422: from monet
 //!
-//! # anyhow for failures that aren't the client's fault: the client gets a bare 500, and the log
-//! # gets the whole chain of causes.
+//! # An app error built on anyhow, so that `?` works on any error. monet's errors keep their own
+//! # 4xx, even behind `.context(..)`. Any other error isn't the client's fault: the client gets a
+//! # bare 500, and the log gets the whole chain of causes.
 //! curl -i 127.0.0.1:9527/reports/2024                                       # 200
 //! curl -i 127.0.0.1:9527/reports/2025                                       # 500: corrupt data
 //! curl -i 127.0.0.1:9527/reports/1999                                       # 404
@@ -56,8 +57,8 @@ use std::io;
 use anyhow::Context;
 use http::StatusCode;
 use monet::{
-    BodyLimit, Error, Form, IntoResponse, Json, JsonError, Path, Request, Response, Router, get,
-    post, response::Result, types::Query,
+    BodyLimit, Form, IntoResponse, Json, JsonError, Path, Rejection, Request, Response, Router,
+    get, post, response::Result, types::Query,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -138,21 +139,25 @@ async fn balance(req: Request) -> Result<String> {
     Ok(format!("{user} has {balance}\n"))
 }
 
-struct ApiError(Error);
+/// The app's own format for monet's errors. `Rejection` covers every one of them, so `?` works on
+/// any request method.
+struct ApiError {
+    status: StatusCode,
+    message: String,
+}
 
-impl<E: Into<Error>> From<E> for ApiError {
+impl<E: Rejection> From<E> for ApiError {
     fn from(err: E) -> Self {
-        Self(err.into())
+        Self {
+            status: err.status(),
+            message: err.to_string(),
+        }
     }
 }
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        (
-            self.0.status(),
-            Json(json!({ "error": self.0.to_string() })),
-        )
-            .into_response()
+        (self.status, Json(json!({ "error": self.message }))).into_response()
     }
 }
 
@@ -192,7 +197,7 @@ impl IntoResponse for TransferError {
     fn into_response(self) -> Response {
         let status = match self {
             Self::Request(err) => return err.into_response(),
-            Self::Ledger(_) => return Internal(self.into()).into_response(),
+            Self::Ledger(_) => return AppError::from(self).into_response(),
             Self::UnknownAccount(_) => StatusCode::NOT_FOUND,
             Self::InsufficientFunds { .. } => StatusCode::CONFLICT,
         };
@@ -231,17 +236,26 @@ async fn transfer(req: Request) -> std::result::Result<String, TransferError> {
     Ok(format!("moved {amount} from {from} to {to}\n"))
 }
 
-/// A failure that isn't the client's fault. The client gets a bare 500, so no internal detail
-/// leaks, and the log gets the error with all its causes.
+/// A catch-all error: `?` turns any error into it, through `anyhow::Error`.
 ///
-/// It has no blanket `From<E: Into<anyhow::Error>>`. With one, `?` would turn monet's errors,
-/// which are 4xx, into 500s, because they convert into `anyhow::Error` too.
-struct Internal(anyhow::Error);
+/// That includes monet's errors, which are usually the client's mistake, so `find_rejection`
+/// looks for one in the error and its causes and answers with its own response. Anything else
+/// isn't the client's fault: the client gets a bare 500, so no internal detail leaks, and the log
+/// gets the error with all its causes.
+struct AppError(anyhow::Error);
 
-impl IntoResponse for Internal {
+impl<E: Into<anyhow::Error>> From<E> for AppError {
+    fn from(err: E) -> Self {
+        Self(err.into())
+    }
+}
+
+impl IntoResponse for AppError {
     fn into_response(self) -> Response {
-        tracing::error!("{:#}", self.0);
-        StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        monet::find_rejection(self.0.as_ref()).unwrap_or_else(|| {
+            tracing::error!("{:#}", self.0);
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        })
     }
 }
 
@@ -262,12 +276,13 @@ struct Year {
     year: u32,
 }
 
-async fn report(req: Request) -> Result<String> {
-    let Path(Year { year }) = req.path()?;
-    let total = load_report(year)
-        .map_err(Internal)?
-        .ok_or(StatusCode::NOT_FOUND)?;
-    Ok(format!("{year}: {total}\n"))
+async fn report(req: Request) -> std::result::Result<Response, AppError> {
+    // The context doesn't hide monet's error: the client still gets its 400.
+    let Path(Year { year }) = req.path().context("reading the year of the report")?;
+    let Some(total) = load_report(year)? else {
+        return Ok(StatusCode::NOT_FOUND.into_response());
+    };
+    Ok(format!("{year}: {total}\n").into_response())
 }
 
 async fn route_bug(req: Request) -> Result<String> {

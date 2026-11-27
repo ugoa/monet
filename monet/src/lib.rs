@@ -46,7 +46,10 @@ pub use ::futures_util::stream;
 pub use ::cookie;
 
 pub use crate::{
-    error::{BodyError, BoxError, BytesError, Error, FormError, JsonError, PathError, QueryError},
+    error::{
+        BodyError, BoxError, BytesError, FormError, JsonError, PathError, QueryError, Rejection,
+        find_rejection,
+    },
     handler::Handler,
     middleware::{Middleware, body_limit::BodyLimit, cors::Cors, timeout::Timeout},
     request::Request,
