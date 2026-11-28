@@ -132,10 +132,17 @@ machine. Only programs on the machine can connect, through the socket's file, an
 `peer_addr()`. A socket file that a stopped server left behind is replaced, and the server removes
 its file when it stops. The `unix-socket` example shows it.
 
-Each `.bind(..)` and `.bind_unix(..)` adds a listener, and one server serves them all, for example
-`.bind("127.0.0.1:9527").bind("[::1]:9527")` for IPv4 and IPv6, or a TCP port next to a Unix socket.
-An address that resolves to several, such as `localhost`, is bound to the first that works. The
-`multiple-listeners` example shows it.
+The `tls` feature adds `.bind_tls(addr, config)`, which serves HTTPS with a `rustls::ServerConfig`
+that holds the certificate. monet re-exports `rustls` as `monet::rustls`, and the app enables its
+crypto provider, `ring` or `aws_lc_rs`. The client and the server pick the HTTP version during the
+TLS handshake: browsers and curl get HTTP/2, which sends many requests side by side on one
+connection, and other clients get HTTP/1.1. A handshake must finish within the header-read time
+limit below. The `tls` example loads a certificate from PEM files, or makes a self-signed one.
+
+Each `.bind(..)`, `.bind_unix(..)` and `.bind_tls(..)` adds a listener, and one server serves them
+all, for example `.bind("127.0.0.1:9527").bind("[::1]:9527")` for IPv4 and IPv6, a TCP port next to
+a Unix socket, or HTTPS on one port and plain HTTP on another. An address that resolves to several,
+such as `localhost`, is bound to the first that works. The `multiple-listeners` example shows it.
 
 A client that takes longer than 30 seconds to send a request's headers is disconnected, so slow
 clients can't hold connections open; a kept-alive connection that stays idle that long is closed
@@ -417,8 +424,8 @@ async fn echo(req: Request) -> Result<Response> {
 
 ## Status
 
-monet is at an early stage, and its API is still changing. It does not yet support HTTP/2, HTTP/3
-or TLS.
+monet is at an early stage, and its API is still changing. It serves HTTP/2 only over TLS, not over
+plain TCP, and it does not yet support HTTP/3.
 
 ## License
 

@@ -78,15 +78,18 @@ pub enum Listener {
     /// A Unix socket, and the path of its file.
     #[cfg(unix)]
     Unix(UnixListener, PathBuf),
+    /// A TCP listener whose connections start with a TLS handshake.
+    #[cfg(feature = "tls")]
+    Tls(TcpListener, Arc<rustls::ServerConfig>),
 }
 
 impl Listener {
     /// The file of a Unix socket, which the server removes when it stops.
     pub(super) fn socket_file(&self) -> Option<PathBuf> {
         match self {
-            Self::Tcp(_) => None,
             #[cfg(unix)]
             Self::Unix(_, path) => Some(path.clone()),
+            _ => None,
         }
     }
 
@@ -95,24 +98,32 @@ impl Listener {
             Self::Tcp(listener) => listener.set_nonblocking(true),
             #[cfg(unix)]
             Self::Unix(listener, _) => listener.set_nonblocking(true),
+            #[cfg(feature = "tls")]
+            Self::Tls(listener, _) => listener.set_nonblocking(true),
         }
     }
 
     fn accept(&self) -> io::Result<Stream> {
         match self {
-            Self::Tcp(listener) => {
-                let (stream, _) = listener.accept()?;
-                // Without TCP_NODELAY, a body written after the head waits for the client's
-                // delayed ACK, which takes up to 40 ms on Linux. If setting it fails, the
-                // connection is most likely already gone, and serving it fails on its own.
-                // Ref: https://github.com/tower-rs/tower-http/issues/352
-                let _ = stream.set_nodelay(true);
-                Ok(Stream::Tcp(stream))
-            }
+            Self::Tcp(listener) => accept_tcp(listener).map(Stream::Tcp),
             #[cfg(unix)]
             Self::Unix(listener, _) => listener.accept().map(|(stream, _)| Stream::Unix(stream)),
+            #[cfg(feature = "tls")]
+            Self::Tls(listener, config) => {
+                accept_tcp(listener).map(|stream| Stream::Tls(stream, Arc::clone(config)))
+            }
         }
     }
+}
+
+fn accept_tcp(listener: &TcpListener) -> io::Result<TcpStream> {
+    let (stream, _) = listener.accept()?;
+    // Without TCP_NODELAY, a body written after the head waits for the client's delayed ACK,
+    // which takes up to 40 ms on Linux. If setting it fails, the connection is most likely
+    // already gone, and serving it fails on its own.
+    // Ref: https://github.com/tower-rs/tower-http/issues/352
+    let _ = stream.set_nodelay(true);
+    Ok(stream)
 }
 
 impl fmt::Debug for Listener {
@@ -121,6 +132,8 @@ impl fmt::Debug for Listener {
             Self::Tcp(listener) => write!(f, "{:?}", listener.local_addr()),
             #[cfg(unix)]
             Self::Unix(_, path) => write!(f, "{}", path.display()),
+            #[cfg(feature = "tls")]
+            Self::Tls(listener, _) => write!(f, "{:?} with TLS", listener.local_addr()),
         }
     }
 }
@@ -131,6 +144,8 @@ impl std::os::fd::AsFd for Listener {
         match self {
             Self::Tcp(listener) => listener.as_fd(),
             Self::Unix(listener, _) => listener.as_fd(),
+            #[cfg(feature = "tls")]
+            Self::Tls(listener, _) => listener.as_fd(),
         }
     }
 }
@@ -145,16 +160,18 @@ impl std::os::fd::AsRawFd for Listener {
 #[cfg(windows)]
 impl std::os::windows::io::AsSocket for Listener {
     fn as_socket(&self) -> std::os::windows::io::BorrowedSocket<'_> {
-        let Self::Tcp(listener) = self;
-        listener.as_socket()
+        match self {
+            Self::Tcp(listener) => listener.as_socket(),
+            #[cfg(feature = "tls")]
+            Self::Tls(listener, _) => listener.as_socket(),
+        }
     }
 }
 
 #[cfg(windows)]
 impl std::os::windows::io::AsRawSocket for Listener {
     fn as_raw_socket(&self) -> std::os::windows::io::RawSocket {
-        let Self::Tcp(listener) = self;
-        listener.as_raw_socket()
+        std::os::windows::io::AsSocket::as_socket(self).as_raw_socket()
     }
 }
 
@@ -163,6 +180,9 @@ pub(crate) enum Stream {
     Tcp(TcpStream),
     #[cfg(unix)]
     Unix(UnixStream),
+    /// A TCP connection that starts with a TLS handshake, which the worker runs.
+    #[cfg(feature = "tls")]
+    Tls(TcpStream, Arc<rustls::ServerConfig>),
 }
 
 impl Stream {
@@ -172,6 +192,8 @@ impl Stream {
             Self::Tcp(stream) => stream.peer_addr().ok(),
             #[cfg(unix)]
             Self::Unix(_) => None,
+            #[cfg(feature = "tls")]
+            Self::Tls(stream, _) => stream.peer_addr().ok(),
         }
     }
 }

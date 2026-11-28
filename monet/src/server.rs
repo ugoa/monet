@@ -78,12 +78,23 @@ pub trait ListenAddr: ToSocketAddrs {}
 
 impl<A: ToSocketAddrs> ListenAddr for A {}
 
+/// Resolves the address passed to `method`, panicking if it can't be resolved.
+fn resolve(addr: impl ToSocketAddrs, method: &str) -> Vec<SocketAddr> {
+    match addr.to_socket_addrs() {
+        Ok(addrs) => addrs.collect(),
+        Err(e) => panic!("cannot resolve the address passed to `{method}`: {e}"),
+    }
+}
+
 /// One thing that the server listens on, bound when it starts.
 enum Listen {
     /// The addresses that one call to `bind` resolved to; the first that can be bound is used.
     Tcp(Vec<SocketAddr>),
     #[cfg(unix)]
     Unix(PathBuf),
+    /// The addresses of one call to `bind_tls`, and the TLS configuration of their connections.
+    #[cfg(feature = "tls")]
+    Tls(Vec<SocketAddr>, Arc<rustls::ServerConfig>),
 }
 
 impl Listen {
@@ -92,6 +103,10 @@ impl Listen {
             Self::Tcp(addrs) => acceptor::Listener::Tcp(acceptor::bind_any(addrs)),
             #[cfg(unix)]
             Self::Unix(path) => acceptor::Listener::Unix(acceptor::bind_unix(path), path.clone()),
+            #[cfg(feature = "tls")]
+            Self::Tls(addrs, config) => {
+                acceptor::Listener::Tls(acceptor::bind_any(addrs), Arc::clone(config))
+            }
         }
     }
 }
@@ -193,11 +208,48 @@ where
     where
         A2: ListenAddr,
     {
-        let addrs = addr
-            .to_socket_addrs()
-            .expect("should resolve the address passed to `bind`")
-            .collect();
+        let addrs = resolve(addr, "bind");
         self.listen.push(Listen::Tcp(addrs));
+        self.into_bound()
+    }
+
+    /// Listens on a TCP address for HTTPS: each connection starts with a TLS handshake, with the
+    /// certificate and the settings of `config`. The address resolves as for [`bind`](Self::bind),
+    /// and each call adds a listener in the same way, so a server can serve HTTPS on one port and
+    /// plain HTTP on another.
+    ///
+    /// The client and the server pick the HTTP version during the handshake, from the protocols
+    /// in `config.alpn_protocols`: a client that offers HTTP/2, as browsers do, gets HTTP/2, and
+    /// any other gets HTTP/1.1. If the list is empty, the server offers HTTP/2 and HTTP/1.1, in
+    /// that order. Set it to `[b"http/1.1".to_vec()]` to serve only HTTP/1.1. WebSockets need
+    /// HTTP/1.1, and browsers open a separate HTTP/1.1 connection for them.
+    ///
+    /// A handshake must finish within the [`header_read_timeout`](Self::header_read_timeout).
+    /// One that fails or takes longer closes its connection, and the server logs it at the debug
+    /// level, since clients that reject a certificate cause it too.
+    ///
+    /// `config` comes from the [`rustls`] that monet re-exports, which needs a
+    /// crypto provider: enable `rustls`'s `aws_lc_rs` or `ring` feature in the app, or build the
+    /// configuration with `ServerConfig::builder_with_provider`. The `tls` example shows how to
+    /// load a certificate and its key from PEM files.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `addr` can't be resolved.
+    #[cfg(feature = "tls")]
+    pub fn bind_tls<A2>(
+        mut self,
+        addr: A2,
+        mut config: rustls::ServerConfig,
+    ) -> Server<F, Bound, M, B>
+    where
+        A2: ListenAddr,
+    {
+        let addrs = resolve(addr, "bind_tls");
+        if config.alpn_protocols.is_empty() {
+            config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+        }
+        self.listen.push(Listen::Tls(addrs, Arc::new(config)));
         self.into_bound()
     }
 
@@ -244,6 +296,10 @@ where
     /// client that is slower, whether by accident or to hold connections open, is disconnected
     /// without a response. The time also runs while a kept-alive connection waits for its next
     /// request, so an idle connection is closed after it too. `None` turns the limit off.
+    ///
+    /// On a `bind_tls` listener, the limit also applies to the TLS handshake.
+    /// After the handshake, it applies only to HTTP/1.1 connections: an HTTP/2 connection stays
+    /// open until the client closes it or the server stops.
     pub fn header_read_timeout(mut self, timeout: impl Into<Option<Duration>>) -> Self {
         self.header_read_timeout = timeout.into();
         self

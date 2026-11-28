@@ -1,6 +1,5 @@
-use std::future::Future;
-#[cfg(unix)]
 use std::{
+    future::Future,
     io,
     pin::Pin,
     task::{Context, Poll},
@@ -19,21 +18,43 @@ mod tokio;
 #[cfg(all(feature = "tokio-rt", not(feature = "compio-rt")))]
 use self::tokio as imp;
 
-pub(crate) use imp::{connection, fs, sleep, timer};
+pub(crate) use imp::{Connection, connection, fs, sleep, timer};
 
-/// The transport that a connection runs over, a TCP or a Unix socket, so that a worker serves
-/// both as one type.
-#[cfg(unix)]
-pub(crate) enum Transport<T, U> {
-    Tcp(T),
-    Unix(U),
+/// The HTTP version that a connection speaks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Protocol {
+    Http1,
+    /// Only a TLS connection whose client picked `h2` during the handshake speaks HTTP/2.
+    #[cfg(feature = "tls")]
+    Http2,
 }
 
-#[cfg(unix)]
-impl<T, U> hyper::rt::Read for Transport<T, U>
+impl Protocol {
+    /// The version for the protocol that a TLS handshake negotiated, if any.
+    #[cfg(feature = "tls")]
+    fn negotiated(alpn: Option<&[u8]>) -> Self {
+        match alpn {
+            Some(b"h2") => Self::Http2,
+            _ => Self::Http1,
+        }
+    }
+}
+
+/// The transport that a connection runs over, a TCP or a Unix socket, or TLS over TCP, so that
+/// a worker serves all of them as one type. A runtime fills in the TCP type for a transport that
+/// isn't available, which is then never built.
+#[cfg_attr(not(all(unix, feature = "tls")), allow(dead_code))]
+pub(crate) enum Transport<T, U, V> {
+    Tcp(T),
+    Unix(U),
+    Tls(V),
+}
+
+impl<T, U, V> hyper::rt::Read for Transport<T, U, V>
 where
     T: hyper::rt::Read + Unpin,
     U: hyper::rt::Read + Unpin,
+    V: hyper::rt::Read + Unpin,
 {
     fn poll_read(
         self: Pin<&mut Self>,
@@ -43,15 +64,16 @@ where
         match self.get_mut() {
             Self::Tcp(io) => Pin::new(io).poll_read(cx, buf),
             Self::Unix(io) => Pin::new(io).poll_read(cx, buf),
+            Self::Tls(io) => Pin::new(io).poll_read(cx, buf),
         }
     }
 }
 
-#[cfg(unix)]
-impl<T, U> hyper::rt::Write for Transport<T, U>
+impl<T, U, V> hyper::rt::Write for Transport<T, U, V>
 where
     T: hyper::rt::Write + Unpin,
     U: hyper::rt::Write + Unpin,
+    V: hyper::rt::Write + Unpin,
 {
     fn poll_write(
         self: Pin<&mut Self>,
@@ -61,6 +83,7 @@ where
         match self.get_mut() {
             Self::Tcp(io) => Pin::new(io).poll_write(cx, buf),
             Self::Unix(io) => Pin::new(io).poll_write(cx, buf),
+            Self::Tls(io) => Pin::new(io).poll_write(cx, buf),
         }
     }
 
@@ -72,6 +95,7 @@ where
         match self.get_mut() {
             Self::Tcp(io) => Pin::new(io).poll_write_vectored(cx, bufs),
             Self::Unix(io) => Pin::new(io).poll_write_vectored(cx, bufs),
+            Self::Tls(io) => Pin::new(io).poll_write_vectored(cx, bufs),
         }
     }
 
@@ -79,6 +103,7 @@ where
         match self {
             Self::Tcp(io) => io.is_write_vectored(),
             Self::Unix(io) => io.is_write_vectored(),
+            Self::Tls(io) => io.is_write_vectored(),
         }
     }
 
@@ -86,6 +111,7 @@ where
         match self.get_mut() {
             Self::Tcp(io) => Pin::new(io).poll_flush(cx),
             Self::Unix(io) => Pin::new(io).poll_flush(cx),
+            Self::Tls(io) => Pin::new(io).poll_flush(cx),
         }
     }
 
@@ -93,6 +119,7 @@ where
         match self.get_mut() {
             Self::Tcp(io) => Pin::new(io).poll_shutdown(cx),
             Self::Unix(io) => Pin::new(io).poll_shutdown(cx),
+            Self::Tls(io) => Pin::new(io).poll_shutdown(cx),
         }
     }
 }

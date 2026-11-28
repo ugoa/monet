@@ -13,6 +13,7 @@ use compio::{
 };
 use send_wrapper::SendWrapper;
 
+use super::Protocol;
 use crate::acceptor::Stream;
 
 pub fn block_on<F: Future>(future: F) -> F::Output {
@@ -21,23 +22,37 @@ pub fn block_on<F: Future>(future: F) -> F::Output {
         .block_on(future)
 }
 
+type Tcp = HyperStream<TcpStream>;
 #[cfg(unix)]
-pub type Connection =
-    super::Transport<HyperStream<TcpStream>, HyperStream<compio::net::UnixStream>>;
+type Unix = HyperStream<compio::net::UnixStream>;
 #[cfg(not(unix))]
-pub type Connection = HyperStream<TcpStream>;
+type Unix = Tcp;
 
-pub fn connection(stream: Stream) -> io::Result<Connection> {
+/// A TLS connection is a `HyperStream` too, which holds a plain or a TLS stream.
+pub type Connection = super::Transport<Tcp, Unix, Tcp>;
+
+/// Moves an accepted stream onto the runtime, after its TLS handshake if it has one.
+pub async fn connection(stream: Stream) -> io::Result<(Connection, Protocol)> {
     match stream {
         Stream::Tcp(stream) => {
             let io = TcpStream::from_std(stream).map(HyperStream::new_plain)?;
-            #[cfg(unix)]
-            let io = super::Transport::Tcp(io);
-            Ok(io)
+            Ok((super::Transport::Tcp(io), Protocol::Http1))
         }
         #[cfg(unix)]
-        Stream::Unix(stream) => compio::net::UnixStream::from_std(stream)
-            .map(|stream| super::Transport::Unix(HyperStream::new_plain(stream))),
+        Stream::Unix(stream) => {
+            let io = compio::net::UnixStream::from_std(stream).map(HyperStream::new_plain)?;
+            Ok((super::Transport::Unix(io), Protocol::Http1))
+        }
+        #[cfg(feature = "tls")]
+        Stream::Tls(stream, config) => {
+            let stream = TcpStream::from_std(stream)?;
+            let stream = compio::tls::TlsAcceptor::from(config)
+                .accept(stream)
+                .await?;
+            let protocol = Protocol::negotiated(stream.negotiated_alpn().as_deref());
+            let io = HyperStream(SendWrapper::new(MaybeTlsStream::new_tls(stream)));
+            Ok((super::Transport::Tls(io), protocol))
+        }
     }
 }
 

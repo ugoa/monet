@@ -3,6 +3,7 @@ use std::{future::Future, io};
 use hyper_util::rt::TokioIo;
 use tokio::net::TcpStream;
 
+use super::Protocol;
 use crate::acceptor::Stream;
 
 pub fn block_on<F: Future>(future: F) -> F::Output {
@@ -13,25 +14,41 @@ pub fn block_on<F: Future>(future: F) -> F::Output {
         .block_on(future)
 }
 
+type Tcp = TokioIo<TcpStream>;
 #[cfg(unix)]
-pub type Connection = super::Transport<TokioIo<TcpStream>, TokioIo<tokio::net::UnixStream>>;
+type Unix = TokioIo<tokio::net::UnixStream>;
 #[cfg(not(unix))]
-pub type Connection = TokioIo<TcpStream>;
+type Unix = Tcp;
+#[cfg(feature = "tls")]
+type Tls = TokioIo<tokio_rustls::server::TlsStream<TcpStream>>;
+#[cfg(not(feature = "tls"))]
+type Tls = Tcp;
 
-pub fn connection(stream: Stream) -> io::Result<Connection> {
+pub type Connection = super::Transport<Tcp, Unix, Tls>;
+
+/// Moves an accepted stream onto the runtime, after its TLS handshake if it has one.
+pub async fn connection(stream: Stream) -> io::Result<(Connection, Protocol)> {
     match stream {
         Stream::Tcp(stream) => {
             stream.set_nonblocking(true)?;
             let io = TokioIo::new(TcpStream::from_std(stream)?);
-            #[cfg(unix)]
-            let io = super::Transport::Tcp(io);
-            Ok(io)
+            Ok((super::Transport::Tcp(io), Protocol::Http1))
         }
         #[cfg(unix)]
         Stream::Unix(stream) => {
             stream.set_nonblocking(true)?;
             let io = TokioIo::new(tokio::net::UnixStream::from_std(stream)?);
-            Ok(super::Transport::Unix(io))
+            Ok((super::Transport::Unix(io), Protocol::Http1))
+        }
+        #[cfg(feature = "tls")]
+        Stream::Tls(stream, config) => {
+            stream.set_nonblocking(true)?;
+            let stream = TcpStream::from_std(stream)?;
+            let stream = tokio_rustls::TlsAcceptor::from(config)
+                .accept(stream)
+                .await?;
+            let protocol = Protocol::negotiated(stream.get_ref().1.alpn_protocol());
+            Ok((super::Transport::Tls(TokioIo::new(stream)), protocol))
         }
     }
 }
