@@ -7,6 +7,8 @@ pub mod body;
 mod cookies;
 pub mod error;
 pub mod handler;
+#[cfg(feature = "tls")]
+mod http2;
 pub mod logging;
 pub mod middleware;
 #[cfg(feature = "multipart")]
@@ -33,6 +35,9 @@ pub use ::compio as rt;
 pub use ::tokio as rt;
 
 pub use ::futures_concurrency as fc;
+/// The `rustls` that [`Server::bind_tls`] takes a configuration of.
+#[cfg(feature = "tls")]
+pub use ::rustls;
 
 /// Streams and their combinators, re-exported from `futures-util`: the `Stream` and `StreamExt`
 /// traits, and ways to make a stream, such as `iter` and `unfold`. [`Sse`](crate::sse::Sse) and

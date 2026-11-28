@@ -20,7 +20,7 @@ use futures::{
 use futures_concurrency::future::{FutureGroup, Race};
 use futures_util::{FutureExt, Stream};
 use hyper::{server::conn::http1, service::service_fn};
-use tracing::{error, info, warn};
+use tracing::{debug, error, info, warn};
 
 use crate::{
     IntoResponse, Response, acceptor,
@@ -281,47 +281,50 @@ pub fn run<R>(
             {
                 Event::NewConnection(stream) => {
                     let peer_addr = stream.peer_addr();
-                    let io = match runtime::connection(stream) {
-                        Ok(io) => io,
-                        Err(e) => {
-                            error!("cannot use an accepted connection: {e}");
-                            continue;
-                        }
-                    };
                     let drain = drain.clone();
                     let (router, states) = (&router, &states);
                     let service = async move {
+                        let (io, protocol) = match connect(stream, header_read_timeout).await {
+                            Ok(io) => io,
+                            Err(e) => {
+                                debug!("cannot set up a connection from {peer_addr:?}: {e}");
+                                return Ok(());
+                            }
+                        };
                         #[cfg(feature = "ws")]
                         let websocket = crate::websocket::Slot::new(states);
-                        let conn = http1::Builder::new()
-                            .timer(runtime::timer())
-                            .header_read_timeout(header_read_timeout)
-                            .keep_alive(true)
-                            .serve_connection(
-                                io,
-                                service_fn(async |req: hyper::Request<_>| {
-                                    let (method, uri) = (req.method().clone(), req.uri().clone());
-                                    #[cfg(feature = "ws")]
-                                    let mut req = websocket.attach(req);
-                                    #[cfg(not(feature = "ws"))]
-                                    let mut req = crate::Request::from(req);
-                                    req.parts.peer_addr = peer_addr;
-                                    let response = AssertUnwindSafe(router.dispatch(states, req))
-                                        .catch_unwind()
-                                        .await
-                                        .unwrap_or_else(|panic| {
-                                            handler_panicked(&method, &uri, panic)
-                                        });
-                                    Ok::<_, Infallible>(response)
-                                }),
-                            )
-                            .with_upgrades();
-                        let conn = pin!(conn);
-                        let result = match select(conn, drain).await {
-                            Either::Left((result, _)) => result,
-                            Either::Right((_, mut conn)) => {
-                                conn.as_mut().graceful_shutdown();
-                                conn.await
+                        let service = service_fn(async |req: hyper::Request<_>| {
+                            let (method, uri) = (req.method().clone(), req.uri().clone());
+                            #[cfg(feature = "ws")]
+                            let mut req = websocket.attach(req);
+                            #[cfg(not(feature = "ws"))]
+                            let mut req = crate::Request::from(req);
+                            req.parts.peer_addr = peer_addr;
+                            let response = AssertUnwindSafe(router.dispatch(states, req))
+                                .catch_unwind()
+                                .await
+                                .unwrap_or_else(|panic| handler_panicked(&method, &uri, panic));
+                            Ok::<_, Infallible>(response)
+                        });
+                        let result = match protocol {
+                            runtime::Protocol::Http1 => {
+                                let conn = http1::Builder::new()
+                                    .timer(runtime::timer())
+                                    .header_read_timeout(header_read_timeout)
+                                    .keep_alive(true)
+                                    .serve_connection(io, service)
+                                    .with_upgrades();
+                                until_drained(conn, drain, |conn| conn.graceful_shutdown()).await
+                            }
+                            #[cfg(feature = "tls")]
+                            runtime::Protocol::Http2 => {
+                                let tasks = crate::http2::Tasks::default();
+                                let conn = hyper::server::conn::http2::Builder::new(tasks.clone())
+                                    .timer(runtime::timer())
+                                    .serve_connection(io, service);
+                                let conn =
+                                    until_drained(conn, drain, |conn| conn.graceful_shutdown());
+                                tasks.run(conn).await
                             }
                         };
                         #[cfg(feature = "ws")]
@@ -366,6 +369,40 @@ pub fn run<R>(
     };
 
     runtime::block_on(app);
+}
+
+/// Moves an accepted stream onto the runtime. A TLS handshake that takes longer than the time
+/// that a client has for a request's headers fails.
+async fn connect(
+    stream: acceptor::Stream,
+    timeout: Option<Duration>,
+) -> std::io::Result<(runtime::Connection, runtime::Protocol)> {
+    let connect = runtime::connection(stream);
+    let Some(timeout) = timeout else {
+        return connect.await;
+    };
+    let timed_out = async {
+        runtime::sleep(timeout).await;
+        Err(std::io::ErrorKind::TimedOut.into())
+    };
+    (connect, timed_out).race().await
+}
+
+/// Runs `conn` until it closes. Once the worker drains, `graceful_shutdown` asks it to finish the
+/// requests in flight and then close.
+async fn until_drained<C: Future>(
+    conn: C,
+    drain: impl Future + Unpin,
+    graceful_shutdown: impl FnOnce(Pin<&mut C>),
+) -> C::Output {
+    let mut conn = pin!(conn);
+    match select(conn.as_mut(), drain).await {
+        Either::Left((result, _)) => result,
+        Either::Right(_) => {
+            graceful_shutdown(conn.as_mut());
+            conn.await
+        }
+    }
 }
 
 /// A panicking handler gets a 500, instead of a connection that closes without a response.
