@@ -417,7 +417,8 @@ async fn echo(req: Request) -> Result<Response> {
   check the `Origin` of the page.
 - **A message may be up to 2 MiB** by default, like a request body; `max_message_size(n)` changes
   that. A larger message ends the socket: the client gets a `Close` with code 1009 (message too
-  big), and `recv()` returns the error.
+  big), and `recv()` returns the error. Text that isn't UTF-8 ends it the same way with 1007, and
+  so does a frame that breaks the protocol with 1002.
 - **`keepalive(interval)` pings the client** while the socket is being read, and ends the socket
   if the client stops answering, as one that lost its network does.
 - **`protocols([..])` picks a subprotocol** from the ones the client offers, and

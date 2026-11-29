@@ -448,6 +448,57 @@ fn a_message_over_the_size_limit_closes_the_socket_with_1009() {
     }
 }
 
+/// Opens a socket to `/echo`, sends `frame` as it is, and returns what the server sends until it
+/// closes the socket.
+fn reply_to_raw_frame(port: u16, frame: &[u8]) -> Vec<Message> {
+    let url = format!("ws://127.0.0.1:{port}/echo");
+    let (mut socket, _) = tungstenite::client(url, connect(port)).unwrap();
+    assert_eq!(socket.read().unwrap(), Message::text("hello"));
+    socket.get_mut().write_all(frame).unwrap();
+    read_to_end(&mut socket)
+}
+
+/// A masked frame from the client, with `first` as its first byte: the FIN and RSV bits and the
+/// opcode.
+fn masked_frame(first: u8, payload: &[u8]) -> Vec<u8> {
+    let mask = [0x12, 0x34, 0x56, 0x78];
+    let mut frame = vec![first, 0x80 | payload.len() as u8];
+    frame.extend(mask);
+    frame.extend(
+        payload
+            .iter()
+            .enumerate()
+            .map(|(i, byte)| byte ^ mask[i % 4]),
+    );
+    frame
+}
+
+fn closed_with(code: CloseCode, reason: &str) -> Vec<Message> {
+    vec![Message::Close(Some(CloseFrame {
+        code,
+        reason: reason.into(),
+    }))]
+}
+
+#[test]
+fn text_that_is_not_utf8_closes_the_socket_with_1007() {
+    serve(39700);
+    // A final text frame whose payload is a lone continuation byte.
+    let messages = reply_to_raw_frame(39700, &masked_frame(0x81, &[0x80]));
+    assert_eq!(
+        messages,
+        closed_with(CloseCode::Invalid, "text that isn't UTF-8")
+    );
+}
+
+#[test]
+fn a_frame_that_breaks_the_protocol_closes_the_socket_with_1002() {
+    serve(39701);
+    // A text frame with a reserved bit set, which no extension that monet speaks allows.
+    let messages = reply_to_raw_frame(39701, &masked_frame(0xC1, b"x"));
+    assert_eq!(messages, closed_with(CloseCode::Protocol, "protocol error"));
+}
+
 #[test]
 fn keepalive_pings_keep_an_answering_client() {
     serve(39673);
