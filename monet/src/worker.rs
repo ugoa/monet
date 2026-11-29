@@ -275,7 +275,7 @@ pub fn run<R>(
                 }
             };
 
-            match (accept_fut, requests_fut, bg_jobs_fut, stop_fut)
+            match (stop_fut, requests_fut, bg_jobs_fut, accept_fut)
                 .race()
                 .await
             {
