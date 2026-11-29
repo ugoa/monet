@@ -1,5 +1,5 @@
 use std::{
-    future::Future,
+    future::IntoFuture,
     io,
     pin::Pin,
     task::{Context, Poll},
@@ -125,8 +125,10 @@ where
     }
 }
 
-pub fn block_on<F: Future>(future: F) -> F::Output {
-    imp::block_on(future)
+/// Runs `future` to its end on a new runtime of the kind that monet uses, on this thread. It takes
+/// anything that can be awaited, such as a [`TestRequest`](crate::test::TestRequest).
+pub fn block_on<F: IntoFuture>(future: F) -> F::Output {
+    imp::block_on(future.into_future())
 }
 
 /// Resolves when the process next receives the Unix signal `signum`, such as `libc::SIGHUP`, on
