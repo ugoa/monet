@@ -187,13 +187,12 @@ pub(crate) enum Stream {
 
 impl Stream {
     /// Whether the connection starts with a TLS handshake.
-    #[cfg(feature = "http2")]
     pub(crate) fn is_tls(&self) -> bool {
-        match self {
-            #[cfg(feature = "tls")]
-            Self::Tls(..) => true,
-            _ => false,
+        #[cfg(feature = "tls")]
+        if let Self::Tls(..) = self {
+            return true;
         }
+        false
     }
 
     /// The address of the client, which only a TCP connection has.

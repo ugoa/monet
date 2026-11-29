@@ -92,9 +92,14 @@ async fn hello(req: Request) -> String {
     )
 }
 
+async fn is_tls(req: Request) -> String {
+    format!("tls: {}", req.is_tls())
+}
+
 fn router() -> Router {
     Router::new()
         .at("/", get(hello))
+        .at("/tls", get(is_tls))
         .at(
             "/concurrent/wait",
             get(async |_: Request| {
@@ -483,6 +488,29 @@ fn an_http2_connection_with_a_request_in_flight_stays_open() {
         // Once idle again, it closes.
         let closed = tokio::time::timeout(Duration::from_secs(3), closed).await;
         assert!(closed.is_ok(), "the idle connection is still open");
+    });
+    stop(&shutdown, &stopped);
+}
+
+#[test]
+fn a_request_knows_whether_it_came_over_tls() {
+    let (shutdown, stopped) = serve(|server| {
+        server
+            .bind(("127.0.0.1", 39696))
+            .bind_tls(("127.0.0.1", 39697), server_config())
+    });
+    let mut plain = connect(39696);
+    plain
+        .write_all(b"GET /tls HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n")
+        .unwrap();
+    let mut response = String::new();
+    plain.read_to_string(&mut response).unwrap();
+    assert!(response.ends_with("tls: false"), "{response}");
+    block_on(async {
+        for alpn in [H2, HTTP1] {
+            let mut client = Client::connect(39697, &[alpn]).await;
+            assert_eq!(client.get("/tls").await.1, "tls: true");
+        }
     });
     stop(&shutdown, &stopped);
 }

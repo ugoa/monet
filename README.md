@@ -290,7 +290,9 @@ To delete a cookie, send one with the same name and path, built with `.removal()
 
 `req.peer_addr()` is the address of the client's end of the connection. Behind a reverse proxy it
 is the proxy's address, and the client's own is usually in a header that the proxy sets, such as
-`X-Forwarded-For`.
+`X-Forwarded-For`. In the same way, `req.is_tls()` tells whether the request came over TLS on a
+`.bind_tls(..)` listener, and behind a proxy that ends TLS, the proxy's `X-Forwarded-Proto` says how
+the client connected.
 
 ### Errors
 

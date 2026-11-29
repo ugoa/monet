@@ -641,6 +641,7 @@ mod tests {
             extensions: Default::default(),
             hyper_extensions: Default::default(),
             peer_addr: None,
+            tls: false,
         };
         Request::from_parts(parts, Body::empty())
     }
