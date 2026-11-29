@@ -367,21 +367,41 @@ async fn serve(
         }
         None => return Ok(()),
     };
+    // The WebSocket of an HTTP/1.1 connection, which runs once hyper hands the connection over.
     #[cfg(feature = "ws")]
-    let websocket = crate::websocket::Slot::new(states);
-    let service = service_fn(async |req: hyper::Request<_>| {
-        let (method, uri) = (req.method().clone(), req.uri().clone());
+    let upgraded = std::cell::Cell::new(None);
+    #[cfg(feature = "http2")]
+    let tasks = crate::http2::Tasks::default();
+    #[cfg(all(feature = "ws", feature = "http2"))]
+    let spawner = tasks.spawner();
+    let service = service_fn(|req: hyper::Request<_>| {
+        #[cfg(all(feature = "ws", feature = "http2"))]
+        let spawner = spawner.clone();
         #[cfg(feature = "ws")]
-        let mut req = websocket.attach(req);
-        #[cfg(not(feature = "ws"))]
-        let mut req = crate::Request::from(req);
-        req.parts.peer_addr = peer_addr;
-        req.parts.tls = tls;
-        let response = AssertUnwindSafe(router.dispatch(states, req))
-            .catch_unwind()
-            .await
-            .unwrap_or_else(|panic| handler_panicked(&method, &uri, panic));
-        Ok::<_, Infallible>(response)
+        let upgraded = &upgraded;
+        async move {
+            let (method, uri) = (req.method().clone(), req.uri().clone());
+            #[cfg(feature = "ws")]
+            let (mut req, slot) = crate::websocket::Slot::attach(req, states);
+            #[cfg(not(feature = "ws"))]
+            let mut req = crate::Request::from(req);
+            req.parts.peer_addr = peer_addr;
+            req.parts.tls = tls;
+            let response = AssertUnwindSafe(router.dispatch(states, req))
+                .catch_unwind()
+                .await
+                .unwrap_or_else(|panic| handler_panicked(&method, &uri, panic));
+            // An HTTP/2 socket is a stream of the connection, and runs beside its other requests.
+            #[cfg(feature = "ws")]
+            if let Some(task) = slot.and_then(|slot| slot.take()) {
+                match protocol {
+                    runtime::Protocol::Http1 => upgraded.set(Some(task)),
+                    #[cfg(feature = "http2")]
+                    runtime::Protocol::Http2 => spawner.spawn(crate::websocket::run(task, states)),
+                }
+            }
+            Ok::<_, Infallible>(response)
+        }
     });
     let result = match protocol {
         runtime::Protocol::Http1 => {
@@ -395,11 +415,14 @@ async fn serve(
         }
         #[cfg(feature = "http2")]
         runtime::Protocol::Http2 => {
-            let tasks = crate::http2::Tasks::default();
-            let conn = hyper::server::conn::http2::Builder::new(tasks.clone())
+            let mut builder = hyper::server::conn::http2::Builder::new(tasks.clone());
+            builder
                 .timer(runtime::timer())
-                .max_concurrent_streams(config.http2_max_concurrent_streams)
-                .serve_connection(io, service);
+                .max_concurrent_streams(config.http2_max_concurrent_streams);
+            // Tells clients that they may open WebSockets on the connection's streams.
+            #[cfg(feature = "ws")]
+            builder.enable_connect_protocol();
+            let conn = builder.serve_connection(io, service);
             // An HTTP/2 connection with no request in flight for as long as a client has for a
             // request's headers closes, as an HTTP/1.1 connection waiting for its next request does.
             let idle = async {
@@ -415,7 +438,9 @@ async fn serve(
         }
     };
     #[cfg(feature = "ws")]
-    websocket.run(states).await;
+    if let Some(task) = upgraded.take() {
+        crate::websocket::run(task, states).await;
+    }
     result
 }
 
