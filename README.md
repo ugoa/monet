@@ -146,7 +146,7 @@ such as `localhost`, is bound to the first that works. The `multiple-listeners` 
 
 A client that takes longer than 30 seconds to send a request's headers is disconnected, so slow
 clients can't hold connections open; a kept-alive connection that stays idle that long is closed
-too. `.header_read_timeout(duration)` changes the limit, and `None` turns it off. To limit how long
+too, and so is an HTTP/2 connection with no request in flight. `.header_read_timeout(duration)` changes the limit, and `None` turns it off. To limit how long
 a handler may take, wrap its routes in `.wrap(Timeout::new(duration))`, which answers a request
 that runs out of time with a 503, or with the status set by `.status(..)`.
 

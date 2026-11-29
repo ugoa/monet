@@ -4,6 +4,9 @@
 //! to an executor. monet's handlers aren't `Send` and borrow the worker's router and states, so
 //! they can't go to a runtime's spawner. The connection runs them itself instead: [`Tasks`]
 //! collects them, and [`Tasks::run`] polls them together with the connection.
+//!
+//! Each request in flight is a task, so the tasks also tell when a connection is idle, which
+//! [`Tasks::idle_for`] waits for.
 
 use std::{
     cell::RefCell,
@@ -11,6 +14,7 @@ use std::{
     pin::{Pin, pin},
     rc::Rc,
     task::{Poll, Waker},
+    time::{Duration, Instant},
 };
 
 use futures::stream::StreamExt;
@@ -22,12 +26,23 @@ type Task<'a> = Pin<Box<dyn Future<Output = ()> + 'a>>;
 #[derive(Clone, Default)]
 pub(crate) struct Tasks<'a>(Rc<RefCell<Spawned<'a>>>);
 
-#[derive(Default)]
 struct Spawned<'a> {
     /// The tasks that hyper spawned since `run` last took them.
     new: Vec<Task<'a>>,
     /// Wakes `run` to pick up a new task.
     waker: Option<Waker>,
+    /// Since when no task has been running, or `None` while one is.
+    idle_since: Option<Instant>,
+}
+
+impl Default for Spawned<'_> {
+    fn default() -> Self {
+        Self {
+            new: Vec::new(),
+            waker: None,
+            idle_since: Some(Instant::now()),
+        }
+    }
 }
 
 impl<'a, F> hyper::rt::Executor<F> for Tasks<'a>
@@ -63,8 +78,14 @@ impl<'a> Tasks<'a> {
                     output = Some(out);
                 }
                 while let Poll::Ready(Some(())) = running.poll_next_unpin(cx) {}
+                let mut spawned = self.0.borrow_mut();
                 // A task may have spawned another one while it ran, which needs a first poll.
-                if self.0.borrow().new.is_empty() {
+                if spawned.new.is_empty() {
+                    match (running.is_empty(), spawned.idle_since) {
+                        (true, None) => spawned.idle_since = Some(Instant::now()),
+                        (false, Some(_)) => spawned.idle_since = None,
+                        _ => (),
+                    }
                     break;
                 }
             }
@@ -77,6 +98,23 @@ impl<'a> Tasks<'a> {
             }
         })
         .await
+    }
+
+    /// Resolves once no task has been running for `limit`: the connection has had no request in
+    /// flight for that long. It checks again after each wait, so a request that comes and goes
+    /// in between starts the time anew.
+    pub(crate) async fn idle_for(&self, limit: Duration) {
+        loop {
+            let idle_since = self.0.borrow().idle_since;
+            let wait = match idle_since {
+                Some(since) => match limit.checked_sub(since.elapsed()) {
+                    Some(rest) if !rest.is_zero() => rest,
+                    _ => return,
+                },
+                None => limit,
+            };
+            crate::runtime::sleep(wait).await;
+        }
     }
 }
 
@@ -112,6 +150,40 @@ mod tests {
             let ((closed, done_by_then), ()) = futures::join!(run, open_later);
             assert_eq!(closed, "closed");
             assert!(done_by_then);
+        });
+    }
+
+    #[test]
+    fn a_connection_is_idle_only_while_no_task_runs() {
+        crate::runtime::block_on(async {
+            let limit = Duration::from_millis(50);
+            let tasks = Tasks::default();
+            let (open, opened) = futures::channel::oneshot::channel::<()>();
+            let busy = async {
+                tasks.execute(async {
+                    let _ = opened.await;
+                });
+                // A task runs for longer than the limit, so the connection isn't idle yet.
+                crate::runtime::sleep(limit * 3).await;
+                open.send(()).unwrap();
+                std::future::pending::<()>().await
+            };
+            let start = Instant::now();
+            let run = async {
+                tasks.run(busy).await;
+                false
+            };
+            let idle = async {
+                tasks.idle_for(limit).await;
+                true
+            };
+            use futures_concurrency::future::Race;
+            assert!(
+                (run, idle).race().await,
+                "the connection should become idle"
+            );
+            // Idle only from when the task finished, three limits in, and then for one limit.
+            assert!(start.elapsed() >= limit * 4, "{:?}", start.elapsed());
         });
     }
 
