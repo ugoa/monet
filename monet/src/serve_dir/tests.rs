@@ -1843,7 +1843,7 @@ async fn if_modified_since_304_includes_etag() {
 }
 
 mod mounted {
-    use http::{HeaderMap, StatusCode, header};
+    use http::{HeaderMap, Method, StatusCode, header};
 
     use super::{TEST_FILES_DIR, async_test, body_into_text};
     use crate::{
@@ -1855,7 +1855,7 @@ mod mounted {
     const INDEX: &str = "<b>HTML!</b>\n";
 
     async fn get_text(client: &TestClient, uri: &str) -> (StatusCode, String) {
-        let res = client.get(uri).await;
+        let res = client.request(Method::GET, uri).await;
         (res.status(), body_into_text(res.into_body()).await)
     }
 
@@ -1887,7 +1887,7 @@ mod mounted {
         let client =
             TestClient::new(Router::new().serve_dir("/static", ServeDir::new(TEST_FILES_DIR)));
 
-        let res = client.get("/static").await;
+        let res = client.request(Method::GET, "/static").await;
         assert_eq!(res.status(), StatusCode::TEMPORARY_REDIRECT);
         assert_eq!(location(res.headers()), "/static/");
 
@@ -1902,7 +1902,7 @@ mod mounted {
         let client =
             TestClient::new(Router::new().serve_dir("/static/", ServeDir::new(TEST_FILES_DIR)));
 
-        let res = client.get("/static/foo?key=value").await;
+        let res = client.request(Method::GET, "/static/foo?key=value").await;
         assert_eq!(res.status(), StatusCode::TEMPORARY_REDIRECT);
         assert_eq!(location(res.headers()), "/static/foo/?key=value");
     }
@@ -1916,7 +1916,7 @@ mod mounted {
             get_text(&client, "/app/static/foo/").await,
             (StatusCode::OK, INDEX.into())
         );
-        let res = client.get("/app/static/foo").await;
+        let res = client.request(Method::GET, "/app/static/foo").await;
         assert_eq!(location(res.headers()), "/app/static/foo/");
     }
 
@@ -1936,7 +1936,7 @@ mod mounted {
             let site = Router::new().serve_dir("/", ServeDir::new(TEST_FILES_DIR));
             let client = TestClient::new(Router::new().nest(prefix, site));
 
-            let res = client.get("/app").await;
+            let res = client.request(Method::GET, "/app").await;
             assert_eq!(res.status(), StatusCode::TEMPORARY_REDIRECT);
             assert_eq!(location(res.headers()), "/app/");
 
@@ -1994,7 +1994,7 @@ mod mounted {
 
         for uri in ["/app", "/app/"] {
             let before = calls();
-            client.get(uri).await;
+            client.request(Method::GET, uri).await;
             assert_eq!(calls() - before, 2, "{uri}");
         }
     }
@@ -2033,11 +2033,11 @@ mod mounted {
         let client =
             TestClient::new(Router::new().serve_dir("/static", ServeDir::new(TEST_FILES_DIR)));
 
-        let res = client.post("/static/foo/").await;
+        let res = client.request(Method::POST, "/static/foo/").await;
         assert_eq!(res.status(), StatusCode::METHOD_NOT_ALLOWED);
         assert_eq!(res.headers()[header::ALLOW], "GET, HEAD");
 
-        let res = client.head("/static/foo/").await;
+        let res = client.request(Method::HEAD, "/static/foo/").await;
         assert_eq!(res.status(), StatusCode::OK);
         assert_eq!(res.headers()[header::CONTENT_LENGTH], "13");
         assert!(body_into_text(res.into_body()).await.is_empty());
@@ -2087,7 +2087,7 @@ mod mounted {
             Router::new().serve_dir("/static", ServeDir::new(TEST_FILES_DIR).fallback(fallback));
         let client = TestClient::new((routes, States::new().add(Greeting("missing"))));
 
-        let res = client.get("/static/nope.txt").await;
+        let res = client.request(Method::GET, "/static/nope.txt").await;
         assert_eq!(res.status(), StatusCode::OK);
         assert_eq!(
             body_into_text(res.into_body()).await,
@@ -2102,14 +2102,14 @@ mod mounted {
             ServeDir::new(TEST_FILES_DIR).fallback(async |_req: crate::Request| "fallback"),
         ));
 
-        let res = client.get("/static/foo").await;
+        let res = client.request(Method::GET, "/static/foo").await;
         assert_eq!(res.status(), StatusCode::TEMPORARY_REDIRECT);
 
-        let res = client.get("/static/foo/").await;
+        let res = client.request(Method::GET, "/static/foo/").await;
         let etag = res.headers()[header::ETAG].clone();
 
         let res = client
-            .get("/static/foo/")
+            .request(Method::GET, "/static/foo/")
             .header(header::IF_NONE_MATCH, etag)
             .await;
         assert_eq!(res.status(), StatusCode::NOT_MODIFIED);

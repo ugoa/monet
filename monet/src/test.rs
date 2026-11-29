@@ -5,6 +5,7 @@
 //! runtime the test starts, such as [`block_on`](crate::block_on).
 //!
 //! ```
+//! use http::Method;
 //! use monet::{Request, Router, States, get, test::TestClient};
 //!
 //! struct Greeting(&'static str);
@@ -12,22 +13,23 @@
 //! let router = Router::new().at("/", get(async |_: Request, greeting: &Greeting| greeting.0));
 //! let client = TestClient::new((router, States::new().add(Greeting("hello"))));
 //! monet::block_on(async {
-//!     let response = client.get("/").await;
+//!     let response = client.request(Method::GET, "/").await;
 //!     assert_eq!(response.status(), 200);
 //!     assert_eq!(monet::test::text(response).await, "hello");
 //! });
 //! ```
 //!
-//! Each method of HTTP has its own call, which returns a [`TestRequest`] that takes headers and a
-//! body before it's awaited:
+//! [`TestClient::request`] returns a [`TestRequest`], which takes headers and a body before it's
+//! awaited:
 //!
 //! ```
+//! # use http::Method;
 //! # use monet::{Request, Router, post, test::TestClient};
 //! let router = Router::new().at("/echo", post(async |req: Request| req.into_bytes().await.unwrap()));
 //! let client = TestClient::new(router);
 //! monet::block_on(async {
 //!     let response = client
-//!         .post("/echo")
+//!         .request(Method::POST, "/echo")
 //!         .header("content-type", "text/plain")
 //!         .body("ping")
 //!         .await;
@@ -114,41 +116,6 @@ impl TestClient {
             builder: http::Request::builder().method(method).uri(uri),
             body: Body::empty(),
         }
-    }
-
-    /// A `GET` request for `uri`. See [`request`](Self::request).
-    pub fn get(&self, uri: &str) -> TestRequest<'_> {
-        self.request(Method::GET, uri)
-    }
-
-    /// A `POST` request for `uri`. See [`request`](Self::request).
-    pub fn post(&self, uri: &str) -> TestRequest<'_> {
-        self.request(Method::POST, uri)
-    }
-
-    /// A `PUT` request for `uri`. See [`request`](Self::request).
-    pub fn put(&self, uri: &str) -> TestRequest<'_> {
-        self.request(Method::PUT, uri)
-    }
-
-    /// A `PATCH` request for `uri`. See [`request`](Self::request).
-    pub fn patch(&self, uri: &str) -> TestRequest<'_> {
-        self.request(Method::PATCH, uri)
-    }
-
-    /// A `DELETE` request for `uri`. See [`request`](Self::request).
-    pub fn delete(&self, uri: &str) -> TestRequest<'_> {
-        self.request(Method::DELETE, uri)
-    }
-
-    /// A `HEAD` request for `uri`. See [`request`](Self::request).
-    pub fn head(&self, uri: &str) -> TestRequest<'_> {
-        self.request(Method::HEAD, uri)
-    }
-
-    /// An `OPTIONS` request for `uri`. See [`request`](Self::request).
-    pub fn options(&self, uri: &str) -> TestRequest<'_> {
-        self.request(Method::OPTIONS, uri)
     }
 
     /// Runs the background jobs that handlers have spawned, and the jobs that those jobs spawn,
@@ -284,8 +251,11 @@ mod tests {
     fn a_request_reaches_its_route_with_the_apps_states() {
         crate::runtime::block_on(async {
             let client = TestClient::new(app());
-            assert_eq!(text(client.get("/hits").await).await, "0");
-            assert_eq!(client.get("/nowhere").await.status(), StatusCode::NOT_FOUND);
+            assert_eq!(text(client.request(Method::GET, "/hits").await).await, "0");
+            assert_eq!(
+                client.request(Method::GET, "/nowhere").await.status(),
+                StatusCode::NOT_FOUND
+            );
         });
     }
 
@@ -304,7 +274,7 @@ mod tests {
     fn jobs_wait_for_run_jobs_and_include_the_ones_they_spawn() {
         crate::runtime::block_on(async {
             let client = TestClient::new(app());
-            let response = client.post("/later");
+            let response = client.request(Method::POST, "/later");
             assert_eq!(response.await.status(), StatusCode::ACCEPTED);
             assert_eq!(client.states().expect::<Hits>().0.get(), 0);
             client.run_jobs().await;
@@ -313,7 +283,7 @@ mod tests {
     }
 
     #[test]
-    fn each_method_sends_itself_with_its_headers_and_body() {
+    fn a_request_carries_its_method_headers_and_body() {
         async fn describe(req: Request) -> String {
             let tag = req.headers().get("x-tag").cloned();
             let method = req.method().clone();
@@ -322,21 +292,13 @@ mod tests {
         }
         let client = TestClient::new(Router::new().at("/any", crate::router::fallback(describe)));
         crate::runtime::block_on(async {
-            let requests = [
-                (client.get("/any"), "GET"),
-                (client.post("/any"), "POST"),
-                (client.put("/any"), "PUT"),
-                (client.patch("/any"), "PATCH"),
-                (client.delete("/any"), "DELETE"),
-                (client.options("/any"), "OPTIONS"),
-                (client.request(Method::TRACE, "/any"), "TRACE"),
-            ];
-            for (req, method) in requests {
+            for method in [Method::GET, Method::POST, Method::DELETE, Method::TRACE] {
+                let req = client.request(method.clone(), "/any");
                 let response = req.header("x-tag", "t").body("b").await;
                 assert_eq!(text(response).await, format!("{method} Some(\"t\") b\"b\""));
             }
             // A HEAD gets the headers of the GET, without its body.
-            let response = client.head("/any").await;
+            let response = client.request(Method::HEAD, "/any").await;
             assert_eq!(response.status(), StatusCode::OK);
             assert_eq!(text(response).await, "");
         });
@@ -346,7 +308,7 @@ mod tests {
     #[should_panic(expected = "a test request that isn't valid")]
     fn awaiting_a_request_with_a_header_that_isnt_valid_panics() {
         let client = TestClient::new(app());
-        let _ = crate::runtime::block_on(client.get("/hits").header("a b", "c"));
+        let _ = crate::runtime::block_on(client.request(Method::GET, "/hits").header("a b", "c"));
     }
 
     #[test]
