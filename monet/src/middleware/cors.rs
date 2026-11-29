@@ -271,44 +271,25 @@ impl Middleware for Cors {
 mod tests {
     use std::time::Duration;
 
-    use http::{HeaderMap, Method, StatusCode, header};
+    use http::{Method, StatusCode, header};
 
     use super::Cors;
-    use crate::{
-        Request, Response, Router, States,
-        body::Body,
-        get,
-        request::{Extensions, Parts},
-        runtime,
-    };
+    use crate::{Request, Response, Router, get, runtime, test::TestClient};
 
     async fn hello(_req: Request) -> &'static str {
         "hello"
     }
 
-    fn send(router: &Router, method: Method, headers: &[(&'static str, &str)]) -> Response {
-        let mut map = HeaderMap::new();
+    fn send(client: &TestClient, method: Method, headers: &[(&'static str, &str)]) -> Response {
+        let mut req = client.request(method, "/hello");
         for (name, value) in headers {
-            map.append(*name, value.parse().unwrap());
+            req = req.header(*name, *value);
         }
-        let req = Request::from_parts(
-            Parts {
-                method,
-                uri: "/hello".parse().unwrap(),
-                version: http::Version::HTTP_11,
-                headers: map,
-                extensions: Extensions::default(),
-                hyper_extensions: Default::default(),
-                peer_addr: None,
-                tls: false,
-            },
-            Body::empty(),
-        );
-        runtime::block_on(router.dispatch(&States::new(), req))
+        runtime::block_on(req)
     }
 
-    fn router(cors: Cors) -> Router {
-        Router::new().at("/hello", get(hello)).wrap(cors)
+    fn client(cors: Cors) -> TestClient {
+        TestClient::new(Router::new().at("/hello", get(hello)).wrap(cors))
     }
 
     const PREFLIGHT: [(&str, &str); 3] = [
@@ -324,7 +305,7 @@ mod tests {
             .allow_methods([Method::PUT])
             .allow_any_header()
             .max_age(Duration::from_secs(60));
-        let resp = send(&router(cors), Method::OPTIONS, &PREFLIGHT);
+        let resp = send(&client(cors), Method::OPTIONS, &PREFLIGHT);
         assert_eq!(resp.status(), StatusCode::NO_CONTENT);
         let headers = resp.headers();
         assert_eq!(
@@ -350,13 +331,13 @@ mod tests {
 
     #[test]
     fn an_origin_that_isnt_allowed_gets_no_cors_headers() {
-        let router = router(Cors::new().allow_origins(["https://app.example"]));
+        let client = client(Cors::new().allow_origins(["https://app.example"]));
         let evil = [("origin", "https://evil.example"), PREFLIGHT[1]];
-        let resp = send(&router, Method::OPTIONS, &evil);
+        let resp = send(&client, Method::OPTIONS, &evil);
         assert_eq!(resp.status(), StatusCode::FORBIDDEN);
         assert!(!resp.headers().contains_key("access-control-allow-origin"));
 
-        let resp = send(&router, Method::GET, &evil[..1]);
+        let resp = send(&client, Method::GET, &evil[..1]);
         assert_eq!(resp.status(), StatusCode::OK);
         assert!(!resp.headers().contains_key("access-control-allow-origin"));
     }
@@ -367,7 +348,7 @@ mod tests {
             .allow_origins(["https://app.example"])
             .allow_credentials()
             .expose_headers([header::ETAG]);
-        let resp = send(&router(cors), Method::GET, &PREFLIGHT[..1]);
+        let resp = send(&client(cors), Method::GET, &PREFLIGHT[..1]);
         assert_eq!(resp.status(), StatusCode::OK);
         let headers = resp.headers();
         assert_eq!(
@@ -379,7 +360,7 @@ mod tests {
         assert_eq!(headers["vary"], "origin");
 
         let resp = send(
-            &router(Cors::new().allow_any_origin()),
+            &client(Cors::new().allow_any_origin()),
             Method::GET,
             &PREFLIGHT[..1],
         );
@@ -389,11 +370,11 @@ mod tests {
 
     #[test]
     fn a_request_without_origin_passes_through() {
-        let router = router(Cors::new().allow_any_origin());
-        let resp = send(&router, Method::GET, &[]);
+        let client = client(Cors::new().allow_any_origin());
+        let resp = send(&client, Method::GET, &[]);
         assert!(!resp.headers().contains_key("access-control-allow-origin"));
         // Without a preflight, an unhandled method still gets its `405`.
-        let resp = send(&router, Method::OPTIONS, &[]);
+        let resp = send(&client, Method::OPTIONS, &[]);
         assert_eq!(resp.status(), StatusCode::METHOD_NOT_ALLOWED);
     }
 

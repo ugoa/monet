@@ -10,7 +10,6 @@ use http_body_util::BodyExt;
 use crate::{
     Handler, IntoResponse, Response,
     body::Body,
-    request::Parts,
     serve_dir::{ServeDir, ServeFile},
     state::States,
 };
@@ -27,21 +26,7 @@ pub(super) trait Oneshot {
 
 impl<H: Handler> Oneshot for H {
     async fn oneshot(self, req: Request<Body>) -> Result<Response, Infallible> {
-        let (parts, body) = req.into_parts();
-        let req = crate::Request {
-            body,
-            parts: Parts {
-                method: parts.method,
-                uri: parts.uri,
-                version: parts.version,
-                headers: parts.headers,
-                extensions: Default::default(),
-                hyper_extensions: parts.extensions,
-                peer_addr: None,
-                tls: false,
-            },
-        };
-        Ok(self.call(&States::new(), req).await)
+        Ok(self.call(&States::new(), req.into()).await)
     }
 }
 
@@ -1858,48 +1843,19 @@ async fn if_modified_since_304_includes_etag() {
 }
 
 mod mounted {
-    use http::{HeaderMap, Method, Request, StatusCode, header};
+    use http::{HeaderMap, StatusCode, header};
 
     use super::{TEST_FILES_DIR, async_test, body_into_text};
     use crate::{
-        Response, Router, States,
-        body::Body,
-        get,
-        request::Parts,
+        Response, Router, States, get,
         serve_dir::{ServeDir, ServeFile},
+        test::TestClient,
     };
 
     const INDEX: &str = "<b>HTML!</b>\n";
 
-    async fn send(router: &Router, states: &States, method: Method, uri: &str) -> Response {
-        let req = Request::builder()
-            .method(method)
-            .uri(uri)
-            .body(Body::empty())
-            .unwrap();
-        dispatch(router, states, req).await
-    }
-
-    async fn dispatch(router: &Router, states: &States, req: Request<Body>) -> Response {
-        let (parts, body) = req.into_parts();
-        let req = crate::Request {
-            body,
-            parts: Parts {
-                method: parts.method,
-                uri: parts.uri,
-                version: parts.version,
-                headers: parts.headers,
-                extensions: Default::default(),
-                hyper_extensions: parts.extensions,
-                peer_addr: None,
-                tls: false,
-            },
-        };
-        router.dispatch(states, req).await
-    }
-
-    async fn get_text(router: &Router, uri: &str) -> (StatusCode, String) {
-        let res = send(router, &States::new(), Method::GET, uri).await;
+    async fn get_text(client: &TestClient, uri: &str) -> (StatusCode, String) {
+        let res = client.get(uri).await;
         (res.status(), body_into_text(res.into_body()).await)
     }
 
@@ -1909,47 +1865,44 @@ mod mounted {
 
     #[async_test]
     async fn files_are_served_under_the_prefix() {
-        let router = Router::new().serve_dir("/static", ServeDir::new(TEST_FILES_DIR));
+        let client =
+            TestClient::new(Router::new().serve_dir("/static", ServeDir::new(TEST_FILES_DIR)));
 
         assert_eq!(
-            get_text(&router, "/static/foo/").await,
+            get_text(&client, "/static/foo/").await,
             (StatusCode::OK, INDEX.into())
         );
         assert_eq!(
-            get_text(&router, "/static/precompressed.txt").await.0,
+            get_text(&client, "/static/precompressed.txt").await.0,
             StatusCode::OK
         );
         assert_eq!(
-            get_text(&router, "/precompressed.txt").await.0,
+            get_text(&client, "/precompressed.txt").await.0,
             StatusCode::NOT_FOUND
         );
     }
 
     #[async_test]
     async fn the_prefix_itself_redirects_and_serves_the_index() {
-        let router = Router::new().serve_dir("/static", ServeDir::new(TEST_FILES_DIR));
+        let client =
+            TestClient::new(Router::new().serve_dir("/static", ServeDir::new(TEST_FILES_DIR)));
 
-        let res = send(&router, &States::new(), Method::GET, "/static").await;
+        let res = client.get("/static").await;
         assert_eq!(res.status(), StatusCode::TEMPORARY_REDIRECT);
         assert_eq!(location(res.headers()), "/static/");
 
         assert_eq!(
-            get_text(&router, "/static/").await,
+            get_text(&client, "/static/").await,
             (StatusCode::OK, INDEX.into())
         );
     }
 
     #[async_test]
     async fn a_redirect_keeps_the_full_path_and_query() {
-        let router = Router::new().serve_dir("/static/", ServeDir::new(TEST_FILES_DIR));
+        let client =
+            TestClient::new(Router::new().serve_dir("/static/", ServeDir::new(TEST_FILES_DIR)));
 
-        let res = send(
-            &router,
-            &States::new(),
-            Method::GET,
-            "/static/foo?key=value",
-        )
-        .await;
+        let res = client.get("/static/foo?key=value").await;
         assert_eq!(res.status(), StatusCode::TEMPORARY_REDIRECT);
         assert_eq!(location(res.headers()), "/static/foo/?key=value");
     }
@@ -1957,21 +1910,22 @@ mod mounted {
     #[async_test]
     async fn a_nested_serve_dir_uses_the_full_prefix() {
         let site = Router::new().serve_dir("/static", ServeDir::new(TEST_FILES_DIR));
-        let router = Router::new().nest("/app", site);
+        let client = TestClient::new(Router::new().nest("/app", site));
 
         assert_eq!(
-            get_text(&router, "/app/static/foo/").await,
+            get_text(&client, "/app/static/foo/").await,
             (StatusCode::OK, INDEX.into())
         );
-        let res = send(&router, &States::new(), Method::GET, "/app/static/foo").await;
+        let res = client.get("/app/static/foo").await;
         assert_eq!(location(res.headers()), "/app/static/foo/");
     }
 
     #[async_test]
     async fn a_prefix_can_have_parameters() {
-        let router = Router::new().serve_dir("/v/{version}", ServeDir::new(TEST_FILES_DIR));
+        let client =
+            TestClient::new(Router::new().serve_dir("/v/{version}", ServeDir::new(TEST_FILES_DIR)));
         assert_eq!(
-            get_text(&router, "/v/1/foo/").await,
+            get_text(&client, "/v/1/foo/").await,
             (StatusCode::OK, INDEX.into())
         );
     }
@@ -1980,18 +1934,18 @@ mod mounted {
     async fn a_root_mount_in_a_nested_router_answers_with_and_without_a_slash() {
         for prefix in ["/app", "/app/"] {
             let site = Router::new().serve_dir("/", ServeDir::new(TEST_FILES_DIR));
-            let router = Router::new().nest(prefix, site);
+            let client = TestClient::new(Router::new().nest(prefix, site));
 
-            let res = send(&router, &States::new(), Method::GET, "/app").await;
+            let res = client.get("/app").await;
             assert_eq!(res.status(), StatusCode::TEMPORARY_REDIRECT);
             assert_eq!(location(res.headers()), "/app/");
 
             assert_eq!(
-                get_text(&router, "/app/").await,
+                get_text(&client, "/app/").await,
                 (StatusCode::OK, INDEX.into())
             );
             assert_eq!(
-                get_text(&router, "/app/foo/").await,
+                get_text(&client, "/app/foo/").await,
                 (StatusCode::OK, INDEX.into())
             );
         }
@@ -2001,10 +1955,10 @@ mod mounted {
     async fn a_root_mount_survives_merging_and_nesting_twice() {
         let site = Router::new().serve_dir("/", ServeDir::new(TEST_FILES_DIR));
         let app = Router::new().merge(site);
-        let router = Router::new().nest("/outer", Router::new().nest("/app", app));
+        let client = TestClient::new(Router::new().nest("/outer", Router::new().nest("/app", app)));
 
         assert_eq!(
-            get_text(&router, "/outer/app/").await,
+            get_text(&client, "/outer/app/").await,
             (StatusCode::OK, INDEX.into())
         );
     }
@@ -2012,10 +1966,10 @@ mod mounted {
     #[async_test]
     async fn a_plain_root_route_in_a_nested_router_keeps_one_url() {
         let admin = Router::new().at("/", get(async |_req: crate::Request| "dashboard"));
-        let router = Router::new().nest("/admin", admin);
+        let client = TestClient::new(Router::new().nest("/admin", admin));
 
-        assert_eq!(get_text(&router, "/admin").await.0, StatusCode::OK);
-        assert_eq!(get_text(&router, "/admin/").await.0, StatusCode::NOT_FOUND);
+        assert_eq!(get_text(&client, "/admin").await.0, StatusCode::OK);
+        assert_eq!(get_text(&client, "/admin/").await.0, StatusCode::NOT_FOUND);
     }
 
     #[async_test]
@@ -2034,51 +1988,56 @@ mod mounted {
         let site = Router::new()
             .serve_dir("/", ServeDir::new(TEST_FILES_DIR))
             .wrap(count);
-        let router = Router::new().nest("/app", site).wrap(count);
-        let states = States::new().add(Calls(Cell::new(0)));
+        let routes = Router::new().nest("/app", site).wrap(count);
+        let client = TestClient::new((routes, States::new().add(Calls(Cell::new(0)))));
+        let calls = || client.states().expect::<Calls>().0.get();
 
         for uri in ["/app", "/app/"] {
-            let before = states.get::<Calls>().unwrap().0.get();
-            send(&router, &states, Method::GET, uri).await;
-            assert_eq!(states.get::<Calls>().unwrap().0.get() - before, 2, "{uri}");
+            let before = calls();
+            client.get(uri).await;
+            assert_eq!(calls() - before, 2, "{uri}");
         }
     }
 
     #[async_test]
     async fn the_root_can_be_served_next_to_real_routes() {
-        let router = Router::new()
-            .at("/api", get(async |_req: crate::Request| "api"))
-            .serve_dir("/", ServeDir::new(TEST_FILES_DIR));
+        let client = TestClient::new(
+            Router::new()
+                .at("/api", get(async |_req: crate::Request| "api"))
+                .serve_dir("/", ServeDir::new(TEST_FILES_DIR)),
+        );
 
-        assert_eq!(get_text(&router, "/").await, (StatusCode::OK, INDEX.into()));
+        assert_eq!(get_text(&client, "/").await, (StatusCode::OK, INDEX.into()));
         assert_eq!(
-            get_text(&router, "/foo/").await,
+            get_text(&client, "/foo/").await,
             (StatusCode::OK, INDEX.into())
         );
         assert_eq!(
-            get_text(&router, "/api").await,
+            get_text(&client, "/api").await,
             (StatusCode::OK, "api".into())
         );
     }
 
     #[async_test]
     async fn traversal_out_of_the_mount_is_rejected() {
-        let router = Router::new().serve_dir("/static", ServeDir::new(TEST_FILES_DIR));
+        let client =
+            TestClient::new(Router::new().serve_dir("/static", ServeDir::new(TEST_FILES_DIR)));
         assert_eq!(
-            get_text(&router, "/static/%2e%2e/monet/Cargo.toml").await.0,
+            get_text(&client, "/static/%2e%2e/monet/Cargo.toml").await.0,
             StatusCode::NOT_FOUND
         );
     }
 
     #[async_test]
     async fn the_router_handles_methods() {
-        let router = Router::new().serve_dir("/static", ServeDir::new(TEST_FILES_DIR));
+        let client =
+            TestClient::new(Router::new().serve_dir("/static", ServeDir::new(TEST_FILES_DIR)));
 
-        let res = send(&router, &States::new(), Method::POST, "/static/foo/").await;
+        let res = client.post("/static/foo/").await;
         assert_eq!(res.status(), StatusCode::METHOD_NOT_ALLOWED);
         assert_eq!(res.headers()[header::ALLOW], "GET, HEAD");
 
-        let res = send(&router, &States::new(), Method::HEAD, "/static/foo/").await;
+        let res = client.head("/static/foo/").await;
         assert_eq!(res.status(), StatusCode::OK);
         assert_eq!(res.headers()[header::CONTENT_LENGTH], "13");
         assert!(body_into_text(res.into_body()).await.is_empty());
@@ -2086,16 +2045,18 @@ mod mounted {
 
     #[async_test]
     async fn a_missing_file_does_not_reach_the_router_fallback() {
-        let router = Router::new()
-            .serve_dir("/static", ServeDir::new(TEST_FILES_DIR))
-            .fallback(async |_req: crate::Request| "router fallback");
+        let client = TestClient::new(
+            Router::new()
+                .serve_dir("/static", ServeDir::new(TEST_FILES_DIR))
+                .fallback(async |_req: crate::Request| "router fallback"),
+        );
 
         assert_eq!(
-            get_text(&router, "/static/missing.txt").await,
+            get_text(&client, "/static/missing.txt").await,
             (StatusCode::NOT_FOUND, String::new())
         );
         assert_eq!(
-            get_text(&router, "/elsewhere").await,
+            get_text(&client, "/elsewhere").await,
             (StatusCode::OK, "router fallback".into())
         );
     }
@@ -2103,13 +2064,13 @@ mod mounted {
     #[async_test]
     async fn a_serve_file_fallback_serves_a_default_file() {
         let index = format!("{TEST_FILES_DIR}/index.html");
-        let router = Router::new().serve_dir(
+        let client = TestClient::new(Router::new().serve_dir(
             "/app",
             ServeDir::new(TEST_FILES_DIR).fallback(ServeFile::new(index)),
-        );
+        ));
 
         assert_eq!(
-            get_text(&router, "/app/some/client/route").await,
+            get_text(&client, "/app/some/client/route").await,
             (StatusCode::OK, INDEX.into())
         );
     }
@@ -2122,11 +2083,11 @@ mod mounted {
             format!("{} {}", greeting.0, req.uri().path())
         }
 
-        let router =
+        let routes =
             Router::new().serve_dir("/static", ServeDir::new(TEST_FILES_DIR).fallback(fallback));
-        let states = States::new().add(Greeting("missing"));
+        let client = TestClient::new((routes, States::new().add(Greeting("missing"))));
 
-        let res = send(&router, &states, Method::GET, "/static/nope.txt").await;
+        let res = client.get("/static/nope.txt").await;
         assert_eq!(res.status(), StatusCode::OK);
         assert_eq!(
             body_into_text(res.into_body()).await,
@@ -2136,23 +2097,21 @@ mod mounted {
 
     #[async_test]
     async fn redirects_and_conditional_responses_do_not_call_the_fallback() {
-        let router = Router::new().serve_dir(
+        let client = TestClient::new(Router::new().serve_dir(
             "/static",
             ServeDir::new(TEST_FILES_DIR).fallback(async |_req: crate::Request| "fallback"),
-        );
+        ));
 
-        let res = send(&router, &States::new(), Method::GET, "/static/foo").await;
+        let res = client.get("/static/foo").await;
         assert_eq!(res.status(), StatusCode::TEMPORARY_REDIRECT);
 
-        let res = send(&router, &States::new(), Method::GET, "/static/foo/").await;
+        let res = client.get("/static/foo/").await;
         let etag = res.headers()[header::ETAG].clone();
 
-        let req = Request::builder()
-            .uri("/static/foo/")
+        let res = client
+            .get("/static/foo/")
             .header(header::IF_NONE_MATCH, etag)
-            .body(Body::empty())
-            .unwrap();
-        let res = dispatch(&router, &States::new(), req).await;
+            .await;
         assert_eq!(res.status(), StatusCode::NOT_MODIFIED);
     }
 }

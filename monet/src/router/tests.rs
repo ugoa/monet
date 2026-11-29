@@ -93,17 +93,13 @@ fn handler_forms_ok() {
 mod states {
     use std::cell::Cell;
 
-    use bytes::Bytes;
-    use http::{HeaderMap, HeaderValue, Method, Version};
-    use http_body_util::{BodyExt, Full};
+    use http::HeaderValue;
 
     use crate::{
-        Middleware, Next, Request, Response, Router, States,
-        body::Body,
-        get,
-        request::{Extensions, Parts},
+        Middleware, Next, Request, Response, Router, States, get,
         response::ResponseFut,
         state::StateMetadata,
+        test::{TestClient, text},
     };
 
     struct Auth(Cell<u32>);
@@ -158,22 +154,6 @@ mod states {
         Router::new().at("/login", get(login)).at("/who", get(who))
     }
 
-    fn request(uri: &str) -> Request {
-        Request {
-            body: Body::new(Full::new(Bytes::new())),
-            parts: Parts {
-                method: Method::GET,
-                uri: uri.parse().unwrap(),
-                version: Version::HTTP_11,
-                headers: HeaderMap::new(),
-                extensions: Extensions::default(),
-                hyper_extensions: Default::default(),
-                peer_addr: None,
-                tls: false,
-            },
-        }
-    }
-
     fn all_states() -> States {
         States::new()
             .add(Auth(Cell::new(0)))
@@ -214,13 +194,12 @@ mod states {
             .wrap(count_visits)
             .wrap(tag)
             .wrap(AuditMw);
-        let states = all_states();
-        router.validate(&states).expect("all states are there");
+        let client = TestClient::new((router, all_states()));
 
         crate::runtime::block_on(async {
             let mut seen = Vec::new();
             for uri in ["/banner", "/auth/login", "/auth/login", "/auth/who"] {
-                let resp = router.dispatch(&states, request(uri)).await;
+                let resp = client.get(uri).await;
                 let tag = resp
                     .headers()
                     .get("x-tag")
@@ -228,8 +207,7 @@ mod states {
                     .to_str()
                     .unwrap()
                     .to_owned();
-                let body = resp.into_body().collect().await.unwrap().to_bytes();
-                seen.push((String::from_utf8(body.to_vec()).unwrap(), tag));
+                seen.push((text(resp).await, tag));
             }
 
             assert_eq!(
@@ -239,7 +217,7 @@ mod states {
             assert_eq!(seen[1], ("login #1".to_string(), "hello-2".to_string()));
             assert_eq!(seen[2], ("login #2".to_string(), "hello-3".to_string()));
             assert_eq!(seen[3], ("2 login(s)".to_string(), "hello-4".to_string()));
-            assert_eq!(states.expect::<Audit>().0.get(), 40);
+            assert_eq!(client.states().expect::<Audit>().0.get(), 40);
         });
     }
 
@@ -338,15 +316,14 @@ mod states {
             .wrap(mw_forward)
             .wrap(mw_backward);
         let states = States::new().add(Auth(Cell::new(7))).add(Config("c"));
-        router.validate(&states).unwrap();
+        let client = TestClient::new((router, states));
 
         crate::runtime::block_on(async {
             for uri in ["/forward", "/backward"] {
-                let resp = router.dispatch(&states, request(uri)).await;
+                let resp = client.get(uri).await;
                 assert_eq!(resp.headers().get("x-forward").unwrap(), "7:c");
                 assert_eq!(resp.headers().get("x-backward").unwrap(), "7:c");
-                let body = resp.into_body().collect().await.unwrap().to_bytes();
-                assert_eq!(body, "7:c".as_bytes());
+                assert_eq!(text(resp).await, "7:c");
             }
         });
     }
@@ -499,14 +476,12 @@ mod states {
         let router = Router::new()
             .at("/sum", get(sum_of_all))
             .wrap(sum_of_all_backwards);
-        let states = numbered_states();
-        router.validate(&states).unwrap();
+        let client = TestClient::new((router, numbered_states()));
 
         crate::runtime::block_on(async {
-            let resp = router.dispatch(&states, request("/sum")).await;
+            let resp = client.get("/sum").await;
             assert_eq!(resp.headers().get("x-sum").unwrap(), "276");
-            let body = resp.into_body().collect().await.unwrap().to_bytes();
-            assert_eq!(body, "276".as_bytes());
+            assert_eq!(text(resp).await, "276");
         });
     }
 
@@ -525,16 +500,11 @@ mod states {
 }
 
 mod path_errors {
-    use bytes::Bytes;
-    use http::{HeaderMap, Method, StatusCode, Version};
-    use http_body_util::Full;
+    use http::StatusCode;
     use serde::Deserialize;
 
     use crate::{
-        IntoResponse, Next, Request, Response, Router, States,
-        body::Body,
-        get,
-        request::{Extensions, Parts},
+        IntoResponse, Next, Request, Response, Router, body::Body, get, test::TestClient,
         types::Path,
     };
 
@@ -550,39 +520,26 @@ mod path_errors {
         }
     }
 
-    fn request(uri: &str) -> Request {
-        Request {
-            body: Body::new(Full::new(Bytes::new())),
-            parts: Parts {
-                method: Method::GET,
-                uri: uri.parse().unwrap(),
-                version: Version::HTTP_11,
-                headers: HeaderMap::new(),
-                extensions: Extensions::default(),
-                hyper_extensions: Default::default(),
-                peer_addr: None,
-                tls: false,
-            },
-        }
-    }
-
-    fn status(router: &Router, uri: &str) -> StatusCode {
-        crate::runtime::block_on(router.dispatch(&States::new(), request(uri))).status()
+    fn status(client: &TestClient, uri: &str) -> StatusCode {
+        crate::runtime::block_on(client.get(uri)).status()
     }
 
     #[test]
     fn bad_path_values_are_client_errors() {
-        let router = Router::new()
-            .at("/users/{id}", get(user))
-            .at("/raw/{id}", get(user));
-        assert_eq!(status(&router, "/users/7"), StatusCode::OK);
-        assert_eq!(status(&router, "/users/abc"), StatusCode::BAD_REQUEST);
-        assert_eq!(status(&router, "/raw/%FF"), StatusCode::BAD_REQUEST);
+        let client = TestClient::new(
+            Router::new()
+                .at("/users/{id}", get(user))
+                .at("/raw/{id}", get(user)),
+        );
+        assert_eq!(status(&client, "/users/7"), StatusCode::OK);
+        assert_eq!(status(&client, "/users/abc"), StatusCode::BAD_REQUEST);
+        assert_eq!(status(&client, "/raw/%FF"), StatusCode::BAD_REQUEST);
     }
 
     #[test]
     fn path_params_missing_outside_the_router_is_a_server_error() {
-        let resp = crate::runtime::block_on(user(request("/users/7")));
+        let req = http::Request::get("/users/7").body(Body::empty()).unwrap();
+        let resp = crate::runtime::block_on(user(req.into()));
         assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
     }
     /// A middleware that replaces the body, as one that decompresses it would.
@@ -593,24 +550,22 @@ mod path_errors {
 
     #[test]
     fn path_params_survive_a_request_split_and_joined_again() {
-        let router = Router::new()
-            .at("/users/{id}", get(user))
-            .wrap(replace_body);
-        assert_eq!(status(&router, "/users/7"), StatusCode::OK);
+        let client = TestClient::new(
+            Router::new()
+                .at("/users/{id}", get(user))
+                .wrap(replace_body),
+        );
+        assert_eq!(status(&client, "/users/7"), StatusCode::OK);
     }
 }
 
 mod fallbacks {
-    use bytes::Bytes;
-    use http::{HeaderMap, Method, StatusCode, Version};
-    use http_body_util::{BodyExt, Full};
+    use http::StatusCode;
 
     use crate::{
-        Request, Router, States,
-        body::Body,
-        get,
-        request::{Extensions, Parts},
+        Request, Router, States, get,
         router::{fallback, post},
+        test::{TestClient, TestRequest, text},
     };
 
     async fn page(_req: Request) -> &'static str {
@@ -625,28 +580,10 @@ mod fallbacks {
         format!("api fallback for {}", req.uri().path())
     }
 
-    fn request(method: Method, uri: &str) -> Request {
-        Request {
-            body: Body::new(Full::new(Bytes::new())),
-            parts: Parts {
-                method,
-                uri: uri.parse().unwrap(),
-                version: Version::HTTP_11,
-                headers: HeaderMap::new(),
-                extensions: Extensions::default(),
-                hyper_extensions: Default::default(),
-                peer_addr: None,
-                tls: false,
-            },
-        }
-    }
-
-    fn send(router: &Router, method: Method, uri: &str) -> (StatusCode, String) {
+    fn send(req: TestRequest<'_>) -> (StatusCode, String) {
         crate::runtime::block_on(async {
-            let resp = router.dispatch(&States::new(), request(method, uri)).await;
-            let status = resp.status();
-            let body = resp.into_body().collect().await.unwrap().to_bytes();
-            (status, String::from_utf8(body.to_vec()).unwrap())
+            let resp = req.await;
+            (resp.status(), text(resp).await)
         })
     }
 
@@ -657,17 +594,11 @@ mod fallbacks {
 
     #[test]
     fn an_unhandled_method_runs_through_the_routes_middleware() {
-        let router = Router::new().at("/page", get(page)).wrap(teapot);
-        assert_eq!(
-            send(&router, Method::PUT, "/page").0,
-            StatusCode::IM_A_TEAPOT
-        );
+        let client = TestClient::new(Router::new().at("/page", get(page)).wrap(teapot));
+        assert_eq!(send(client.put("/page")).0, StatusCode::IM_A_TEAPOT);
 
-        let router = Router::new().at("/any", fallback(page)).wrap(teapot);
-        assert_eq!(
-            send(&router, Method::PUT, "/any").0,
-            StatusCode::IM_A_TEAPOT
-        );
+        let client = TestClient::new(Router::new().at("/any", fallback(page)).wrap(teapot));
+        assert_eq!(send(client.put("/any")).0, StatusCode::IM_A_TEAPOT);
     }
 
     #[test]
@@ -675,25 +606,18 @@ mod fallbacks {
         let gated = || Router::new().at("/page", get(page)).wrap(teapot);
         let open = || Router::new().at("/page", post(page));
 
-        for router in [gated().merge(open()), open().merge(gated())] {
-            assert_eq!(
-                send(&router, Method::GET, "/page").0,
-                StatusCode::IM_A_TEAPOT
-            );
-            assert_eq!(send(&router, Method::POST, "/page").0, StatusCode::OK);
-            assert_eq!(
-                send(&router, Method::PUT, "/page").0,
-                StatusCode::IM_A_TEAPOT
-            );
+        for client in [gated().merge(open()), open().merge(gated())].map(TestClient::new) {
+            assert_eq!(send(client.get("/page")).0, StatusCode::IM_A_TEAPOT);
+            assert_eq!(send(client.post("/page")).0, StatusCode::OK);
+            assert_eq!(send(client.put("/page")).0, StatusCode::IM_A_TEAPOT);
         }
 
-        let router = Router::new()
-            .at("/page", get(page))
-            .merge(Router::new().at("/page", post(page)));
-        assert_eq!(
-            send(&router, Method::PUT, "/page").0,
-            StatusCode::METHOD_NOT_ALLOWED
+        let client = TestClient::new(
+            Router::new()
+                .at("/page", get(page))
+                .merge(Router::new().at("/page", post(page))),
         );
+        assert_eq!(send(client.put("/page")).0, StatusCode::METHOD_NOT_ALLOWED);
     }
 
     #[test]
@@ -704,18 +628,15 @@ mod fallbacks {
                 .wrap(teapot)
         };
         let open = || Router::new().at("/page", post(page));
-        for router in [gated().merge(open()), open().merge(gated())] {
-            assert_eq!(
-                send(&router, Method::PUT, "/page").0,
-                StatusCode::IM_A_TEAPOT
-            );
+        for client in [gated().merge(open()), open().merge(gated())].map(TestClient::new) {
+            assert_eq!(send(client.put("/page")).0, StatusCode::IM_A_TEAPOT);
         }
 
         // The other side's middleware doesn't follow a fallback that came without it.
         let gated = || Router::new().at("/page", get(page)).wrap(teapot);
         let open = || Router::new().at("/page", post(page).fallback(api_fallback));
-        for router in [gated().merge(open()), open().merge(gated())] {
-            let (status, body) = send(&router, Method::PUT, "/page");
+        for client in [gated().merge(open()), open().merge(gated())].map(TestClient::new) {
+            let (status, body) = send(client.put("/page"));
             assert_eq!(status, StatusCode::OK);
             assert_eq!(body, "api fallback for /page");
         }
@@ -723,82 +644,71 @@ mod fallbacks {
 
     #[test]
     fn an_unmatched_path_gets_a_404_without_a_fallback() {
-        let router = Router::new().at("/page", get(page));
-        assert_eq!(
-            send(&router, Method::GET, "/nowhere").0,
-            StatusCode::NOT_FOUND
-        );
+        let client = TestClient::new(Router::new().at("/page", get(page)));
+        assert_eq!(send(client.get("/nowhere")).0, StatusCode::NOT_FOUND);
     }
 
     #[test]
     fn an_unhandled_method_gets_a_405_without_a_fallback() {
-        let router = Router::new().at("/page", get(page)).at("/form", post(page));
+        let client = TestClient::new(Router::new().at("/page", get(page)).at("/form", post(page)));
         assert_eq!(
-            send(&router, Method::DELETE, "/page").0,
+            send(client.delete("/page")).0,
             StatusCode::METHOD_NOT_ALLOWED
         );
-        assert_eq!(
-            send(&router, Method::GET, "/form").0,
-            StatusCode::METHOD_NOT_ALLOWED
-        );
-        assert_eq!(send(&router, Method::HEAD, "/page").0, StatusCode::OK);
+        assert_eq!(send(client.get("/form")).0, StatusCode::METHOD_NOT_ALLOWED);
+        assert_eq!(send(client.head("/page")).0, StatusCode::OK);
     }
 
-    fn allow(router: &Router, method: Method, uri: &str) -> Option<String> {
-        crate::runtime::block_on(async {
-            let resp = router.dispatch(&States::new(), request(method, uri)).await;
-            resp.headers()
-                .get(http::header::ALLOW)
-                .map(|value| value.to_str().unwrap().to_owned())
-        })
+    fn allow(req: TestRequest<'_>) -> Option<String> {
+        let resp = crate::runtime::block_on(req);
+        resp.headers()
+            .get(http::header::ALLOW)
+            .map(|value| value.to_str().unwrap().to_owned())
     }
 
     #[test]
     fn a_405_lists_the_allowed_methods() {
-        let router = Router::new()
-            .at("/page", get(page).delete(page).post(page))
-            .at("/form", post(page))
-            .at("/both", get(page).head(page));
+        let client = TestClient::new(
+            Router::new()
+                .at("/page", get(page).delete(page).post(page))
+                .at("/form", post(page))
+                .at("/both", get(page).head(page)),
+        );
         assert_eq!(
-            allow(&router, Method::PUT, "/page").as_deref(),
+            allow(client.put("/page")).as_deref(),
             Some("GET, HEAD, POST, DELETE")
         );
-        assert_eq!(
-            allow(&router, Method::GET, "/form").as_deref(),
-            Some("POST")
-        );
-        assert_eq!(
-            allow(&router, Method::PUT, "/both").as_deref(),
-            Some("GET, HEAD")
-        );
+        assert_eq!(allow(client.get("/form")).as_deref(), Some("POST"));
+        assert_eq!(allow(client.put("/both")).as_deref(), Some("GET, HEAD"));
     }
 
     #[test]
     fn a_route_fallback_handles_every_method_that_the_route_does_not() {
-        let router = Router::new()
-            .at("/page", get(page).fallback(api_fallback))
-            .at("/any", fallback(page));
-        assert_eq!(send(&router, Method::PUT, "/page").0, StatusCode::OK);
-        assert_eq!(send(&router, Method::PUT, "/any").1, "page");
+        let client = TestClient::new(
+            Router::new()
+                .at("/page", get(page).fallback(api_fallback))
+                .at("/any", fallback(page)),
+        );
+        assert_eq!(send(client.put("/page")).0, StatusCode::OK);
+        assert_eq!(send(client.put("/any")).1, "page");
     }
 
-    fn body(router: &Router, uri: &str) -> String {
-        send(router, Method::GET, uri).1
+    fn body(client: &TestClient, uri: &str) -> String {
+        send(client.get(uri)).1
     }
 
     #[test]
     fn a_real_route_wins_over_the_fallback_in_either_order() {
-        let router = Router::new()
-            .fallback(site_fallback)
-            .at("/", get(page))
-            .at("/{id}", get(page));
-        assert_eq!(body(&router, "/"), "page");
-        assert_eq!(body(&router, "/7"), "page");
-        assert_eq!(body(&router, "/7/deep"), "site fallback for /7/deep");
-        assert_eq!(
-            send(&router, Method::POST, "/").0,
-            StatusCode::METHOD_NOT_ALLOWED
+        let client = TestClient::new(
+            Router::new()
+                .fallback(site_fallback)
+                .at("/", get(page))
+                .at("/{id}", get(page)),
         );
+        assert_eq!(body(&client, "/"), "page");
+        assert_eq!(body(&client, "/7"), "page");
+        assert_eq!(body(&client, "/7/deep"), "site fallback for /7/deep");
+        assert_eq!(send(client.post("/")).0, StatusCode::METHOD_NOT_ALLOWED);
     }
 
     #[test]
@@ -810,74 +720,73 @@ mod fallbacks {
     #[test]
     fn a_nested_fallback_handles_unmatched_paths_under_its_prefix() {
         let api = Router::new().at("/users", get(page)).fallback(api_fallback);
-        let router = Router::new()
-            .at("/", get(page))
-            .nest("/api", api)
-            .fallback(site_fallback);
+        let client = TestClient::new(
+            Router::new()
+                .at("/", get(page))
+                .nest("/api", api)
+                .fallback(site_fallback),
+        );
 
-        assert_eq!(body(&router, "/api/users"), "page");
-        assert_eq!(body(&router, "/api/nope"), "api fallback for /api/nope");
-        assert_eq!(body(&router, "/api"), "api fallback for /api");
-        assert_eq!(body(&router, "/api/"), "api fallback for /api/");
-        assert_eq!(body(&router, "/apix"), "site fallback for /apix");
-        assert_eq!(body(&router, "/nope"), "site fallback for /nope");
+        assert_eq!(body(&client, "/api/users"), "page");
+        assert_eq!(body(&client, "/api/nope"), "api fallback for /api/nope");
+        assert_eq!(body(&client, "/api"), "api fallback for /api");
+        assert_eq!(body(&client, "/api/"), "api fallback for /api/");
+        assert_eq!(body(&client, "/apix"), "site fallback for /apix");
+        assert_eq!(body(&client, "/nope"), "site fallback for /nope");
     }
 
     #[test]
     fn a_nested_fallback_covers_both_forms_of_a_prefix_with_a_slash() {
         let api = Router::new().at("/", get(page)).fallback(api_fallback);
-        let router = Router::new().nest("/api/", api).fallback(site_fallback);
+        let client = TestClient::new(Router::new().nest("/api/", api).fallback(site_fallback));
 
-        assert_eq!(body(&router, "/api/"), "page");
-        assert_eq!(body(&router, "/api"), "api fallback for /api");
-        assert_eq!(body(&router, "/api/nope"), "api fallback for /api/nope");
+        assert_eq!(body(&client, "/api/"), "page");
+        assert_eq!(body(&client, "/api"), "api fallback for /api");
+        assert_eq!(body(&client, "/api/nope"), "api fallback for /api/nope");
     }
 
     #[test]
     fn a_real_route_at_either_form_of_the_prefix_wins_over_the_nested_fallback() {
         let api = Router::new().at("/", get(page)).fallback(api_fallback);
-        let router = Router::new().nest("/api", api);
+        let client = TestClient::new(Router::new().nest("/api", api));
 
-        assert_eq!(body(&router, "/api"), "page");
-        assert_eq!(body(&router, "/api/"), "api fallback for /api/");
+        assert_eq!(body(&client, "/api"), "page");
+        assert_eq!(body(&client, "/api/"), "api fallback for /api/");
 
         let api = Router::new().fallback(api_fallback);
-        let router = Router::new().at("/api/", get(page)).nest("/api", api);
-        assert_eq!(body(&router, "/api/"), "page");
-        assert_eq!(body(&router, "/api"), "api fallback for /api");
+        let client = TestClient::new(Router::new().at("/api/", get(page)).nest("/api", api));
+        assert_eq!(body(&client, "/api/"), "page");
+        assert_eq!(body(&client, "/api"), "api fallback for /api");
     }
 
     #[test]
     fn a_nested_router_without_a_fallback_uses_the_outer_one() {
         let api = Router::new().at("/users", get(page));
-        let router = Router::new().nest("/api", api).fallback(site_fallback);
-        assert_eq!(body(&router, "/api/nope"), "site fallback for /api/nope");
+        let client = TestClient::new(Router::new().nest("/api", api).fallback(site_fallback));
+        assert_eq!(body(&client, "/api/nope"), "site fallback for /api/nope");
     }
 
     #[test]
     fn the_most_specific_nested_fallback_wins() {
         let v1 = Router::new().fallback(site_fallback);
         let api = Router::new().nest("/v1", v1).fallback(api_fallback);
-        let router = Router::new().nest("/api", api);
+        let client = TestClient::new(Router::new().nest("/api", api));
 
-        assert_eq!(body(&router, "/api/v1/x"), "site fallback for /api/v1/x");
-        assert_eq!(body(&router, "/api/v2/x"), "api fallback for /api/v2/x");
-        assert_eq!(
-            send(&router, Method::GET, "/other").0,
-            StatusCode::NOT_FOUND
-        );
+        assert_eq!(body(&client, "/api/v1/x"), "site fallback for /api/v1/x");
+        assert_eq!(body(&client, "/api/v2/x"), "api fallback for /api/v2/x");
+        assert_eq!(send(client.get("/other")).0, StatusCode::NOT_FOUND);
     }
 
     #[test]
     fn a_nested_fallback_next_to_a_param_route_covers_only_the_prefix() {
         let users = Router::new().at("/{id}", get(page)).fallback(api_fallback);
-        let router = Router::new().nest("/users", users).fallback(site_fallback);
+        let client = TestClient::new(Router::new().nest("/users", users).fallback(site_fallback));
 
-        assert_eq!(body(&router, "/users/7"), "page");
-        assert_eq!(body(&router, "/users"), "api fallback for /users");
-        assert_eq!(body(&router, "/users/"), "api fallback for /users/");
+        assert_eq!(body(&client, "/users/7"), "page");
+        assert_eq!(body(&client, "/users"), "api fallback for /users");
+        assert_eq!(body(&client, "/users/"), "api fallback for /users/");
         assert_eq!(
-            body(&router, "/users/7/deep"),
+            body(&client, "/users/7/deep"),
             "site fallback for /users/7/deep"
         );
     }
@@ -885,8 +794,8 @@ mod fallbacks {
     #[test]
     fn merge_keeps_nested_fallbacks() {
         let module = Router::new().nest("/api", Router::new().fallback(api_fallback));
-        let router = Router::new().at("/", get(page)).merge(module);
-        assert_eq!(body(&router, "/api/nope"), "api fallback for /api/nope");
+        let client = TestClient::new(Router::new().at("/", get(page)).merge(module));
+        assert_eq!(body(&client, "/api/nope"), "api fallback for /api/nope");
     }
 
     #[test]
@@ -913,17 +822,17 @@ mod rejections {
     use std::convert::Infallible;
 
     use bytes::Bytes;
-    use http::{HeaderMap, HeaderValue, Method, StatusCode, Version, header::CONTENT_TYPE};
+    use http::{HeaderValue, StatusCode, header::CONTENT_TYPE};
     use http_body::Frame;
-    use http_body_util::{BodyExt, Full, StreamBody};
+    use http_body_util::StreamBody;
     use serde::Deserialize;
 
     use crate::{
-        BodyLimit, Form, IntoResponse, Json, JsonError, Path, Rejection, Request, Router, States,
+        BodyLimit, Form, IntoResponse, Json, JsonError, Path, Rejection, Request, Router,
         body::Body,
         get, post,
-        request::{Extensions, Parts},
         response::Result,
+        test::{TestClient, TestRequest, text},
     };
 
     #[derive(Deserialize)]
@@ -945,86 +854,70 @@ mod rejections {
         Ok(req.into_bytes().await?.len().to_string())
     }
 
-    fn request(
-        method: Method,
+    fn post_body<'a>(
+        client: &'a TestClient,
         uri: &str,
-        content_type: Option<&'static str>,
-        body: Body,
-    ) -> Request {
-        let mut headers = HeaderMap::new();
-        if let Some(content_type) = content_type {
-            headers.insert(CONTENT_TYPE, HeaderValue::from_static(content_type));
-        }
-        Request {
-            body,
-            parts: Parts {
-                method,
-                uri: uri.parse().unwrap(),
-                version: Version::HTTP_11,
-                headers,
-                extensions: Extensions::default(),
-                hyper_extensions: Default::default(),
-                peer_addr: None,
-                tls: false,
-            },
-        }
+        content_type: &'static str,
+        body: impl Into<Body>,
+    ) -> TestRequest<'a> {
+        client
+            .post(uri)
+            .header(CONTENT_TYPE, content_type)
+            .body(body)
     }
 
-    fn post_body(uri: &str, content_type: &'static str, body: impl Into<Bytes>) -> Request {
-        let body = Body::new(Full::new(body.into()));
-        request(Method::POST, uri, Some(content_type), body)
-    }
-
-    fn send(router: &Router, req: Request) -> (StatusCode, Option<HeaderValue>, String) {
+    fn send(req: TestRequest<'_>) -> (StatusCode, Option<HeaderValue>, String) {
         crate::runtime::block_on(async {
-            let resp = router.dispatch(&States::new(), req).await;
+            let resp = req.await;
             let status = resp.status();
             let content_type = resp.headers().get(CONTENT_TYPE).cloned();
-            let body = resp.into_body().collect().await.unwrap().to_bytes();
-            (
-                status,
-                content_type,
-                String::from_utf8(body.to_vec()).unwrap(),
-            )
+            (status, content_type, text(resp).await)
         })
     }
 
-    fn status(router: &Router, req: Request) -> StatusCode {
-        send(router, req).0
+    fn status(req: TestRequest<'_>) -> StatusCode {
+        send(req).0
     }
 
     #[test]
     fn a_body_that_fails_to_deserialize_gets_a_422_as_json_or_as_a_form() {
-        let router = Router::new()
-            .at("/json", post(json))
-            .at("/form", post(form));
-        let json = post_body("/json", "application/json", r#"{"age":"old"}"#);
-        let form = post_body("/form", "application/x-www-form-urlencoded", "age=old");
-        assert_eq!(status(&router, json), StatusCode::UNPROCESSABLE_ENTITY);
-        assert_eq!(status(&router, form), StatusCode::UNPROCESSABLE_ENTITY);
+        let client = TestClient::new(
+            Router::new()
+                .at("/json", post(json))
+                .at("/form", post(form)),
+        );
+        let json = post_body(&client, "/json", "application/json", r#"{"age":"old"}"#);
+        let form = post_body(
+            &client,
+            "/form",
+            "application/x-www-form-urlencoded",
+            "age=old",
+        );
+        assert_eq!(status(json), StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(status(form), StatusCode::UNPROCESSABLE_ENTITY);
     }
 
     #[test]
     fn json_that_does_not_parse_gets_a_400() {
-        let router = Router::new().at("/json", post(json));
+        let client = TestClient::new(Router::new().at("/json", post(json)));
         for body in [r#"{"age":"#, r#"{age: 3}"#, r#"{"age":3} trailing"#] {
-            let req = post_body("/json", "application/json", body);
-            assert_eq!(status(&router, req), StatusCode::BAD_REQUEST, "{body}");
+            let req = post_body(&client, "/json", "application/json", body);
+            assert_eq!(status(req), StatusCode::BAD_REQUEST, "{body}");
         }
     }
 
     #[test]
     fn a_form_in_the_query_string_that_fails_to_deserialize_gets_a_400() {
-        let router = Router::new().at("/form", get(form));
-        let req = request(Method::GET, "/form?age=old", None, Body::empty());
-        assert_eq!(status(&router, req), StatusCode::BAD_REQUEST);
+        let client = TestClient::new(Router::new().at("/form", get(form)));
+        let req = client.get("/form?age=old");
+        assert_eq!(status(req), StatusCode::BAD_REQUEST);
     }
 
     #[test]
     fn a_rejection_is_plain_text() {
-        let router = Router::new().at("/json", post(json));
-        let req = post_body("/json", "text/plain", "{}");
-        let (status, content_type, body) = send(&router, req);
+        let client = TestClient::new(Router::new().at("/json", post(json)));
+        let req = post_body(&client, "/json", "text/plain", "{}");
+        let (status, content_type, body) = send(req);
         assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
         assert_eq!(content_type.unwrap(), "text/plain; charset=utf-8");
         assert_eq!(
@@ -1035,43 +928,55 @@ mod rejections {
 
     #[test]
     fn a_body_over_the_default_limit_gets_a_413() {
-        let router = Router::new().at("/bytes", post(bytes));
-        let at_limit = post_body("/bytes", "application/octet-stream", vec![0; 2 << 20]);
-        let over_limit = post_body("/bytes", "application/octet-stream", vec![0; (2 << 20) + 1]);
-        assert_eq!(send(&router, at_limit).2, (2 << 20).to_string());
-        assert_eq!(status(&router, over_limit), StatusCode::PAYLOAD_TOO_LARGE);
+        let client = TestClient::new(Router::new().at("/bytes", post(bytes)));
+        let at_limit = post_body(
+            &client,
+            "/bytes",
+            "application/octet-stream",
+            vec![0; 2 << 20],
+        );
+        let over_limit = post_body(
+            &client,
+            "/bytes",
+            "application/octet-stream",
+            vec![0; (2 << 20) + 1],
+        );
+        assert_eq!(send(at_limit).2, (2 << 20).to_string());
+        assert_eq!(status(over_limit), StatusCode::PAYLOAD_TOO_LARGE);
     }
 
     #[test]
     fn a_body_without_a_length_is_cut_off_at_the_limit() {
-        let router = Router::new().at("/bytes", post(bytes)).wrap(BodyLimit(10));
+        let client = TestClient::new(Router::new().at("/bytes", post(bytes)).wrap(BodyLimit(10)));
         let chunks = (0..3).map(|_| Ok::<_, Infallible>(Frame::data(Bytes::from_static(b"1234"))));
         let body = Body::new(StreamBody::new(futures::stream::iter(chunks)));
-        let req = request(Method::POST, "/bytes", None, body);
-        assert_eq!(status(&router, req), StatusCode::PAYLOAD_TOO_LARGE);
+        let req = client.post("/bytes").body(body);
+        assert_eq!(status(req), StatusCode::PAYLOAD_TOO_LARGE);
     }
 
     #[test]
     fn body_limit_changes_the_limit_for_the_routes_it_wraps() {
-        let router = Router::new()
-            .at("/bytes", post(bytes))
-            .nest(
-                "/big",
-                Router::new()
-                    .at("/bytes", post(bytes))
-                    .wrap(BodyLimit(4 << 20)),
-            )
-            .nest(
-                "/small",
-                Router::new().at("/bytes", post(bytes)).wrap(BodyLimit(4)),
-            );
+        let client = TestClient::new(
+            Router::new()
+                .at("/bytes", post(bytes))
+                .nest(
+                    "/big",
+                    Router::new()
+                        .at("/bytes", post(bytes))
+                        .wrap(BodyLimit(4 << 20)),
+                )
+                .nest(
+                    "/small",
+                    Router::new().at("/bytes", post(bytes)).wrap(BodyLimit(4)),
+                ),
+        );
         let body = || vec![0; 3 << 20];
-        let big = post_body("/big/bytes", "application/octet-stream", body());
-        let default = post_body("/bytes", "application/octet-stream", body());
-        let small = post_body("/small/bytes", "application/octet-stream", "12345");
-        assert_eq!(status(&router, big), StatusCode::OK);
-        assert_eq!(status(&router, default), StatusCode::PAYLOAD_TOO_LARGE);
-        assert_eq!(status(&router, small), StatusCode::PAYLOAD_TOO_LARGE);
+        let big = post_body(&client, "/big/bytes", "application/octet-stream", body());
+        let default = post_body(&client, "/bytes", "application/octet-stream", body());
+        let small = post_body(&client, "/small/bytes", "application/octet-stream", "12345");
+        assert_eq!(status(big), StatusCode::OK);
+        assert_eq!(status(default), StatusCode::PAYLOAD_TOO_LARGE);
+        assert_eq!(status(small), StatusCode::PAYLOAD_TOO_LARGE);
     }
 
     #[test]
@@ -1085,9 +990,9 @@ mod rejections {
             Ok(id.to_string())
         }
 
-        let router = Router::new().at("/user", get(user));
-        let req = request(Method::GET, "/user", None, Body::empty());
-        assert_eq!(status(&router, req), StatusCode::INTERNAL_SERVER_ERROR);
+        let client = TestClient::new(Router::new().at("/user", get(user)));
+        let req = client.get("/user");
+        assert_eq!(status(req), StatusCode::INTERNAL_SERVER_ERROR);
     }
 
     #[test]
@@ -1118,22 +1023,16 @@ mod rejections {
             Ok(balance)
         }
 
-        let router = Router::new().at("/balance", post(balance));
-        let ask = |body: &'static str| post_body("/balance", "application/json", body);
-        assert_eq!(send(&router, ask(r#"{"user":"alice"}"#)).2, "42");
+        let client = TestClient::new(Router::new().at("/balance", post(balance)));
+        let ask = |body: &'static str| post_body(&client, "/balance", "application/json", body);
+        assert_eq!(send(ask(r#"{"user":"alice"}"#)).2, "42");
         assert_eq!(
-            status(&router, ask(r#"{"user":"bob"}"#)),
+            status(ask(r#"{"user":"bob"}"#)),
             StatusCode::PAYMENT_REQUIRED
         );
-        assert_eq!(
-            status(&router, ask(r#"{"user":"carol"}"#)),
-            StatusCode::NOT_FOUND
-        );
-        let not_json = post_body("/balance", "text/plain", "{}");
-        assert_eq!(
-            status(&router, not_json),
-            StatusCode::UNSUPPORTED_MEDIA_TYPE
-        );
+        assert_eq!(status(ask(r#"{"user":"carol"}"#)), StatusCode::NOT_FOUND);
+        let not_json = post_body(&client, "/balance", "text/plain", "{}");
+        assert_eq!(status(not_json), StatusCode::UNSUPPORTED_MEDIA_TYPE);
     }
 
     #[test]
@@ -1157,9 +1056,9 @@ mod rejections {
             Ok("ok")
         }
 
-        let router = Router::new().at("/api", post(api));
-        let req = post_body("/api", "application/json", r#"{"age":"old"}"#);
-        let (status, _, body) = send(&router, req);
+        let client = TestClient::new(Router::new().at("/api", post(api)));
+        let req = post_body(&client, "/api", "application/json", r#"{"age":"old"}"#);
+        let (status, _, body) = send(req);
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
         assert!(
             body.starts_with("error: Failed to deserialize the JSON body"),
@@ -1177,8 +1076,8 @@ mod rejections {
             }
         }
 
-        let router = Router::new().at("/lenient", post(lenient));
-        let req = post_body("/lenient", "text/plain", "{}");
-        assert_eq!(send(&router, req).2, "please send JSON");
+        let client = TestClient::new(Router::new().at("/lenient", post(lenient)));
+        let req = post_body(&client, "/lenient", "text/plain", "{}");
+        assert_eq!(send(req).2, "please send JSON");
     }
 }

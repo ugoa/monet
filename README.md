@@ -458,8 +458,12 @@ fn the_home_page_greets() {
 }
 ```
 
-- **`client.send(req)` takes any request**, such as one built with
-  `http::Request::post("/users").body(json)`. `client.get(uri)` is a shortcut for a plain `GET`.
+- **Each method has its own call**: `get`, `post`, `put`, `patch`, `delete`, `head` and
+  `options`, or `request(method, uri)` for any other. The request takes headers and a body before
+  it's awaited: `client.post("/users").header("content-type", "application/json").body(json).await`.
+  A body can be text, bytes, or a `Body` that streams.
+- **`client.send(req)` takes a request built elsewhere**, such as with `http::Request::builder()`.
+- **A `HEAD` response has no body**, as on a connection, where the server drops it.
 - **Background jobs wait for `client.run_jobs()`**, which runs them, and the jobs that they spawn,
   until none is left. `client.states()` shows what they changed.
 - **`TestClient::new` checks the app's states as a server does at start**, and panics if a route

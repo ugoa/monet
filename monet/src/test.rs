@@ -17,14 +17,36 @@
 //!     assert_eq!(monet::test::text(response).await, "hello");
 //! });
 //! ```
+//!
+//! Each method of HTTP has its own call, which returns a [`TestRequest`] that takes headers and a
+//! body before it's awaited:
+//!
+//! ```
+//! # use monet::{Request, Router, post, test::TestClient};
+//! let router = Router::new().at("/echo", post(async |req: Request| req.into_bytes().await.unwrap()));
+//! let client = TestClient::new(router);
+//! monet::block_on(async {
+//!     let response = client
+//!         .post("/echo")
+//!         .header("content-type", "text/plain")
+//!         .body("ping")
+//!         .await;
+//!     assert_eq!(monet::test::text(response).await, "ping");
+//! });
+//! ```
 
-use std::{future::poll_fn, rc::Rc, task::Poll};
+use std::{
+    future::{IntoFuture, poll_fn},
+    rc::Rc,
+    task::Poll,
+};
 
 use futures_concurrency::future::FutureGroup;
+use http::{HeaderName, HeaderValue, Method};
 use http_body_util::BodyExt;
 
 use crate::{
-    IntoApp, Request, Response, Router, ShutdownHandle, States, Worker,
+    IntoApp, Request, Response, ResponseFut, Router, ShutdownHandle, States, Worker,
     body::Body,
     router::report_missing,
     shutdown::Control,
@@ -68,21 +90,65 @@ impl TestClient {
     }
 
     /// Sends a request, such as one that `http::Request::builder()` builds, and returns the
-    /// response. The request has no peer address and didn't come over TLS.
-    pub async fn send(&self, req: impl Into<Request>) -> Response {
-        self.router.dispatch(&self.states, req.into()).await
+    /// response. The request has no peer address and didn't come over TLS. The response to a
+    /// `HEAD` request has no body, as on a connection.
+    pub fn send(&self, req: impl Into<Request>) -> ResponseFut<'_> {
+        let req = req.into();
+        let head = req.method() == Method::HEAD;
+        let response = self.router.dispatch(&self.states, req);
+        if !head {
+            return response;
+        }
+        Box::pin(async {
+            let mut response = response.await;
+            *response.body_mut() = Body::empty();
+            response
+        })
     }
 
-    /// Sends `GET uri`, with no headers and an empty body.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `uri` isn't a valid URI.
-    pub async fn get(&self, uri: &str) -> Response {
-        let req = http::Request::get(uri)
-            .body(Body::empty())
-            .expect("a GET request with a valid URI");
-        self.send(req).await
+    /// A request with `method` for `uri`, with no headers and an empty body until the
+    /// [`TestRequest`] adds them. Awaiting it sends it.
+    pub fn request(&self, method: Method, uri: &str) -> TestRequest<'_> {
+        TestRequest {
+            client: self,
+            builder: http::Request::builder().method(method).uri(uri),
+            body: Body::empty(),
+        }
+    }
+
+    /// A `GET` request for `uri`. See [`request`](Self::request).
+    pub fn get(&self, uri: &str) -> TestRequest<'_> {
+        self.request(Method::GET, uri)
+    }
+
+    /// A `POST` request for `uri`. See [`request`](Self::request).
+    pub fn post(&self, uri: &str) -> TestRequest<'_> {
+        self.request(Method::POST, uri)
+    }
+
+    /// A `PUT` request for `uri`. See [`request`](Self::request).
+    pub fn put(&self, uri: &str) -> TestRequest<'_> {
+        self.request(Method::PUT, uri)
+    }
+
+    /// A `PATCH` request for `uri`. See [`request`](Self::request).
+    pub fn patch(&self, uri: &str) -> TestRequest<'_> {
+        self.request(Method::PATCH, uri)
+    }
+
+    /// A `DELETE` request for `uri`. See [`request`](Self::request).
+    pub fn delete(&self, uri: &str) -> TestRequest<'_> {
+        self.request(Method::DELETE, uri)
+    }
+
+    /// A `HEAD` request for `uri`. See [`request`](Self::request).
+    pub fn head(&self, uri: &str) -> TestRequest<'_> {
+        self.request(Method::HEAD, uri)
+    }
+
+    /// An `OPTIONS` request for `uri`. See [`request`](Self::request).
+    pub fn options(&self, uri: &str) -> TestRequest<'_> {
+        self.request(Method::OPTIONS, uri)
     }
 
     /// Runs the background jobs that handlers have spawned, and the jobs that those jobs spawn,
@@ -104,6 +170,53 @@ impl TestClient {
     /// The states that handlers get, to check what a request changed.
     pub fn states(&self) -> &States {
         &self.states
+    }
+}
+
+/// A request that a [`TestClient`] sends once it's awaited.
+#[must_use = "a request is sent only once it's awaited"]
+pub struct TestRequest<'a> {
+    client: &'a TestClient,
+    builder: http::request::Builder,
+    body: Body,
+}
+
+impl TestRequest<'_> {
+    /// Adds a header. A header may appear more than once, as `Set-Cookie` does.
+    ///
+    /// Awaiting the request panics if the name or the value isn't valid in a header.
+    pub fn header<K, V>(mut self, name: K, value: V) -> Self
+    where
+        HeaderName: TryFrom<K>,
+        <HeaderName as TryFrom<K>>::Error: Into<http::Error>,
+        HeaderValue: TryFrom<V>,
+        <HeaderValue as TryFrom<V>>::Error: Into<http::Error>,
+    {
+        self.builder = self.builder.header(name, value);
+        self
+    }
+
+    /// Sets the body, such as text, bytes, or a [`Body`] that streams.
+    pub fn body(mut self, body: impl Into<Body>) -> Self {
+        self.body = body.into();
+        self
+    }
+}
+
+impl<'a> IntoFuture for TestRequest<'a> {
+    type Output = Response;
+    type IntoFuture = ResponseFut<'a>;
+
+    /// Sends the request.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the URI or a header isn't valid.
+    fn into_future(self) -> Self::IntoFuture {
+        match self.builder.body(self.body) {
+            Ok(req) => self.client.send(req),
+            Err(e) => panic!("a test request that isn't valid: {e}"),
+        }
     }
 }
 
@@ -191,12 +304,49 @@ mod tests {
     fn jobs_wait_for_run_jobs_and_include_the_ones_they_spawn() {
         crate::runtime::block_on(async {
             let client = TestClient::new(app());
-            let response = client.send(http::Request::post("/later").body(Body::empty()).unwrap());
+            let response = client.post("/later");
             assert_eq!(response.await.status(), StatusCode::ACCEPTED);
             assert_eq!(client.states().expect::<Hits>().0.get(), 0);
             client.run_jobs().await;
             assert_eq!(client.states().expect::<Hits>().0.get(), 11);
         });
+    }
+
+    #[test]
+    fn each_method_sends_itself_with_its_headers_and_body() {
+        async fn describe(req: Request) -> String {
+            let tag = req.headers().get("x-tag").cloned();
+            let method = req.method().clone();
+            let body = req.into_bytes().await.unwrap();
+            format!("{method} {tag:?} {body:?}")
+        }
+        let client = TestClient::new(Router::new().at("/any", crate::router::fallback(describe)));
+        crate::runtime::block_on(async {
+            let requests = [
+                (client.get("/any"), "GET"),
+                (client.post("/any"), "POST"),
+                (client.put("/any"), "PUT"),
+                (client.patch("/any"), "PATCH"),
+                (client.delete("/any"), "DELETE"),
+                (client.options("/any"), "OPTIONS"),
+                (client.request(Method::TRACE, "/any"), "TRACE"),
+            ];
+            for (req, method) in requests {
+                let response = req.header("x-tag", "t").body("b").await;
+                assert_eq!(text(response).await, format!("{method} Some(\"t\") b\"b\""));
+            }
+            // A HEAD gets the headers of the GET, without its body.
+            let response = client.head("/any").await;
+            assert_eq!(response.status(), StatusCode::OK);
+            assert_eq!(text(response).await, "");
+        });
+    }
+
+    #[test]
+    #[should_panic(expected = "a test request that isn't valid")]
+    fn awaiting_a_request_with_a_header_that_isnt_valid_panics() {
+        let client = TestClient::new(app());
+        let _ = crate::runtime::block_on(client.get("/hits").header("a b", "c"));
     }
 
     #[test]

@@ -365,17 +365,13 @@ mod tests {
     use std::io::Read;
 
     use futures_util::stream;
-    use http::{HeaderMap, Method, StatusCode, header};
+    use http::{HeaderMap, StatusCode, header};
     use http_body_util::BodyExt;
 
     use super::{Compression, Encoding};
     use crate::{
-        Request, Response, Router, States,
-        body::Body,
-        get,
-        request::{Extensions, Parts},
-        response::IntoResponse,
-        runtime,
+        Request, Response, Router, body::Body, get, response::IntoResponse, runtime,
+        test::TestClient,
     };
 
     fn text() -> String {
@@ -438,34 +434,16 @@ mod tests {
     }
 
     fn send_with(path: &str, request_headers: &[(&str, &str)]) -> Response {
-        let mut headers = HeaderMap::new();
+        let client = TestClient::new(router());
+        let mut req = client.get(path);
         for (name, value) in request_headers {
-            headers.insert(
-                http::HeaderName::from_bytes(name.as_bytes()).unwrap(),
-                value.parse().unwrap(),
-            );
+            req = req.header(*name, *value);
         }
-        let req = Request::from_parts(
-            Parts {
-                method: Method::GET,
-                uri: path.parse().unwrap(),
-                version: http::Version::HTTP_11,
-                headers,
-                extensions: Extensions::default(),
-                hyper_extensions: Default::default(),
-                peer_addr: None,
-                tls: false,
-            },
-            Body::empty(),
-        );
-        runtime::block_on(router().dispatch(&States::new(), req))
+        runtime::block_on(req)
     }
 
     fn body(resp: Response) -> Vec<u8> {
-        runtime::block_on(resp.into_body().collect())
-            .unwrap()
-            .to_bytes()
-            .to_vec()
+        runtime::block_on(crate::test::bytes(resp)).to_vec()
     }
 
     fn decode(encoding: &str, data: &[u8]) -> String {
