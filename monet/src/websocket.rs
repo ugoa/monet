@@ -698,26 +698,16 @@ impl AsyncWrite for Io {
 
 #[cfg(test)]
 mod tests {
-    use http::{HeaderMap, Method, StatusCode, Version};
+    use http::{Method, StatusCode};
 
-    use crate::{Request, body::Body, request::Parts};
+    use crate::{Request, body::Body};
 
     fn handshake(method: Method, headers: &[(&'static str, &str)]) -> Request {
-        let mut map = HeaderMap::new();
+        let mut req = http::Request::builder().method(method).uri("/ws");
         for (name, value) in headers {
-            map.append(*name, value.parse().unwrap());
+            req = req.header(*name, *value);
         }
-        let parts = Parts {
-            method,
-            uri: "/ws".parse().unwrap(),
-            version: Version::HTTP_11,
-            headers: map,
-            extensions: Default::default(),
-            hyper_extensions: Default::default(),
-            peer_addr: None,
-            tls: false,
-        };
-        Request::from_parts(parts, Body::empty())
+        req.body(Body::empty()).unwrap().into()
     }
 
     const VALID: [(&str, &str); 4] = [
@@ -762,7 +752,7 @@ mod tests {
     #[cfg(feature = "http2")]
     fn http2_handshake(protocol: Option<&'static str>, version: Option<&str>) -> Request {
         let mut req = handshake(Method::GET, &[]);
-        *req.version_mut() = Version::HTTP_2;
+        *req.version_mut() = http::Version::HTTP_2;
         if let Some(version) = version {
             req.headers_mut()
                 .insert("sec-websocket-version", version.parse().unwrap());
