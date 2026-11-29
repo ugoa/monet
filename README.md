@@ -384,8 +384,8 @@ The `server-sent-events` example shows both.
 ### WebSockets
 
 The `ws` feature adds WebSockets, on both runtimes. A handler checks the handshake with
-`req.into_websocket()`, and returns the `101 Switching Protocols` response from `on_upgrade`. Once
-that response is sent, the callback runs with the socket:
+`req.into_websocket()`, and returns the response from `on_upgrade`. Once that response is sent, the
+callback runs with the socket:
 
 ```rust
 use monet::{
@@ -426,6 +426,10 @@ async fn echo(req: Request) -> Result<Response> {
   timeout, and then drops it. A long-lived socket should wait for `socket.server_stopping()` and
   `close()` itself, which finishes the closing handshake, as the `websocket-upgrade` example
   shows.
+- **WebSockets work over HTTP/2 too** (RFC 8441), when the `http2` feature is on. There the
+  handshake is a `CONNECT` request, which monet routes as a `GET`, so the same `get` route serves
+  both versions. The answer is a `200` instead of a `101`, and the socket is one stream of the
+  connection, which keeps serving other requests beside it.
 - **The socket is a `Stream` and a `Sink` of messages**, so `split()`, from
   `monet::stream::StreamExt`, gives a reader and a writer.
   Pings are answered automatically.

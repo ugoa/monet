@@ -502,3 +502,129 @@ fn only_allowed_origins_may_open_a_socket() {
     let (_, resp) = tungstenite::client("ws://127.0.0.1:39675/same-site", connect(39675)).unwrap();
     assert_eq!(resp.status(), 101);
 }
+
+/// WebSockets over HTTP/2 (RFC 8441), on the streams of a connection that keeps serving others.
+#[cfg(feature = "http2")]
+mod over_http2 {
+    use http::{Method, StatusCode};
+    use http_body_util::{BodyExt, Empty};
+    use hyper::{body::Bytes, client::conn::http2::SendRequest};
+    use hyper_util::rt::{TokioExecutor, TokioIo};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    use super::{connect, serve};
+
+    /// Starts an HTTP/2 connection without TLS, and waits for the server's settings, which say
+    /// whether it takes WebSockets.
+    async fn http2(port: u16) -> SendRequest<Empty<Bytes>> {
+        let stream = connect(port);
+        stream.set_nonblocking(true).unwrap();
+        let io = TokioIo::new(tokio::net::TcpStream::from_std(stream).unwrap());
+        let (mut send, conn) = hyper::client::conn::http2::handshake(TokioExecutor::new(), io)
+            .await
+            .unwrap();
+        tokio::spawn(conn);
+        assert_eq!(get(&mut send, "/plain").await, "plain");
+        send
+    }
+
+    async fn get(send: &mut SendRequest<Empty<Bytes>>, path: &str) -> String {
+        let req = hyper::Request::get(format!("http://localhost{path}"))
+            .body(Empty::new())
+            .unwrap();
+        let body = send.send_request(req).await.unwrap().into_body();
+        String::from_utf8(body.collect().await.unwrap().to_bytes().to_vec()).unwrap()
+    }
+
+    /// A masked frame from the client.
+    fn client_frame(opcode: u8, payload: &[u8]) -> Vec<u8> {
+        let mask = [0x12, 0x34, 0x56, 0x78];
+        let mut frame = vec![0x80 | opcode, 0x80 | payload.len() as u8];
+        frame.extend(mask);
+        frame.extend(
+            payload
+                .iter()
+                .enumerate()
+                .map(|(i, byte)| byte ^ mask[i % 4]),
+        );
+        frame
+    }
+
+    /// Reads one short unmasked frame from the server, and returns its opcode and payload.
+    async fn server_frame(io: &mut (impl tokio::io::AsyncRead + Unpin)) -> (u8, Vec<u8>) {
+        let mut head = [0; 2];
+        io.read_exact(&mut head).await.unwrap();
+        let mut payload = vec![0; usize::from(head[1] & 0x7f)];
+        io.read_exact(&mut payload).await.unwrap();
+        (head[0] & 0x0f, payload)
+    }
+
+    /// Runs `future` in a tokio runtime, failing if it takes over five seconds.
+    fn block_on<F: Future>(future: F) -> F::Output {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            tokio::time::timeout(std::time::Duration::from_secs(5), future)
+                .await
+                .expect("the test took too long")
+        })
+    }
+
+    #[test]
+    fn a_websocket_opens_on_a_stream_and_the_connection_keeps_serving_requests() {
+        serve(39698);
+        block_on(async {
+            let mut send = http2(39698).await;
+            let mut req = hyper::Request::builder()
+                .method(Method::CONNECT)
+                .uri("http://localhost/echo")
+                .header("sec-websocket-version", "13")
+                .body(Empty::new())
+                .unwrap();
+            req.extensions_mut()
+                .insert(hyper::ext::Protocol::from_static("websocket"));
+            let response = send.send_request(req).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            assert!(response.headers().get("sec-websocket-accept").is_none());
+            let mut socket = TokioIo::new(hyper::upgrade::on(response).await.unwrap());
+
+            assert_eq!(server_frame(&mut socket).await, (0x1, b"hello".to_vec()));
+            // The socket is a stream of its own, so the connection serves another request meanwhile.
+            assert_eq!(get(&mut send, "/plain").await, "plain");
+            socket
+                .write_all(&client_frame(0x1, b"over h2"))
+                .await
+                .unwrap();
+            assert_eq!(server_frame(&mut socket).await, (0x1, b"over h2".to_vec()));
+            socket
+                .write_all(&client_frame(0x8, &1000u16.to_be_bytes()))
+                .await
+                .unwrap();
+            assert_eq!(
+                server_frame(&mut socket).await,
+                (0x8, 1000u16.to_be_bytes().to_vec())
+            );
+        });
+    }
+
+    #[test]
+    fn a_connect_for_another_protocol_is_not_a_websocket() {
+        serve(39699);
+        block_on(async {
+            let mut send = http2(39699).await;
+            let mut req = hyper::Request::builder()
+                .method(Method::CONNECT)
+                .uri("http://localhost/echo")
+                .header("sec-websocket-version", "13")
+                .body(Empty::new())
+                .unwrap();
+            req.extensions_mut()
+                .insert(hyper::ext::Protocol::from_static("not-websocket"));
+            let response = send.send_request(req).await.unwrap();
+            // It stays a CONNECT, which the `get` route doesn't take.
+            assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
+        });
+    }
+}

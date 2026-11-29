@@ -67,7 +67,27 @@ where
     }
 }
 
+/// A handle that spawns onto a connection's [`Tasks`] without keeping them alive, for the futures
+/// that the tasks hold themselves, such as a request that starts a WebSocket.
+#[cfg(feature = "ws")]
+#[derive(Clone)]
+pub(crate) struct Spawner<'a>(std::rc::Weak<RefCell<Spawned<'a>>>);
+
+#[cfg(feature = "ws")]
+impl<'a> Spawner<'a> {
+    pub(crate) fn spawn(&self, task: impl Future<Output = ()> + 'a) {
+        if let Some(spawned) = self.0.upgrade() {
+            hyper::rt::Executor::execute(&Tasks(spawned), task);
+        }
+    }
+}
+
 impl<'a> Tasks<'a> {
+    #[cfg(feature = "ws")]
+    pub(crate) fn spawner(&self) -> Spawner<'a> {
+        Spawner(Rc::downgrade(&self.0))
+    }
+
     /// Runs `connection` and the tasks that it spawns, until the connection and all of its tasks
     /// have finished, so that a draining worker waits for the requests in flight.
     pub(crate) async fn run<T>(&self, connection: impl Future<Output = T>) -> T {

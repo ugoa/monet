@@ -4,6 +4,10 @@
 //! that [`WebSocketUpgrade::on_upgrade`] returns. Once that response is sent, the connection is a
 //! WebSocket, and the callback runs on the worker that served the request.
 //!
+//! With the `http2` feature, a client may also open a WebSocket over HTTP/2 (RFC 8441), with a
+//! `CONNECT` request that monet routes as a `GET`. The socket is then one stream of the connection,
+//! which keeps serving other requests beside it.
+//!
 //! ```no_run
 //! use monet::{
 //!     Request, Response,
@@ -127,25 +131,26 @@ impl Request {
     /// Checks the request's WebSocket handshake. Call [`WebSocketUpgrade::on_upgrade`] on the
     /// result to accept it.
     pub fn into_websocket(mut self) -> Result<WebSocketUpgrade, UpgradeError> {
-        if self.method() != Method::GET {
-            return Err(UpgradeError::MethodNotGet);
-        }
         let headers = self.headers();
-        if !has_token(headers, header::CONNECTION, "upgrade")
-            || !has_token(headers, header::UPGRADE, "websocket")
-        {
-            return Err(UpgradeError::NotUpgradeRequest);
-        }
-        if headers
-            .get(header::SEC_WEBSOCKET_VERSION)
-            .is_none_or(|version| version != "13")
-        {
-            return Err(UpgradeError::UnsupportedVersion);
-        }
-        let Some(key) = headers.get(header::SEC_WEBSOCKET_KEY) else {
-            return Err(UpgradeError::MissingKey);
+        // Over HTTP/2, the handshake has no key to answer, and the stream carries the socket.
+        let accept = if is_http2_handshake(&self) {
+            check_version(headers)?;
+            None
+        } else {
+            if self.method() != Method::GET {
+                return Err(UpgradeError::MethodNotGet);
+            }
+            if !has_token(headers, header::CONNECTION, "upgrade")
+                || !has_token(headers, header::UPGRADE, "websocket")
+            {
+                return Err(UpgradeError::NotUpgradeRequest);
+            }
+            check_version(headers)?;
+            let Some(key) = headers.get(header::SEC_WEBSOCKET_KEY) else {
+                return Err(UpgradeError::MissingKey);
+            };
+            Some(derive_accept_key(key.as_bytes()))
         };
-        let accept = derive_accept_key(key.as_bytes());
         let offered = headers.get(header::SEC_WEBSOCKET_PROTOCOL).cloned();
         let origin = headers.get(header::ORIGIN).cloned();
         let on_upgrade = self.hyper_extensions_mut().remove::<OnUpgrade>();
@@ -165,6 +170,31 @@ impl Request {
     }
 }
 
+fn check_version(headers: &HeaderMap) -> Result<(), UpgradeError> {
+    match headers.get(header::SEC_WEBSOCKET_VERSION) {
+        Some(version) if version == "13" => Ok(()),
+        _ => Err(UpgradeError::UnsupportedVersion),
+    }
+}
+
+/// Whether the request is a WebSocket handshake over HTTP/2 (RFC 8441): a CONNECT request for the
+/// `websocket` protocol, which monet routes as the GET that it stands for.
+fn is_http2_handshake(req: &Request) -> bool {
+    #[cfg(feature = "http2")]
+    {
+        *req.version() == http::Version::HTTP_2
+            && req
+                .hyper_extensions()
+                .get::<hyper::ext::Protocol>()
+                .is_some_and(|protocol| protocol.as_str().eq_ignore_ascii_case("websocket"))
+    }
+    #[cfg(not(feature = "http2"))]
+    {
+        let _ = req;
+        false
+    }
+}
+
 /// Whether one of the comma-separated values of `name` is `token`, ignoring case.
 fn has_token(headers: &HeaderMap, name: HeaderName, token: &str) -> bool {
     headers
@@ -178,7 +208,8 @@ fn has_token(headers: &HeaderMap, name: HeaderName, token: &str) -> bool {
 /// A checked WebSocket handshake, from [`Request::into_websocket`].
 #[must_use]
 pub struct WebSocketUpgrade {
-    accept: String,
+    /// The answer to the key of an HTTP/1.1 handshake. A handshake over HTTP/2 has none.
+    accept: Option<String>,
     offered: Option<HeaderValue>,
     protocol: Option<HeaderValue>,
     origin: Option<HeaderValue>,
@@ -306,16 +337,22 @@ impl WebSocketUpgrade {
             })
         })));
 
-        let accept = HeaderValue::try_from(self.accept).expect(crate::NEVER_FAIL);
-        let mut resp = (
-            StatusCode::SWITCHING_PROTOCOLS,
-            [
-                (header::CONNECTION, HeaderValue::from_static("upgrade")),
-                (header::UPGRADE, HeaderValue::from_static("websocket")),
-                (header::SEC_WEBSOCKET_ACCEPT, accept),
-            ],
-        )
-            .into_response();
+        let mut resp = match self.accept {
+            Some(accept) => {
+                let accept = HeaderValue::try_from(accept).expect(crate::NEVER_FAIL);
+                (
+                    StatusCode::SWITCHING_PROTOCOLS,
+                    [
+                        (header::CONNECTION, HeaderValue::from_static("upgrade")),
+                        (header::UPGRADE, HeaderValue::from_static("websocket")),
+                        (header::SEC_WEBSOCKET_ACCEPT, accept),
+                    ],
+                )
+                    .into_response()
+            }
+            // Over HTTP/2, a 200 turns the request's stream into the socket.
+            None => StatusCode::OK.into_response(),
+        };
         if let Some(protocol) = self.protocol {
             resp.headers_mut()
                 .insert(header::SEC_WEBSOCKET_PROTOCOL, protocol);
@@ -487,44 +524,55 @@ impl Sink<Message> for WebSocket {
 }
 
 type SocketFut<'a> = Pin<Box<dyn Future<Output = ()> + 'a>>;
-type Task = Box<dyn for<'a> FnOnce(&'a States) -> SocketFut<'a>>;
+/// A WebSocket that a handler accepted, to run once the connection hands the socket over.
+pub(crate) type SocketTask = Box<dyn for<'a> FnOnce(&'a States) -> SocketFut<'a>>;
 type Callback = Box<dyn for<'a> FnOnce(WebSocket, &'a States) -> SocketFut<'a>>;
 
-/// Where a connection keeps the WebSocket task that its last request started, so that the task
-/// runs on the connection's own future once hyper hands the connection over.
+/// Where a request that asks for an upgrade keeps the WebSocket task that its handler starts, so
+/// that the connection can run it: an HTTP/1.1 connection once hyper hands the connection over,
+/// and an HTTP/2 connection beside its other requests, since each socket is a stream of its own.
 #[derive(Clone)]
 pub(crate) struct Slot {
-    task: Rc<Cell<Option<Task>>>,
+    task: Rc<Cell<Option<SocketTask>>>,
     /// The worker's queue, which knows the worker's states.
     queue: Rc<Queue>,
 }
 
 impl Slot {
-    pub(crate) fn new(states: &States) -> Self {
-        Self {
+    /// Turns hyper's request into monet's. hyper puts its upgrade handle in the extensions of a
+    /// request that asks for an upgrade, and only such a request gets a slot, in monet's own
+    /// extensions, because the slot isn't `Send`. The slot comes back too, to take the task from
+    /// once the handler has answered.
+    pub(crate) fn attach(
+        req: hyper::Request<Incoming>,
+        states: &States,
+    ) -> (Request, Option<Self>) {
+        let mut req = Request::from(req);
+        if req.hyper_extensions().get::<OnUpgrade>().is_none() {
+            return (req, None);
+        }
+        // A `get` route serves WebSockets on both versions of HTTP.
+        if is_http2_handshake(&req) {
+            *req.method_mut() = Method::GET;
+        }
+        let slot = Self {
             task: Rc::default(),
             queue: Rc::clone(&states.expect::<crate::Worker>().0),
-        }
+        };
+        req.insert_ext(slot.clone());
+        (req, Some(slot))
     }
 
-    /// Turns hyper's request into monet's. hyper puts its upgrade handle in the extensions of a
-    /// request that asks for an upgrade, and only such a request gets the slot, in monet's own
-    /// extensions, because the slot isn't `Send`.
-    pub(crate) fn attach(&self, req: hyper::Request<Incoming>) -> Request {
-        let mut req = Request::from(req);
-        if req.hyper_extensions().get::<OnUpgrade>().is_some() {
-            req.insert_ext(self.clone());
-        }
-        req
+    /// The WebSocket task that the request's handler started, if any.
+    pub(crate) fn take(&self) -> Option<SocketTask> {
+        self.task.take()
     }
+}
 
-    /// Runs the WebSocket task, if a request started one.
-    pub(crate) async fn run(&self, states: &States) {
-        if let Some(task) = self.task.take()
-            && AssertUnwindSafe(task(states)).catch_unwind().await.is_err()
-        {
-            tracing::error!("a WebSocket task panicked");
-        }
+/// Runs a WebSocket that a handler accepted, until its callback returns.
+pub(crate) async fn run(task: SocketTask, states: &States) {
+    if AssertUnwindSafe(task(states)).catch_unwind().await.is_err() {
+        tracing::error!("a WebSocket task panicked");
     }
 }
 
@@ -680,6 +728,45 @@ mod tests {
         );
         assert_eq!(
             status(handshake(Method::GET, &VALID[..3])),
+            StatusCode::BAD_REQUEST
+        );
+    }
+
+    /// A handshake over HTTP/2, as the worker hands it to the router: a GET with the protocol.
+    #[cfg(feature = "http2")]
+    fn http2_handshake(protocol: Option<&'static str>, version: Option<&str>) -> Request {
+        let mut req = handshake(Method::GET, &[]);
+        *req.version_mut() = Version::HTTP_2;
+        if let Some(version) = version {
+            req.headers_mut()
+                .insert("sec-websocket-version", version.parse().unwrap());
+        }
+        if let Some(protocol) = protocol {
+            req.hyper_extensions_mut()
+                .insert(hyper::ext::Protocol::from_static(protocol));
+        }
+        req
+    }
+
+    #[cfg(feature = "http2")]
+    #[test]
+    fn a_handshake_over_http2_needs_the_websocket_protocol_and_version_13_but_no_key() {
+        // It passes the checks, and only lacks hyper's upgrade handle, which a test can't make.
+        assert_eq!(
+            status(http2_handshake(Some("websocket"), Some("13"))),
+            StatusCode::UPGRADE_REQUIRED
+        );
+        assert_eq!(
+            status(http2_handshake(Some("websocket"), Some("8"))),
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            status(http2_handshake(Some("websocket"), None)),
+            StatusCode::BAD_REQUEST
+        );
+        // Without the protocol, it is a plain GET, which lacks the headers of HTTP/1.1's handshake.
+        assert_eq!(
+            status(http2_handshake(None, Some("13"))),
             StatusCode::BAD_REQUEST
         );
     }
