@@ -3337,6 +3337,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "websocket-chat"
+version = "0.0.0"
+dependencies = [
+ "monet",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "websocket-upgrade"
 version = "0.0.0"
 dependencies = [

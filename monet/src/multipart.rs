@@ -143,15 +143,9 @@ impl Field<'_> {
 
 #[cfg(test)]
 mod tests {
-    use http::{HeaderMap, StatusCode, header};
+    use http::{StatusCode, header};
 
-    use crate::{
-        BodyLimit, IntoResponse, Request,
-        body::Body,
-        error::MultipartError,
-        request::{Extensions, Parts},
-        runtime,
-    };
+    use crate::{BodyLimit, IntoResponse, Request, body::Body, error::MultipartError, runtime};
 
     const FORM: &str = "--X\r\n\
         Content-Disposition: form-data; name=\"title\"\r\n\r\n\
@@ -163,21 +157,8 @@ mod tests {
         --X--\r\n";
 
     fn request(content_type: &str, body: &'static str) -> Request {
-        let mut headers = HeaderMap::new();
-        headers.insert(header::CONTENT_TYPE, content_type.parse().unwrap());
-        Request::from_parts(
-            Parts {
-                method: http::Method::POST,
-                uri: "/".parse().unwrap(),
-                version: http::Version::HTTP_11,
-                headers,
-                extensions: Extensions::default(),
-                hyper_extensions: Default::default(),
-                peer_addr: None,
-                tls: false,
-            },
-            Body::new(http_body_util::Full::from(body)),
-        )
+        let req = http::Request::post("/").header(header::CONTENT_TYPE, content_type);
+        req.body(Body::from(body)).unwrap().into()
     }
 
     #[test]

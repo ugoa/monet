@@ -85,32 +85,16 @@ impl<const N: usize> IntoResponse for [Cookie<'_>; N] {
 #[cfg(test)]
 mod tests {
     use cookie::{Cookie, SameSite, time::Duration};
-    use http::{HeaderMap, StatusCode, header};
+    use http::{StatusCode, header};
 
-    use crate::{
-        IntoResponse, Request,
-        body::Body,
-        request::{Extensions, Parts},
-    };
+    use crate::{IntoResponse, Request, body::Body};
 
     fn request(cookies: &[&str]) -> Request {
-        let mut headers = HeaderMap::new();
+        let mut req = http::Request::get("/");
         for value in cookies {
-            headers.append(header::COOKIE, value.parse().unwrap());
+            req = req.header(header::COOKIE, *value);
         }
-        Request::from_parts(
-            Parts {
-                method: http::Method::GET,
-                uri: "/".parse().unwrap(),
-                version: http::Version::HTTP_11,
-                headers,
-                extensions: Extensions::default(),
-                hyper_extensions: Default::default(),
-                peer_addr: None,
-                tls: false,
-            },
-            Body::empty(),
-        )
+        req.body(Body::empty()).unwrap().into()
     }
 
     #[test]

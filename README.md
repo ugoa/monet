@@ -431,6 +431,8 @@ async fn echo(req: Request) -> Result<Response> {
   handshake is a `CONNECT` request, which monet routes as a `GET`, so the same `get` route serves
   both versions. The answer is a `200` instead of a `101`, and the socket is one stream of the
   connection, which keeps serving other requests beside it.
+- **A socket can reach sockets on other workers** through a state that every worker shares, such
+  as a broadcast channel, as the `websocket-chat` example shows.
 - **The socket is a `Stream` and a `Sink` of messages**, so `split()`, from
   `monet::stream::StreamExt`, gives a reader and a writer.
   Pings are answered automatically.
