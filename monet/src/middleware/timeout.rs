@@ -73,7 +73,7 @@ impl Middleware for Timeout {
 mod tests {
     use std::time::Duration;
 
-    use http::StatusCode;
+    use http::{Method, StatusCode};
 
     use super::Timeout;
     use crate::{Request, Router, get, runtime, test::TestClient};
@@ -88,7 +88,7 @@ mod tests {
     }
 
     fn status(client: &TestClient, uri: &str) -> StatusCode {
-        runtime::block_on(client.get(uri)).status()
+        runtime::block_on(client.request(Method::GET, uri)).status()
     }
 
     #[test]

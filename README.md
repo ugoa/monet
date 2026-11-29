@@ -442,6 +442,7 @@ the app as a server's initializer returns it, and gives handlers the same states
 would, including the `Worker` and the `ShutdownHandle`:
 
 ```rust
+use http::Method;
 use monet::{Request, Router, States, get, test::TestClient};
 
 struct Greeting(&'static str);
@@ -451,17 +452,16 @@ fn the_home_page_greets() {
     let router = Router::new().at("/", get(async |_: Request, greeting: &Greeting| greeting.0));
     let client = TestClient::new((router, States::new().add(Greeting("hello"))));
     monet::block_on(async {
-        let response = client.get("/").await;
+        let response = client.request(Method::GET, "/").await;
         assert_eq!(response.status(), 200);
         assert_eq!(monet::test::text(response).await, "hello");
     });
 }
 ```
 
-- **Each method has its own call**: `get`, `post`, `put`, `patch`, `delete`, `head` and
-  `options`, or `request(method, uri)` for any other. The request takes headers and a body before
-  it's awaited: `client.post("/users").header("content-type", "application/json").body(json).await`.
-  A body can be text, bytes, or a `Body` that streams.
+- **`client.request(method, uri)` builds a request**, which takes headers and a body before it's
+  awaited: `client.request(Method::POST, "/users").header("content-type", "application/json")
+  .body(json).await`. A body can be text, bytes, or a `Body` that streams.
 - **`client.send(req)` takes a request built elsewhere**, such as with `http::Request::builder()`.
 - **A `HEAD` response has no body**, as on a connection, where the server drops it.
 - **Background jobs wait for `client.run_jobs()`**, which runs them, and the jobs that they spawn,
