@@ -25,6 +25,9 @@ use crate::{
 
 const DEFAULT_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(30);
 const DEFAULT_HEADER_READ_TIMEOUT: Duration = Duration::from_secs(30);
+/// hyper's default too, which hyper doesn't promise to keep.
+#[cfg(feature = "http2")]
+const DEFAULT_HTTP2_MAX_CONCURRENT_STREAMS: u32 = 200;
 
 #[diagnostic::on_unimplemented(
     message = "a server factory must return `Router`, `(Router, States)` or `(States, Router)`",
@@ -162,7 +165,7 @@ pub struct Server<F, A = Unbound, M = SyncFactory, B = ()> {
     signals: bool,
     shutdown_signal: Option<ShutdownSignal>,
     shutdown_timeout: Duration,
-    header_read_timeout: Option<Duration>,
+    connections: worker::ConnectionConfig,
     on_ready: B,
     _marker: PhantomData<fn() -> (A, M)>,
 }
@@ -182,7 +185,11 @@ where
             signals: true,
             shutdown_signal: None,
             shutdown_timeout: DEFAULT_SHUTDOWN_TIMEOUT,
-            header_read_timeout: Some(DEFAULT_HEADER_READ_TIMEOUT),
+            connections: worker::ConnectionConfig {
+                header_read_timeout: Some(DEFAULT_HEADER_READ_TIMEOUT),
+                #[cfg(feature = "http2")]
+                http2_max_concurrent_streams: DEFAULT_HTTP2_MAX_CONCURRENT_STREAMS,
+            },
             on_ready: (),
             _marker: PhantomData,
         }
@@ -282,7 +289,7 @@ where
             signals: self.signals,
             shutdown_signal: self.shutdown_signal,
             shutdown_timeout: self.shutdown_timeout,
-            header_read_timeout: self.header_read_timeout,
+            connections: self.connections,
             on_ready: self.on_ready,
             _marker: PhantomData,
         }
@@ -307,7 +314,17 @@ where
     /// connection, which sends its requests side by side, is closed once it has had no request in
     /// flight for as long; a request that takes longer keeps it open.
     pub fn header_read_timeout(mut self, timeout: impl Into<Option<Duration>>) -> Self {
-        self.header_read_timeout = timeout.into();
+        self.connections.header_read_timeout = timeout.into();
+        self
+    }
+
+    /// How many requests one HTTP/2 connection may have in flight at once, 200 by default. The
+    /// server tells each client the limit, and a client that has that many waits for one to
+    /// finish before it sends the next. All the requests of a connection run on one worker, so a
+    /// lower limit keeps one busy client from crowding out the worker's other connections.
+    #[cfg(feature = "http2")]
+    pub fn http2_max_concurrent_streams(mut self, max: u32) -> Self {
+        self.connections.http2_max_concurrent_streams = max;
         self
     }
 
@@ -339,7 +356,7 @@ where
             signals: self.signals,
             shutdown_signal: self.shutdown_signal,
             shutdown_timeout: self.shutdown_timeout,
-            header_read_timeout: self.header_read_timeout,
+            connections: self.connections,
             on_ready: (self.on_ready, Ready(job, PhantomData)),
             _marker: PhantomData,
         }
@@ -390,7 +407,7 @@ where
             &Arc::new(app_factory),
             self.on_ready,
             &shutdown,
-            self.header_read_timeout,
+            self.connections,
         );
         shutdown.control.draining.fire();
         for path in socket_files {
@@ -405,7 +422,7 @@ fn spawn_workers<R, F, B>(
     factory: &Arc<F>,
     on_ready: B,
     shutdown: &Shutdown,
-    header_read_timeout: Option<Duration>,
+    connections: worker::ConnectionConfig,
 ) where
     B: ReadyJobs,
     R: IntoApp,
@@ -429,7 +446,7 @@ fn spawn_workers<R, F, B>(
                     inbox,
                     ready,
                     shutdown,
-                    header_read_timeout,
+                    connections,
                 );
             });
         }

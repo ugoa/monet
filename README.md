@@ -142,6 +142,8 @@ limit below. The `tls` example loads a certificate from PEM files, or makes a se
 The `http2` feature, which `tls` turns on, also serves HTTP/2 without TLS (h2c) on `.bind(..)` and
 `.bind_unix(..)`, to clients that open the connection with HTTP/2's preface, such as gRPC clients
 and proxies that are set up for it. Every other client gets HTTP/1.1 on the same port.
+`.http2_max_concurrent_streams(n)` sets how many requests one HTTP/2 connection may have in flight
+at once, 200 by default.
 
 Each `.bind(..)`, `.bind_unix(..)` and `.bind_tls(..)` adds a listener, and one server serves them
 all, for example `.bind("127.0.0.1:9527").bind("[::1]:9527")` for IPv4 and IPv6, a TCP port next to

@@ -202,7 +202,7 @@ pub fn run<R>(
     mut inbox: acceptor::Inbox,
     ready: std::sync::mpsc::Sender<()>,
     shutdown: &Shutdown,
-    header_read_timeout: Option<Duration>,
+    config: ConnectionConfig,
 ) where
     R: IntoApp,
 {
@@ -279,7 +279,7 @@ pub fn run<R>(
 
             match next_event(stop_fut, connections_fut, bg_jobs_fut, accept_fut).await {
                 Event::NewConnection(stream) => {
-                    let conn = serve(stream, &router, &states, drain.clone(), header_read_timeout);
+                    let conn = serve(stream, &router, &states, drain.clone(), config);
                     connections.insert(AssertUnwindSafe(conn).catch_unwind());
                 }
                 Event::AcceptorStopped => {
@@ -333,6 +333,14 @@ async fn next_event(
     (stop, connections, jobs, accept).race().await
 }
 
+/// How the worker serves its connections, as the server was set up.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ConnectionConfig {
+    pub(crate) header_read_timeout: Option<Duration>,
+    #[cfg(feature = "http2")]
+    pub(crate) http2_max_concurrent_streams: u32,
+}
+
 type Drain = Shared<oneshot::Receiver<()>>;
 
 /// Serves an accepted connection until it closes. Once the worker drains, the connection finishes
@@ -343,8 +351,12 @@ async fn serve(
     router: &Router,
     states: &States,
     drain: Drain,
-    header_read_timeout: Option<Duration>,
+    config: ConnectionConfig,
 ) -> hyper::Result<()> {
+    let ConnectionConfig {
+        header_read_timeout,
+        ..
+    } = config;
     let peer_addr = stream.peer_addr();
     let connect = connect(stream, header_read_timeout).map(Some);
     let (io, protocol) = match (connect, drain.clone().map(|_| None)).race().await {
@@ -385,6 +397,7 @@ async fn serve(
             let tasks = crate::http2::Tasks::default();
             let conn = hyper::server::conn::http2::Builder::new(tasks.clone())
                 .timer(runtime::timer())
+                .max_concurrent_streams(config.http2_max_concurrent_streams)
                 .serve_connection(io, service);
             // An HTTP/2 connection with no request in flight for as long as a client has for a
             // request's headers closes, as an HTTP/1.1 connection waiting for its next request does.

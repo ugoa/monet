@@ -5,16 +5,31 @@
 use std::{
     io::{Read, Write},
     net::TcpStream,
-    sync::mpsc,
+    sync::{LazyLock, Mutex, mpsc},
     thread,
     time::{Duration, Instant},
 };
 
+use futures::channel::oneshot;
 use http::Version;
 use http_body_util::{BodyExt, Empty};
 use hyper::body::Bytes;
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use monet::{Request, Router, Server, ShutdownHandle, get};
+
+/// Lets the `/wait` handler wait until a test opens the gate.
+struct Gate {
+    open: Mutex<Option<oneshot::Sender<()>>>,
+    opened: Mutex<Option<oneshot::Receiver<()>>>,
+}
+
+static WAIT: LazyLock<Gate> = LazyLock::new(|| {
+    let (tx, rx) = oneshot::channel();
+    Gate {
+        open: Mutex::new(Some(tx)),
+        opened: Mutex::new(Some(rx)),
+    }
+});
 
 async fn hello(req: Request) -> String {
     format!("{:?}", req.version())
@@ -25,7 +40,14 @@ fn serve(
     server: impl FnOnce(Server<fn() -> Router>) -> Server<fn() -> Router, monet::Bound>,
 ) -> (ShutdownHandle, mpsc::Receiver<()>) {
     fn router() -> Router {
-        Router::new().at("/", get(hello))
+        Router::new().at("/", get(hello)).at(
+            "/wait",
+            get(async |_: Request| {
+                let opened = WAIT.opened.lock().unwrap().take().unwrap();
+                let _ = opened.await;
+                "waited"
+            }),
+        )
     }
     let server = server(Server::new(router as fn() -> Router))
         .workers(1)
@@ -65,12 +87,28 @@ async fn get_with_http2<T>(io: T) -> (Version, String)
 where
     T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
-    let (mut send, conn) =
+    send_get(&mut http2_client(io).await, "/").await
+}
+
+/// Starts an HTTP/2 connection from the first byte on.
+async fn http2_client<T>(io: T) -> hyper::client::conn::http2::SendRequest<Empty<Bytes>>
+where
+    T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    let (send, conn) =
         hyper::client::conn::http2::handshake(TokioExecutor::new(), TokioIo::new(io))
             .await
             .unwrap();
     tokio::spawn(conn);
-    let req = hyper::Request::get("http://localhost/")
+    send
+}
+
+/// Sends `GET path`, and returns the version and the body of the response.
+async fn send_get(
+    send: &mut hyper::client::conn::http2::SendRequest<Empty<Bytes>>,
+    path: &str,
+) -> (Version, String) {
+    let req = hyper::Request::get(format!("http://localhost{path}"))
         .body(Empty::<Bytes>::new())
         .unwrap();
     let response = send.send_request(req).await.unwrap();
@@ -149,5 +187,30 @@ fn a_unix_socket_serves_http2_too() {
     let (version, body) =
         block_on(async { get_with_http2(tokio::net::UnixStream::from_std(stream).unwrap()).await });
     assert_eq!((version, body.as_str()), (Version::HTTP_2, "HTTP/2.0"));
+    stop(&shutdown, &stopped);
+}
+
+#[test]
+fn a_connection_has_no_more_requests_in_flight_than_the_limit() {
+    let (shutdown, stopped) = serve(|server| {
+        server
+            .bind(("127.0.0.1", 39695))
+            .http2_max_concurrent_streams(1)
+    });
+    let stream = connect(39695);
+    stream.set_nonblocking(true).unwrap();
+    block_on(async {
+        let send = http2_client(tokio::net::TcpStream::from_std(stream).unwrap()).await;
+        let (mut first, mut second) = (send.clone(), send);
+        let waiting = tokio::spawn(async move { send_get(&mut first, "/wait").await });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        // The second request waits for a free stream, until the first one finishes.
+        let mut next = tokio::spawn(async move { send_get(&mut second, "/").await });
+        let early = tokio::time::timeout(Duration::from_millis(300), &mut next).await;
+        assert!(early.is_err(), "the second request ran beside the first");
+        let _ = WAIT.open.lock().unwrap().take().unwrap().send(());
+        assert_eq!(waiting.await.unwrap().1, "waited");
+        assert_eq!(next.await.unwrap().1, "HTTP/2.0");
+    });
     stop(&shutdown, &stopped);
 }
