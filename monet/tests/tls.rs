@@ -82,6 +82,7 @@ impl Gate {
 
 static CONCURRENT: LazyLock<Gate> = LazyLock::new(Gate::new);
 static DRAINING: LazyLock<Gate> = LazyLock::new(Gate::new);
+static BUSY: LazyLock<Gate> = LazyLock::new(Gate::new);
 
 async fn hello(req: Request) -> String {
     format!(
@@ -113,6 +114,13 @@ fn router() -> Router {
             post(async |req: Request| {
                 let body = req.into_bytes().await.unwrap();
                 [&body[..], &body[..]].concat()
+            }),
+        )
+        .at(
+            "/busy",
+            get(async |_: Request| {
+                BUSY.wait().await;
+                "done"
             }),
         )
         .at(
@@ -169,6 +177,11 @@ enum Client {
 impl Client {
     /// Connects with TLS, offering the protocols `alpn`, inside a tokio runtime.
     async fn connect(port: u16, alpn: &[&[u8]]) -> Self {
+        Self::connect_watched(port, alpn).await.0
+    }
+
+    /// Connects like `connect`, and also returns a task that ends when the connection closes.
+    async fn connect_watched(port: u16, alpn: &[&[u8]]) -> (Self, tokio::task::JoinHandle<()>) {
         let stream = connect(port);
         stream.set_nonblocking(true).unwrap();
         let stream = tokio::net::TcpStream::from_std(stream).unwrap();
@@ -181,12 +194,16 @@ impl Client {
             let (send, conn) = hyper::client::conn::http2::handshake(TokioExecutor::new(), io)
                 .await
                 .unwrap();
-            tokio::spawn(conn);
-            Self::Http2(send)
+            let closed = tokio::spawn(async move {
+                let _ = conn.await;
+            });
+            (Self::Http2(send), closed)
         } else {
             let (send, conn) = hyper::client::conn::http1::handshake(io).await.unwrap();
-            tokio::spawn(conn);
-            Self::Http1(send)
+            let closed = tokio::spawn(async move {
+                let _ = conn.await;
+            });
+            (Self::Http1(send), closed)
         }
     }
 
@@ -424,4 +441,48 @@ fn a_stop_doesnt_wait_for_a_handshake_that_hasnt_finished() {
         "{:?}",
         start.elapsed()
     );
+}
+
+#[test]
+fn an_http2_connection_with_no_request_in_flight_is_closed_after_the_time_limit() {
+    let (shutdown, stopped) = serve(|server| {
+        server
+            .bind_tls(("127.0.0.1", 39690), server_config())
+            .header_read_timeout(Duration::from_millis(300))
+    });
+    block_on(async {
+        let (mut client, closed) = Client::connect_watched(39690, &[H2]).await;
+        assert_eq!(client.get("/").await.0, Version::HTTP_2);
+        let closed = tokio::time::timeout(Duration::from_secs(3), closed).await;
+        assert!(closed.is_ok(), "the idle connection is still open");
+    });
+    stop(&shutdown, &stopped);
+}
+
+#[test]
+fn an_http2_connection_with_a_request_in_flight_stays_open() {
+    let (shutdown, stopped) = serve(|server| {
+        server
+            .bind_tls(("127.0.0.1", 39691), server_config())
+            .header_read_timeout(Duration::from_millis(200))
+    });
+    block_on(async {
+        let (mut client, closed) = Client::connect_watched(39691, &[H2]).await;
+        let mut other = client.another_stream();
+        let busy = tokio::spawn(async move { client.get("/busy").await });
+        // The request takes three times the limit. The connection stays open meanwhile, and keeps
+        // taking new requests, so it hasn't sent GOAWAY either.
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        assert!(
+            !closed.is_finished(),
+            "the connection closed under a request"
+        );
+        assert_eq!(other.get("/").await.0, Version::HTTP_2);
+        BUSY.open();
+        assert_eq!(busy.await.unwrap(), (Version::HTTP_2, "done".to_owned()));
+        // Once idle again, it closes.
+        let closed = tokio::time::timeout(Duration::from_secs(3), closed).await;
+        assert!(closed.is_ok(), "the idle connection is still open");
+    });
+    stop(&shutdown, &stopped);
 }

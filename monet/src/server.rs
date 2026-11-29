@@ -297,9 +297,9 @@ where
     /// without a response. The time also runs while a kept-alive connection waits for its next
     /// request, so an idle connection is closed after it too. `None` turns the limit off.
     ///
-    /// On a `bind_tls` listener, the limit also applies to the TLS handshake.
-    /// After the handshake, it applies only to HTTP/1.1 connections: an HTTP/2 connection stays
-    /// open until the client closes it or the server stops.
+    /// On a `bind_tls` listener, the limit also applies to the TLS handshake. An HTTP/2
+    /// connection, which sends its requests side by side, is closed once it has had no request in
+    /// flight for as long; a request that takes longer keeps it open.
     pub fn header_read_timeout(mut self, timeout: impl Into<Option<Duration>>) -> Self {
         self.header_read_timeout = timeout.into();
         self

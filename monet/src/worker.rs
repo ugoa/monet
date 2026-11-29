@@ -386,8 +386,17 @@ async fn serve(
             let conn = hyper::server::conn::http2::Builder::new(tasks.clone())
                 .timer(runtime::timer())
                 .serve_connection(io, service);
+            // An HTTP/2 connection with no request in flight for as long as a client has for a
+            // request's headers closes, as an HTTP/1.1 connection waiting for its next request does.
+            let idle = async {
+                match header_read_timeout {
+                    Some(limit) => tasks.idle_for(limit).await,
+                    None => pending().await,
+                }
+            };
+            let close = (drain.map(|_| ()), idle).race();
             tasks
-                .run(until_drained(conn, drain, |conn| conn.graceful_shutdown()))
+                .run(until_drained(conn, close, |conn| conn.graceful_shutdown()))
                 .await
         }
     };
@@ -413,15 +422,15 @@ async fn connect(
     (connect, timed_out).race().await
 }
 
-/// Runs `conn` until it closes. Once the worker drains, `graceful_shutdown` asks it to finish the
+/// Runs `conn` until it closes. Once `drain` resolves, `graceful_shutdown` asks it to finish the
 /// requests in flight and then close.
 async fn until_drained<C: Future>(
     conn: C,
-    drain: impl Future + Unpin,
+    drain: impl Future,
     graceful_shutdown: impl FnOnce(Pin<&mut C>),
 ) -> C::Output {
     let mut conn = pin!(conn);
-    match select(conn.as_mut(), drain).await {
+    match select(conn.as_mut(), pin!(drain)).await {
         Either::Left((result, _)) => result,
         Either::Right(_) => {
             graceful_shutdown(conn.as_mut());
