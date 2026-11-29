@@ -10,12 +10,11 @@ use bytes::Bytes;
 use http::{HeaderMap, HeaderValue, Method, Uri, Version};
 use http_body::Body as _;
 use http_body_util::BodyExt;
-use hyper::body::Incoming as IncomingBody;
 use serde_core::de::DeserializeOwned;
 
 use crate::{
     body::Body,
-    error::{BodyError, BytesError, FormError, JsonError, PathError, QueryError},
+    error::{BodyError, BoxError, BytesError, FormError, JsonError, PathError, QueryError},
     middleware::body_limit::{BodyLimit, DEFAULT_BODY_LIMIT},
     router::url::UrlParams,
     types::{Form, Json, Path, Query, has_content_type},
@@ -260,8 +259,14 @@ impl Request {
     }
 }
 
-impl From<http::Request<IncomingBody>> for Request {
-    fn from(http_req: http::Request<IncomingBody>) -> Self {
+/// Turns an `http` request with any body into monet's, such as hyper's request, or one that a test
+/// builds with `http::Request::builder()`. It has no peer address and didn't come over TLS.
+impl<B> From<http::Request<B>> for Request
+where
+    B: http_body::Body<Data = Bytes> + 'static,
+    B::Error: Into<BoxError>,
+{
+    fn from(http_req: http::Request<B>) -> Self {
         let (parts, body) = http_req.into_parts();
 
         Self {
