@@ -275,10 +275,7 @@ pub fn run<R>(
                 }
             };
 
-            match (stop_fut, connections_fut, bg_jobs_fut, accept_fut)
-                .race()
-                .await
-            {
+            match next_event(stop_fut, connections_fut, bg_jobs_fut, accept_fut).await {
                 Event::NewConnection(stream) => {
                     let conn = serve(stream, &router, &states, drain.clone(), header_read_timeout);
                     connections.insert(AssertUnwindSafe(conn).catch_unwind());
@@ -319,6 +316,19 @@ pub fn run<R>(
     };
 
     runtime::block_on(app);
+}
+
+/// Waits for the next event of the worker loop. When several are ready at once, the earlier ones
+/// win: a stop, so that a forced stop never waits; then the open connections and the jobs; and new
+/// connections last, so that a burst of them can't hold up the work in progress. Each loop starts
+/// a new race, which polls its futures in order, so the order of the arguments is the priority.
+async fn next_event(
+    stop: impl Future<Output = Event>,
+    connections: impl Future<Output = Event>,
+    jobs: impl Future<Output = Event>,
+    accept: impl Future<Output = Event>,
+) -> Event {
+    (stop, connections, jobs, accept).race().await
 }
 
 type Drain = Shared<oneshot::Receiver<()>>;
@@ -444,6 +454,48 @@ mod tests {
     use futures::future::poll_fn;
 
     use super::*;
+
+    /// The events that are ready, in the order that the worker loop passes them.
+    fn first_of(stop: bool, connections: bool, jobs: bool, accept: bool) -> Event {
+        let event =
+            |ready: bool, event: Event| async move { if ready { event } else { pending().await } };
+        let next = next_event(
+            event(stop, Event::Forced),
+            event(connections, Event::ConnectionClosed),
+            event(jobs, Event::BackgroundJobCompleted),
+            event(accept, Event::AcceptorStopped),
+        );
+        crate::runtime::block_on(next)
+    }
+
+    #[test]
+    fn a_stop_wins_over_everything_else() {
+        assert!(matches!(first_of(true, true, true, true), Event::Forced));
+    }
+
+    #[test]
+    fn open_connections_go_before_jobs_and_new_connections() {
+        assert!(matches!(
+            first_of(false, true, true, true),
+            Event::ConnectionClosed
+        ));
+    }
+
+    #[test]
+    fn jobs_go_before_new_connections() {
+        assert!(matches!(
+            first_of(false, false, true, true),
+            Event::BackgroundJobCompleted
+        ));
+    }
+
+    #[test]
+    fn new_connections_go_when_nothing_else_is_ready() {
+        assert!(matches!(
+            first_of(false, false, false, true),
+            Event::AcceptorStopped
+        ));
+    }
 
     struct Counter(Cell<u32>);
     struct Label(&'static str);
