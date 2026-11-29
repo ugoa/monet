@@ -7,18 +7,27 @@
 //!
 //! Each request in flight is a task, so the tasks also tell when a connection is idle, which
 //! [`Tasks::idle_for`] waits for.
+//!
+//! A plain connection speaks HTTP/2 without TLS (h2c) if it opens with HTTP/2's preface, which a
+//! client sends when it knows that the server speaks HTTP/2. [`sniff`] reads the start of the
+//! connection to tell, and [`Rewind`] hands the bytes that it read back to hyper.
 
 use std::{
     cell::RefCell,
     future::{Future, poll_fn},
+    io,
     pin::{Pin, pin},
     rc::Rc,
-    task::{Poll, Waker},
+    task::{Context, Poll, Waker, ready},
     time::{Duration, Instant},
 };
 
+use bytes::Bytes;
+
 use futures::stream::StreamExt;
 use futures_concurrency::future::FutureGroup;
+
+use crate::runtime::Protocol;
 
 type Task<'a> = Pin<Box<dyn Future<Output = ()> + 'a>>;
 
@@ -115,6 +124,102 @@ impl<'a> Tasks<'a> {
             };
             crate::runtime::sleep(wait).await;
         }
+    }
+}
+
+/// The bytes that open an HTTP/2 connection, before its first frame.
+const PREFACE: &[u8] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
+
+/// Reads the start of a plain connection until it is clear whether it opens with HTTP/2's
+/// preface, and returns the connection with those bytes put back, and its version. A client that
+/// closes the connection early gets HTTP/1.1, which sees the end of the connection too.
+pub(crate) async fn sniff<T>(mut io: T) -> io::Result<(Rewind<T>, Protocol)>
+where
+    T: hyper::rt::Read + Unpin,
+{
+    let mut read = [0; PREFACE.len()];
+    let mut len = 0;
+    let protocol = loop {
+        let n = poll_fn(|cx| {
+            let mut buf = hyper::rt::ReadBuf::new(&mut read[len..]);
+            ready!(Pin::new(&mut io).poll_read(cx, buf.unfilled()))?;
+            Poll::Ready(Ok::<_, io::Error>(buf.filled().len()))
+        })
+        .await?;
+        len += n;
+        if n == 0 || read[..len] != PREFACE[..len] {
+            break Protocol::Http1;
+        }
+        if len == PREFACE.len() {
+            break Protocol::Http2;
+        }
+    };
+    let io = Rewind {
+        read: Bytes::copy_from_slice(&read[..len]),
+        inner: io,
+    };
+    Ok((io, protocol))
+}
+
+/// A connection whose first bytes have been read already. It returns them again before the rest.
+pub(crate) struct Rewind<T> {
+    read: Bytes,
+    inner: T,
+}
+
+impl<T> Rewind<T> {
+    /// A connection that nothing has been read from.
+    pub(crate) fn new(inner: T) -> Self {
+        Self {
+            read: Bytes::new(),
+            inner,
+        }
+    }
+}
+
+impl<T: hyper::rt::Read + Unpin> hyper::rt::Read for Rewind<T> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        mut buf: hyper::rt::ReadBufCursor<'_>,
+    ) -> Poll<io::Result<()>> {
+        if self.read.is_empty() {
+            return Pin::new(&mut self.inner).poll_read(cx, buf);
+        }
+        let n = self.read.len().min(buf.remaining());
+        buf.put_slice(&self.read[..n]);
+        self.read = self.read.slice(n..);
+        Poll::Ready(Ok(()))
+    }
+}
+
+impl<T: hyper::rt::Write + Unpin> hyper::rt::Write for Rewind<T> {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.inner).poll_write(cx, buf)
+    }
+
+    fn poll_write_vectored(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bufs: &[io::IoSlice<'_>],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.inner).poll_write_vectored(cx, bufs)
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        self.inner.is_write_vectored()
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.inner).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.inner).poll_shutdown(cx)
     }
 }
 

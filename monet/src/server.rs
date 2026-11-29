@@ -201,6 +201,11 @@ where
     /// [`bind_unix`](Self::bind_unix). Bind `127.0.0.1` and `::1` separately, for example, to accept
     /// clients on both IPv4 and IPv6. The server fails to start if any of them can't be bound.
     ///
+    /// With the `http2` feature, a client that opens the connection with HTTP/2's preface gets
+    /// HTTP/2 without TLS (h2c), and any other gets HTTP/1.1. Clients that know that the server
+    /// speaks HTTP/2 do that, such as gRPC clients and proxies that are set up for it; browsers
+    /// use HTTP/2 only over TLS, through `bind_tls`.
+    ///
     /// # Panics
     ///
     /// Panics if `addr` can't be resolved.
@@ -260,7 +265,8 @@ where
     /// Each call adds a socket, and the server serves all of them, together with the addresses of
     /// [`bind`](Self::bind). A socket file that a stopped server left behind is replaced. The
     /// server fails to start if another server is listening on `path`, or if `path` is a file
-    /// that isn't a socket. It removes the socket file when it stops.
+    /// that isn't a socket. It removes the socket file when it stops. With the `http2` feature, it
+    /// serves HTTP/2 to clients that open with its preface, as [`bind`](Self::bind) does.
     #[cfg(unix)]
     pub fn bind_unix(mut self, path: impl Into<PathBuf>) -> Server<F, Bound, M, B> {
         self.listen.push(Listen::Unix(path.into()));

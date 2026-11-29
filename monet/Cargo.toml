@@ -18,7 +18,8 @@ ws = ["dep:async-tungstenite"]
 cookie = ["dep:cookie"]
 multipart = ["dep:multer", "dep:send_wrapper", "send_wrapper/futures"]
 compression = ["dep:flate2", "dep:brotli", "dep:zstd"]
-tls = ["dep:rustls", "dep:tokio-rustls", "hyper/http2", "compio?/rustls"]
+http2 = ["hyper/http2"]
+tls = ["http2", "dep:rustls", "dep:tokio-rustls", "compio?/rustls"]
 
 [dependencies]
 pin-project-lite = "0.2.18"
