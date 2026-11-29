@@ -408,3 +408,20 @@ fn an_http2_body_larger_than_the_flow_control_window_goes_through_both_ways() {
     });
     stop(&shutdown, &stopped);
 }
+
+#[test]
+fn a_stop_doesnt_wait_for_a_handshake_that_hasnt_finished() {
+    // The handshake may take the default 30 seconds, and the stop must not wait for it.
+    let (shutdown, stopped) =
+        serve(|server| server.bind_tls(("127.0.0.1", 39689), server_config()));
+    let _silent = connect(39689);
+    // Let the worker take the connection and start the handshake.
+    thread::sleep(Duration::from_millis(100));
+    let start = Instant::now();
+    stop(&shutdown, &stopped);
+    assert!(
+        start.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        start.elapsed()
+    );
+}

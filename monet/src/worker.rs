@@ -336,7 +336,8 @@ async fn next_event(
 type Drain = Shared<oneshot::Receiver<()>>;
 
 /// Serves an accepted connection until it closes. Once the worker drains, the connection finishes
-/// the requests in flight and then closes.
+/// the requests in flight and then closes, and one whose TLS handshake hasn't finished closes
+/// at once.
 async fn serve(
     stream: acceptor::Stream,
     router: &Router,
@@ -345,12 +346,14 @@ async fn serve(
     header_read_timeout: Option<Duration>,
 ) -> hyper::Result<()> {
     let peer_addr = stream.peer_addr();
-    let (io, protocol) = match connect(stream, header_read_timeout).await {
-        Ok(io) => io,
-        Err(e) => {
+    let connect = connect(stream, header_read_timeout).map(Some);
+    let (io, protocol) = match (connect, drain.clone().map(|_| None)).race().await {
+        Some(Ok(io)) => io,
+        Some(Err(e)) => {
             debug!("cannot set up a connection from {peer_addr:?}: {e}");
             return Ok(());
         }
+        None => return Ok(()),
     };
     #[cfg(feature = "ws")]
     let websocket = crate::websocket::Slot::new(states);
