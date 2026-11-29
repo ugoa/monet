@@ -434,6 +434,36 @@ async fn echo(req: Request) -> Result<Response> {
   `monet::stream::StreamExt`, gives a reader and a writer.
   Pings are answered automatically.
 
+### Testing
+
+`monet::test::TestClient` sends requests straight to a router, with no port and no client. It takes
+the app as a server's initializer returns it, and gives handlers the same states that a worker
+would, including the `Worker` and the `ShutdownHandle`:
+
+```rust
+use monet::{Request, Router, States, get, test::TestClient};
+
+struct Greeting(&'static str);
+
+#[test]
+fn the_home_page_greets() {
+    let router = Router::new().at("/", get(async |_: Request, greeting: &Greeting| greeting.0));
+    let client = TestClient::new((router, States::new().add(Greeting("hello"))));
+    monet::block_on(async {
+        let response = client.get("/").await;
+        assert_eq!(response.status(), 200);
+        assert_eq!(monet::test::text(response).await, "hello");
+    });
+}
+```
+
+- **`client.send(req)` takes any request**, such as one built with
+  `http::Request::post("/users").body(json)`. `client.get(uri)` is a shortcut for a plain `GET`.
+- **Background jobs wait for `client.run_jobs()`**, which runs them, and the jobs that they spawn,
+  until none is left. `client.states()` shows what they changed.
+- **`TestClient::new` checks the app's states as a server does at start**, and panics if a route
+  needs one that the app lacks.
+
 ## Status
 
 monet is at an early stage, and its API is still changing. It does not yet support HTTP/3.

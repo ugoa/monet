@@ -23,6 +23,7 @@ pub mod server;
 mod shutdown;
 pub mod sse;
 pub mod state;
+pub mod test;
 pub mod types;
 #[cfg(feature = "ws")]
 pub mod websocket;
