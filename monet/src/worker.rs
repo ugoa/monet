@@ -252,7 +252,9 @@ pub fn run<R>(
 
             let connections_fut = async {
                 if !connections.is_empty() {
-                    connections.next().await;
+                    if let Some(closed) = connections.next().await {
+                        report_closed(closed);
+                    }
                     Event::ConnectionClosed
                 } else {
                     pending().await
@@ -431,13 +433,31 @@ fn handler_panicked(
     uri: &http::Uri,
     panic: Box<dyn std::any::Any + Send>,
 ) -> Response {
-    let message = panic
+    error!(%method, %uri, "a handler panicked: {}", panic_message(&*panic));
+    http::StatusCode::INTERNAL_SERVER_ERROR.into_response()
+}
+
+/// Logs how a connection ended, unless it ended normally. A panic here happened outside a handler,
+/// which catches its own: most likely in a response body, which hyper reads after the handler
+/// has returned. An error, such as a client that went away mid-response, is common enough to log
+/// only at the debug level.
+fn report_closed(closed: std::thread::Result<hyper::Result<()>>) {
+    match closed {
+        Ok(Ok(())) => (),
+        Ok(Err(e)) => debug!("a connection ended with an error: {e}"),
+        Err(panic) => error!(
+            "a connection panicked, outside a handler: {}",
+            panic_message(&*panic)
+        ),
+    }
+}
+
+fn panic_message(panic: &(dyn std::any::Any + Send)) -> &str {
+    panic
         .downcast_ref::<&str>()
         .copied()
         .or_else(|| panic.downcast_ref::<String>().map(String::as_str))
-        .unwrap_or("a panic without a message");
-    error!(%method, %uri, "a handler panicked: {message}");
-    http::StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        .unwrap_or("a panic without a message")
 }
 
 #[cfg(test)]
