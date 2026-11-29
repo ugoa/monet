@@ -14,7 +14,7 @@ use std::{
 
 use futures::{
     channel::oneshot,
-    future::{Either, pending, poll_fn, select},
+    future::{Either, Shared, pending, poll_fn, select},
     stream::StreamExt,
 };
 use futures_concurrency::future::{FutureGroup, Race};
@@ -23,7 +23,7 @@ use hyper::{server::conn::http1, service::service_fn};
 use tracing::{debug, error, info, warn};
 
 use crate::{
-    IntoResponse, Response, acceptor,
+    IntoResponse, Response, Router, acceptor,
     router::report_missing,
     runtime,
     server::IntoApp,
@@ -170,7 +170,7 @@ where
 enum Event {
     NewConnection(acceptor::Stream),
     AcceptorStopped,
-    RequestProcessed,
+    ConnectionClosed,
     BackgroundJobCompleted,
     Forced,
     DeadlinePassed,
@@ -223,7 +223,7 @@ pub fn run<R>(
         queue.set_states(&states);
 
         let mut jobs: FutureGroup<JobFut<'_>> = FutureGroup::new();
-        let mut inflight_requests = FutureGroup::new();
+        let mut connections = FutureGroup::new();
 
         let (drain_tx, drain_rx) = oneshot::channel::<()>();
         let mut drain_tx = Some(drain_tx);
@@ -236,7 +236,7 @@ pub fn run<R>(
 
         loop {
             let draining = deadline.is_some();
-            if draining && inflight_requests.is_empty() && jobs.is_empty() && queue.is_empty() {
+            if draining && connections.is_empty() && jobs.is_empty() && queue.is_empty() {
                 break;
             }
 
@@ -250,10 +250,10 @@ pub fn run<R>(
                 }
             };
 
-            let requests_fut = async {
-                if !inflight_requests.is_empty() {
-                    inflight_requests.next().await;
-                    Event::RequestProcessed
+            let connections_fut = async {
+                if !connections.is_empty() {
+                    connections.next().await;
+                    Event::ConnectionClosed
                 } else {
                     pending().await
                 }
@@ -275,68 +275,18 @@ pub fn run<R>(
                 }
             };
 
-            match (stop_fut, requests_fut, bg_jobs_fut, accept_fut)
+            match (stop_fut, connections_fut, bg_jobs_fut, accept_fut)
                 .race()
                 .await
             {
                 Event::NewConnection(stream) => {
-                    let peer_addr = stream.peer_addr();
-                    let drain = drain.clone();
-                    let (router, states) = (&router, &states);
-                    let service = async move {
-                        let (io, protocol) = match connect(stream, header_read_timeout).await {
-                            Ok(io) => io,
-                            Err(e) => {
-                                debug!("cannot set up a connection from {peer_addr:?}: {e}");
-                                return Ok(());
-                            }
-                        };
-                        #[cfg(feature = "ws")]
-                        let websocket = crate::websocket::Slot::new(states);
-                        let service = service_fn(async |req: hyper::Request<_>| {
-                            let (method, uri) = (req.method().clone(), req.uri().clone());
-                            #[cfg(feature = "ws")]
-                            let mut req = websocket.attach(req);
-                            #[cfg(not(feature = "ws"))]
-                            let mut req = crate::Request::from(req);
-                            req.parts.peer_addr = peer_addr;
-                            let response = AssertUnwindSafe(router.dispatch(states, req))
-                                .catch_unwind()
-                                .await
-                                .unwrap_or_else(|panic| handler_panicked(&method, &uri, panic));
-                            Ok::<_, Infallible>(response)
-                        });
-                        let result = match protocol {
-                            runtime::Protocol::Http1 => {
-                                let conn = http1::Builder::new()
-                                    .timer(runtime::timer())
-                                    .header_read_timeout(header_read_timeout)
-                                    .keep_alive(true)
-                                    .serve_connection(io, service)
-                                    .with_upgrades();
-                                until_drained(conn, drain, |conn| conn.graceful_shutdown()).await
-                            }
-                            #[cfg(feature = "tls")]
-                            runtime::Protocol::Http2 => {
-                                let tasks = crate::http2::Tasks::default();
-                                let conn = hyper::server::conn::http2::Builder::new(tasks.clone())
-                                    .timer(runtime::timer())
-                                    .serve_connection(io, service);
-                                let conn =
-                                    until_drained(conn, drain, |conn| conn.graceful_shutdown());
-                                tasks.run(conn).await
-                            }
-                        };
-                        #[cfg(feature = "ws")]
-                        websocket.run(states).await;
-                        result
-                    };
-                    inflight_requests.insert(AssertUnwindSafe(service).catch_unwind());
+                    let conn = serve(stream, &router, &states, drain.clone(), header_read_timeout);
+                    connections.insert(AssertUnwindSafe(conn).catch_unwind());
                 }
                 Event::AcceptorStopped => {
                     info!(
                         "Draining {} connection(s) and {} job(s)",
-                        inflight_requests.len(),
+                        connections.len(),
                         jobs.len()
                     );
                     if let Some(drain_tx) = drain_tx.take() {
@@ -344,13 +294,13 @@ pub fn run<R>(
                     }
                     deadline = Some(Box::pin(runtime::sleep(shutdown.timeout)));
                 }
-                Event::RequestProcessed => (),
+                Event::ConnectionClosed => (),
                 Event::BackgroundJobCompleted => (),
                 Event::Forced => {
-                    if !inflight_requests.is_empty() || !jobs.is_empty() {
+                    if !connections.is_empty() || !jobs.is_empty() {
                         warn!(
                             "Stopping now: dropping {} connection(s) and {} job(s)",
-                            inflight_requests.len(),
+                            connections.len(),
                             jobs.len()
                         );
                     }
@@ -359,7 +309,7 @@ pub fn run<R>(
                 Event::DeadlinePassed => {
                     warn!(
                         "The shutdown timeout has passed: dropping {} connection(s) and {} job(s)",
-                        inflight_requests.len(),
+                        connections.len(),
                         jobs.len()
                     );
                     break;
@@ -369,6 +319,66 @@ pub fn run<R>(
     };
 
     runtime::block_on(app);
+}
+
+type Drain = Shared<oneshot::Receiver<()>>;
+
+/// Serves an accepted connection until it closes. Once the worker drains, the connection finishes
+/// the requests in flight and then closes.
+async fn serve(
+    stream: acceptor::Stream,
+    router: &Router,
+    states: &States,
+    drain: Drain,
+    header_read_timeout: Option<Duration>,
+) -> hyper::Result<()> {
+    let peer_addr = stream.peer_addr();
+    let (io, protocol) = match connect(stream, header_read_timeout).await {
+        Ok(io) => io,
+        Err(e) => {
+            debug!("cannot set up a connection from {peer_addr:?}: {e}");
+            return Ok(());
+        }
+    };
+    #[cfg(feature = "ws")]
+    let websocket = crate::websocket::Slot::new(states);
+    let service = service_fn(async |req: hyper::Request<_>| {
+        let (method, uri) = (req.method().clone(), req.uri().clone());
+        #[cfg(feature = "ws")]
+        let mut req = websocket.attach(req);
+        #[cfg(not(feature = "ws"))]
+        let mut req = crate::Request::from(req);
+        req.parts.peer_addr = peer_addr;
+        let response = AssertUnwindSafe(router.dispatch(states, req))
+            .catch_unwind()
+            .await
+            .unwrap_or_else(|panic| handler_panicked(&method, &uri, panic));
+        Ok::<_, Infallible>(response)
+    });
+    let result = match protocol {
+        runtime::Protocol::Http1 => {
+            let conn = http1::Builder::new()
+                .timer(runtime::timer())
+                .header_read_timeout(header_read_timeout)
+                .keep_alive(true)
+                .serve_connection(io, service)
+                .with_upgrades();
+            until_drained(conn, drain, |conn| conn.graceful_shutdown()).await
+        }
+        #[cfg(feature = "tls")]
+        runtime::Protocol::Http2 => {
+            let tasks = crate::http2::Tasks::default();
+            let conn = hyper::server::conn::http2::Builder::new(tasks.clone())
+                .timer(runtime::timer())
+                .serve_connection(io, service);
+            tasks
+                .run(until_drained(conn, drain, |conn| conn.graceful_shutdown()))
+                .await
+        }
+    };
+    #[cfg(feature = "ws")]
+    websocket.run(states).await;
+    result
 }
 
 /// Moves an accepted stream onto the runtime. A TLS handshake that takes longer than the time
