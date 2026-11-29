@@ -50,7 +50,7 @@ use std::{
 use async_tungstenite::{
     WebSocketStream,
     tungstenite::{
-        error::CapacityError,
+        error::{CapacityError, ProtocolError},
         handshake::derive_accept_key,
         protocol::{Role, WebSocketConfig},
     },
@@ -401,6 +401,13 @@ impl WebSocket {
     /// automatically, and still returned. When the client starts the closing handshake, the reply
     /// is sent and the connection is closed before its `Close` message is returned, so the
     /// callback may return right away.
+    ///
+    /// A message that the client got wrong ends the socket: the client gets a `Close` that says
+    /// why, the connection is closed, and then this returns the error, and then `None`. The code is
+    /// [`CloseCode::Size`] (1009) for a message over
+    /// [`max_message_size`](WebSocketUpgrade::max_message_size), [`CloseCode::Invalid`] (1007) for
+    /// text that isn't UTF-8, and [`CloseCode::Protocol`] (1002) for a frame that breaks the
+    /// protocol.
     pub async fn recv(&mut self) -> Option<Result<Message, Error>> {
         self.next().await
     }
@@ -447,16 +454,16 @@ impl Stream for WebSocket {
             }
             match next {
                 Some(Ok(msg @ Message::Close(_))) => self.ending = Some(Ok(msg)),
-                // The stream ends after an error, so the socket can't go on. Tell the client why
-                // before closing the connection, without waiting for its reply.
-                Some(Err(err @ Error::Capacity(CapacityError::MessageTooLong { .. }))) => {
-                    let frame = CloseFrame {
-                        code: CloseCode::Size,
-                        reason: "message too big".into(),
-                    };
-                    let _ = self.inner.start_send_unpin(Message::Close(Some(frame)));
-                    self.ending = Some(Err(err));
-                }
+                // The stream ends after an error, so the socket can't go on. If the client caused
+                // it, tell the client why before closing the connection, without waiting for its
+                // reply.
+                Some(Err(err)) => match closing_frame(&err) {
+                    Some(frame) => {
+                        let _ = self.inner.start_send_unpin(Message::Close(Some(frame)));
+                        self.ending = Some(Err(err));
+                    }
+                    None => return Poll::Ready(Some(Err(err))),
+                },
                 None => {
                     let _ = ready!(Pin::new(self.inner.get_mut()).poll_close(cx));
                     return Poll::Ready(None);
@@ -471,6 +478,25 @@ impl Stream for WebSocket {
         let _ = ready!(Pin::new(self.inner.get_mut()).poll_close(cx));
         Poll::Ready(self.ending.take())
     }
+}
+
+/// The `Close` that tells the client what was wrong with what it sent, for a read error that the
+/// client caused.
+fn closing_frame(err: &Error) -> Option<CloseFrame> {
+    let (code, reason) = match err {
+        Error::Capacity(CapacityError::MessageTooLong { .. }) => {
+            (CloseCode::Size, "message too big")
+        }
+        Error::Utf8(_) => (CloseCode::Invalid, "text that isn't UTF-8"),
+        // The client dropped the connection, so there is no one to tell.
+        Error::Protocol(ProtocolError::ResetWithoutClosingHandshake) => return None,
+        Error::Protocol(_) => (CloseCode::Protocol, "protocol error"),
+        _ => return None,
+    };
+    Some(CloseFrame {
+        code,
+        reason: reason.into(),
+    })
 }
 
 impl WebSocket {
