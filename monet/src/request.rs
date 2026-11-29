@@ -43,6 +43,11 @@ pub struct Parts {
     /// proxy's address; the client's own is usually in a header that the proxy sets, such as
     /// `X-Forwarded-For`.
     pub peer_addr: Option<SocketAddr>,
+
+    /// Whether the request came over TLS, on a listener of `Server::bind_tls`. Behind a reverse
+    /// proxy that ends TLS itself, this is `false`, and the proxy usually says how the client
+    /// connected in a header that it sets, such as `X-Forwarded-Proto`.
+    pub tls: bool,
 }
 
 pub struct Request {
@@ -116,6 +121,12 @@ impl Request {
     #[inline]
     pub fn peer_addr(&self) -> Option<SocketAddr> {
         self.parts.peer_addr
+    }
+
+    /// Whether the request came over TLS. See [`Parts::tls`].
+    #[inline]
+    pub fn is_tls(&self) -> bool {
+        self.parts.tls
     }
 
     pub fn path<T>(&self) -> Result<Path<T>, PathError>
@@ -263,6 +274,7 @@ impl From<http::Request<IncomingBody>> for Request {
                 extensions: Extensions::new(),
                 hyper_extensions: parts.extensions,
                 peer_addr: None,
+                tls: false,
             },
         }
     }

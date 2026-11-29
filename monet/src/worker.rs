@@ -357,7 +357,7 @@ async fn serve(
         header_read_timeout,
         ..
     } = config;
-    let peer_addr = stream.peer_addr();
+    let (peer_addr, tls) = (stream.peer_addr(), stream.is_tls());
     let connect = connect(stream, header_read_timeout).map(Some);
     let (io, protocol) = match (connect, drain.clone().map(|_| None)).race().await {
         Some(Ok(io)) => io,
@@ -376,6 +376,7 @@ async fn serve(
         #[cfg(not(feature = "ws"))]
         let mut req = crate::Request::from(req);
         req.parts.peer_addr = peer_addr;
+        req.parts.tls = tls;
         let response = AssertUnwindSafe(router.dispatch(states, req))
             .catch_unwind()
             .await

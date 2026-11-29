@@ -169,6 +169,7 @@ mod states {
                 extensions: Extensions::default(),
                 hyper_extensions: Default::default(),
                 peer_addr: None,
+                tls: false,
             },
         }
     }
@@ -560,6 +561,7 @@ mod path_errors {
                 extensions: Extensions::default(),
                 hyper_extensions: Default::default(),
                 peer_addr: None,
+                tls: false,
             },
         }
     }
@@ -634,6 +636,7 @@ mod fallbacks {
                 extensions: Extensions::default(),
                 hyper_extensions: Default::default(),
                 peer_addr: None,
+                tls: false,
             },
         }
     }
@@ -962,6 +965,7 @@ mod rejections {
                 extensions: Extensions::default(),
                 hyper_extensions: Default::default(),
                 peer_addr: None,
+                tls: false,
             },
         }
     }

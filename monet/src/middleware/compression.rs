@@ -454,6 +454,7 @@ mod tests {
                 extensions: Extensions::default(),
                 hyper_extensions: Default::default(),
                 peer_addr: None,
+                tls: false,
             },
             Body::empty(),
         );
