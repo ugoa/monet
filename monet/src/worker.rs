@@ -380,7 +380,7 @@ async fn serve(
                 .with_upgrades();
             until_drained(conn, drain, |conn| conn.graceful_shutdown()).await
         }
-        #[cfg(feature = "tls")]
+        #[cfg(feature = "http2")]
         runtime::Protocol::Http2 => {
             let tasks = crate::http2::Tasks::default();
             let conn = hyper::server::conn::http2::Builder::new(tasks.clone())
@@ -405,13 +405,32 @@ async fn serve(
     result
 }
 
-/// Moves an accepted stream onto the runtime. A TLS handshake that takes longer than the time
-/// that a client has for a request's headers fails.
+/// A connection, ready for hyper. With HTTP/2 on, a plain connection gives back the bytes that
+/// were read to tell HTTP/1.1 from HTTP/2.
+#[cfg(feature = "http2")]
+type Io = crate::http2::Rewind<runtime::Connection>;
+#[cfg(not(feature = "http2"))]
+type Io = runtime::Connection;
+
+/// Moves an accepted stream onto the runtime, and finds the HTTP version that it speaks: from the
+/// TLS handshake, or with HTTP/2 on, from how a plain connection starts. Either must finish
+/// within the time that a client has for a request's headers.
 async fn connect(
     stream: acceptor::Stream,
     timeout: Option<Duration>,
-) -> std::io::Result<(runtime::Connection, runtime::Protocol)> {
-    let connect = runtime::connection(stream);
+) -> std::io::Result<(Io, runtime::Protocol)> {
+    let connect = async {
+        #[cfg(feature = "http2")]
+        let plain = !stream.is_tls();
+        let (io, protocol) = runtime::connection(stream).await?;
+        #[cfg(feature = "http2")]
+        if plain {
+            return crate::http2::sniff(io).await;
+        }
+        #[cfg(feature = "http2")]
+        let io = crate::http2::Rewind::new(io);
+        Ok((io, protocol))
+    };
     let Some(timeout) = timeout else {
         return connect.await;
     };

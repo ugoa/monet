@@ -24,8 +24,9 @@ pub(crate) use imp::{Connection, connection, fs, sleep, timer};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Protocol {
     Http1,
-    /// Only a TLS connection whose client picked `h2` during the handshake speaks HTTP/2.
-    #[cfg(feature = "tls")]
+    /// A TLS connection whose client picked `h2` during the handshake, or a plain one that opened
+    /// with HTTP/2's preface.
+    #[cfg(feature = "http2")]
     Http2,
 }
 

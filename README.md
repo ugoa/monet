@@ -139,6 +139,10 @@ TLS handshake: browsers and curl get HTTP/2, which sends many requests side by s
 connection, and other clients get HTTP/1.1. A handshake must finish within the header-read time
 limit below. The `tls` example loads a certificate from PEM files, or makes a self-signed one.
 
+The `http2` feature, which `tls` turns on, also serves HTTP/2 without TLS (h2c) on `.bind(..)` and
+`.bind_unix(..)`, to clients that open the connection with HTTP/2's preface, such as gRPC clients
+and proxies that are set up for it. Every other client gets HTTP/1.1 on the same port.
+
 Each `.bind(..)`, `.bind_unix(..)` and `.bind_tls(..)` adds a listener, and one server serves them
 all, for example `.bind("127.0.0.1:9527").bind("[::1]:9527")` for IPv4 and IPv6, a TCP port next to
 a Unix socket, or HTTPS on one port and plain HTTP on another. An address that resolves to several,
@@ -424,8 +428,7 @@ async fn echo(req: Request) -> Result<Response> {
 
 ## Status
 
-monet is at an early stage, and its API is still changing. It serves HTTP/2 only over TLS, not over
-plain TCP, and it does not yet support HTTP/3.
+monet is at an early stage, and its API is still changing. It does not yet support HTTP/3.
 
 ## License
 

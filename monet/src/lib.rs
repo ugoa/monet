@@ -7,7 +7,7 @@ pub mod body;
 mod cookies;
 pub mod error;
 pub mod handler;
-#[cfg(feature = "tls")]
+#[cfg(feature = "http2")]
 mod http2;
 pub mod logging;
 pub mod middleware;
