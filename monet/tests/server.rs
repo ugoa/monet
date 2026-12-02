@@ -916,3 +916,46 @@ mod unix_socket {
         stop(&shutdown, &stopped);
     }
 }
+
+/// `render!` finds the `View` in the states of the worker that runs the handler.
+#[cfg(feature = "view")]
+mod view {
+    use std::{fs, thread};
+
+    use monet::{
+        Request, Router, Server, States, View, get, render, response::Result, types::Html,
+    };
+
+    use super::accepting::{connect, get_and_close};
+
+    async fn hello(_req: Request) -> Result<Html<String>> {
+        let worker = format!("{:?}", thread::current().id());
+        Ok(render!("hello.html", worker)?)
+    }
+
+    #[test]
+    fn every_worker_renders_with_the_view_in_its_states() {
+        let dir = std::env::temp_dir().join(format!("monet-view-server-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("hello.html"), "hello from {{ worker }}").unwrap();
+        let view = View::new(&dir);
+        fs::remove_dir_all(&dir).unwrap();
+
+        thread::spawn(move || {
+            Server::new(move || {
+                let router = Router::new().at("/", get(hello));
+                (router, States::new().add(view.clone()))
+            })
+            .bind(("127.0.0.1", 39643))
+            .workers(2)
+            .disable_signals()
+            .run()
+        });
+        // Connections go to the two workers in turn.
+        let first = get_and_close(connect(39643));
+        let second = get_and_close(connect(39643));
+        assert!(first.starts_with("hello from ThreadId"), "{first}");
+        assert!(second.starts_with("hello from ThreadId"), "{second}");
+        assert_ne!(first, second, "both requests went to the same worker");
+    }
+}

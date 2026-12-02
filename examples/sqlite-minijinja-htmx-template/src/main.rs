@@ -83,8 +83,8 @@ fn valid_title(title: &str, error_target: String) -> Result<String, AppError> {
     })
 }
 
-/// What the list templates show. Both `index.html` and `todos.html` take it, so it's a struct
-/// that `View::render` passes as it is; each field becomes a variable, such as `{{ left }}`.
+/// What the list templates show. Both `index.html` and `todos.html` take it, and `..list` in
+/// `render!` makes each field a variable, such as `{{ left }}`.
 #[derive(Serialize)]
 struct TodoList {
     todos: Vec<Todo>,
@@ -98,67 +98,65 @@ async fn list(store: &Store) -> Result<TodoList, AppError> {
     Ok(TodoList { todos, left, done })
 }
 
-async fn render_list(store: &Store, view: &View) -> Result<Html<String>, AppError> {
-    Ok(view.render("todos.html", list(store).await?)?)
+async fn render_list(store: &Store) -> Result<Html, AppError> {
+    let list = list(store).await?;
+    Ok(render!("todos.html", ..list)?)
 }
 
-async fn index(_req: Request, store: &Store, view: &View) -> Result<Html<String>, AppError> {
-    Ok(view.render("index.html", list(store).await?)?)
+async fn index(_req: Request, store: &Store) -> Result<Html, AppError> {
+    let list = list(store).await?;
+    Ok(render!("index.html", ..list)?)
 }
 
-async fn add(req: Request, store: &Store, view: &View) -> Result<Html<String>, AppError> {
+async fn add(req: Request, store: &Store) -> Result<Html, AppError> {
     let Form(TitleForm { title }) = req.into_form().await?;
     let title = valid_title(&title, "#form-error".to_owned())?;
     store.add(title).await?;
-    render_list(store, view).await
+    render_list(store).await
 }
 
-async fn show(req: Request, store: &Store, view: &View) -> Result<Html<String>, AppError> {
+async fn show(req: Request, store: &Store) -> Result<Html, AppError> {
     let Path(TodoId { id }) = req.path()?;
     let todo = store.get(id).await?.ok_or(AppError::NotFound)?;
-    // A single variable, which `render!` names after itself: the template sees `{{ todo }}`.
-    Ok(render!(view, "item.html", todo)?)
+    // A variable alone keeps its name: the template sees `{{ todo }}`.
+    Ok(render!("item.html", todo)?)
 }
 
-async fn edit(req: Request, store: &Store, view: &View) -> Result<Html<String>, AppError> {
+async fn edit(req: Request, store: &Store) -> Result<Html, AppError> {
     let Path(TodoId { id }) = req.path()?;
     let todo = store.get(id).await?.ok_or(AppError::NotFound)?;
-    Ok(render!(view, "edit.html", todo)?)
+    Ok(render!("edit.html", todo)?)
 }
 
-async fn rename(req: Request, store: &Store, view: &View) -> Result<Html<String>, AppError> {
+async fn rename(req: Request, store: &Store) -> Result<Html, AppError> {
     let Path(TodoId { id }) = req.path()?;
     let Form(TitleForm { title }) = req.into_form().await?;
     let title = valid_title(&title, format!("#edit-error-{id}"))?;
     if !store.rename(id, title).await? {
         return Err(AppError::NotFound);
     }
-    render_list(store, view).await
+    render_list(store).await
 }
 
-async fn toggle(req: Request, store: &Store, view: &View) -> Result<Html<String>, AppError> {
+async fn toggle(req: Request, store: &Store) -> Result<Html, AppError> {
     let Path(TodoId { id }) = req.path()?;
     if !store.toggle(id).await? {
         return Err(AppError::NotFound);
     }
-    render_list(store, view).await
+    render_list(store).await
 }
 
-async fn remove(req: Request, store: &Store, view: &View) -> Result<Html<String>, AppError> {
+async fn remove(req: Request, store: &Store) -> Result<Html, AppError> {
     let Path(TodoId { id }) = req.path()?;
     if !store.delete(id).await? {
         return Err(AppError::NotFound);
     }
-    render_list(store, view).await
+    render_list(store).await
 }
 
-async fn clear_completed(
-    _req: Request,
-    store: &Store,
-    view: &View,
-) -> Result<Html<String>, AppError> {
+async fn clear_completed(_req: Request, store: &Store) -> Result<Html, AppError> {
     store.clear_completed().await?;
-    render_list(store, view).await
+    render_list(store).await
 }
 
 fn main() {

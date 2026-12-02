@@ -386,30 +386,32 @@ The `server-sent-events` example shows both.
 The `view` feature, which is on by default, renders HTML pages from Jinja templates, with minijinja
 underneath, so an app needs no template crate of its own. An app without pages can leave it out
 with `default-features = false, features = ["tokio-rt", "tracing"]`. `View::new(dir)` loads every
-template in a directory, and a handler borrows it as a state:
+template in a directory. Add it to the states in the app factory, and `render!` renders a page
+with it:
 
 ```rust
 use monet::{Request, View, render, response::Result, types::Html};
 
-async fn todos(_req: Request, view: &View, store: &Store) -> Result<Html<String>> {
+async fn todos(_req: Request, store: &Store) -> Result<Html> {
     let todos = store.list().await?;
-    Ok(render!(view, "todos.html", todos, title => "My todos")?)
+    Ok(render!("todos.html", todos, title => "My todos")?)
 }
 
 let view = View::new(concat!(env!("CARGO_MANIFEST_DIR"), "/templates"));
 Server::new(move || (router(), States::new().add(view.clone())))
 ```
 
-There are two ways to pass variables to a template:
+The template's name comes first in `render!`, and its variables follow:
 
-- **`render!(view, name, ..)` takes them one by one.** A name alone passes the variable of that
-  name, and `name => value` passes any value. With no variables, it's `render!(view, name)`.
-- **`view.render(name, value)` takes a struct** that derives `Serialize`, whose fields become the
-  template's variables. It suits data that already lives in a struct, or that several templates
-  share.
+- **A name alone**, such as `todos`, passes the variable of that name.
+- **`name => value`** passes any value under that name.
+- **`..value`** passes the fields of a struct as variables, which suits data that already lives in a
+  struct, or that several templates share. A named variable wins over a field of the same name, as
+  in Rust's struct update syntax.
+- **With no variables**, it's just `render!("about.html")`.
 
-Either way, a variable can be anything that implements `Serialize`, and the result is a
-`Result<Html<String>, RenderError>`.
+A variable can be anything that implements `Serialize`, and the result is a
+`Result<Html, RenderError>`.
 
 - **A broken template stops the server at startup.** `View::new` reads and checks every template
   in the directory, so a missing directory or a syntax error panics with the path and the line,
@@ -422,6 +424,10 @@ Either way, a variable can be anything that implements `Serialize`, and the resu
   `View::default()` loads `templates`.
 - **Load it once and share it.** Clones of a `View` share its templates, so build it before the
   server and add a clone to each worker's states.
+- **`render!` uses the `View` of the worker it runs on**, so it works in handlers, middleware and
+  background jobs, but not in `main` or an `on_ready` job. A handler doesn't list the `View` among
+  its parameters, so the startup check can't see that it needs one: a worker without a `View` fails
+  when it renders, with an error that says the `View` is missing.
 - **Values are HTML-escaped** in templates whose names end in `.html`, `.htm` or `.xml`. The `safe`
   filter marks a value that is already HTML.
 - **A template that fails to render is a `500`.** The `RenderError` names the template and the

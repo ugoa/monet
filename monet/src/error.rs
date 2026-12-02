@@ -254,16 +254,36 @@ impl MultipartError {
 #[cfg(feature = "multipart")]
 impl_rejection!(MultipartError);
 
-/// Why [`View::render`](crate::View::render) failed: there's no template of that name, or the
-/// template failed while rendering, for example by calling a filter on the wrong type of value.
+/// Why [`render!`](crate::render) failed: the worker has no [`View`](crate::View), there's no
+/// template of that name, or the template failed while rendering, for example by calling a filter
+/// on the wrong type of value.
 ///
 /// It's a mistake in the app rather than in the request, so its response is a `500`. The details,
 /// which name the template and the line, are logged rather than sent, because they can reveal the
 /// template's source.
 #[cfg(feature = "view")]
 #[derive(ThisError, Debug)]
-#[error("Failed to render a template: {0}")]
-pub struct RenderError(#[source] pub(crate) minijinja::Error);
+#[error(transparent)]
+pub struct RenderError(pub(crate) RenderErrorKind);
+
+#[cfg(feature = "view")]
+#[derive(ThisError, Debug)]
+pub(crate) enum RenderErrorKind {
+    #[error(
+        "There is no `View` on this thread. Add one to the states in the app factory; `render!` \
+         works in handlers, middleware and jobs, which run on a worker's thread"
+    )]
+    NoView,
+    #[error("Failed to render a template: {0}")]
+    Template(#[source] minijinja::Error),
+}
+
+#[cfg(feature = "view")]
+impl RenderError {
+    pub(crate) fn template(err: minijinja::Error) -> Self {
+        Self(RenderErrorKind::Template(err))
+    }
+}
 
 #[cfg(feature = "view")]
 impl IntoResponse for RenderError {
