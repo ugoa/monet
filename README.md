@@ -381,6 +381,46 @@ async fn clock(_req: Request) -> Sse {
 
 The `server-sent-events` example shows both.
 
+### HTML templates
+
+The `view` feature, which is on by default, renders HTML pages from Jinja templates, with minijinja
+underneath, so an app needs no template crate of its own. An app without pages can leave it out
+with `default-features = false, features = ["tokio-rt", "tracing"]`. `View::new(dir)` loads every
+template in a directory, and a handler borrows it as a state:
+
+```rust
+use monet::{View, Request, view::context, response::Result, types::Html};
+
+async fn todos(_req: Request, view: &View, store: &Store) -> Result<Html<String>> {
+    let todos = store.list().await?;
+    Ok(view.render("todos.html", context! { todos, title => "My todos" })?)
+}
+
+let view = View::new(concat!(env!("CARGO_MANIFEST_DIR"), "/templates"));
+Server::new(move || (router(), States::new().add(view.clone())))
+```
+
+- **A broken template stops the server at startup.** `View::new` reads and checks every template
+  in the directory, so a missing directory or a syntax error panics with the path and the line,
+  rather than failing the first request for that page. Files whose names start with `.` are
+  skipped.
+- **A template is named by its path in the directory**, such as `partials/nav.html`, which is also
+  the name that `{% extends %}` and `{% include %}` take.
+- **A relative directory is relative to where the process runs**, which differs between
+  `cargo run` and a deployment, so build the path from `CARGO_MANIFEST_DIR` during development.
+  `View::default()` loads `templates`.
+- **Load it once and share it.** Clones of a `View` share its templates, so build it before the
+  server and add a clone to each worker's states.
+- **The context is anything that implements `Serialize`**: a struct that derives it, or
+  `context! { .. }`, whose values can be any serializable type.
+- **Values are HTML-escaped** in templates whose names end in `.html`, `.htm` or `.xml`. The `safe`
+  filter marks a value that is already HTML.
+- **A template that fails to render is a `500`.** The `RenderError` names the template and the
+  line in the log, while the client only sees that the page failed, because the details can reveal
+  the template's source.
+
+The `sqlite-minijinja-htmx-template` example is a todo list built this way.
+
 ### WebSockets
 
 The `ws` feature adds WebSockets, on both runtimes. A handler checks the handshake with

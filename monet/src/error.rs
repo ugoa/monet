@@ -254,6 +254,29 @@ impl MultipartError {
 #[cfg(feature = "multipart")]
 impl_rejection!(MultipartError);
 
+/// Why [`View::render`](crate::View::render) failed: there's no template of that name, or the
+/// template failed while rendering, for example by calling a filter on the wrong type of value.
+///
+/// It's a mistake in the app rather than in the request, so its response is a `500`. The details,
+/// which name the template and the line, are logged rather than sent, because they can reveal the
+/// template's source.
+#[cfg(feature = "view")]
+#[derive(ThisError, Debug)]
+#[error("Failed to render a template: {0}")]
+pub struct RenderError(#[source] pub(crate) minijinja::Error);
+
+#[cfg(feature = "view")]
+impl IntoResponse for RenderError {
+    fn into_response(self) -> Response {
+        tracing::error!(target: "monet::view", "{self}");
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to render the page",
+        )
+            .into_response()
+    }
+}
+
 /// The response of the first of monet's request errors in `err` or its sources, or `None` if
 /// there is none.
 ///

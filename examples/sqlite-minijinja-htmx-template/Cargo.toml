@@ -11,10 +11,9 @@ tokio = ["monet/tokio-rt", "dep:sea-orm"]
 compio = ["monet/compio-rt", "dep:diesel", "dep:libsqlite3-sys"]
 
 [dependencies]
-monet = { path = "../../monet", default-features = false, features = ["tracing"] }
+monet = { path = "../../monet", default-features = false, features = ["tracing", "view"] }
 anyhow = "1"
 http = { workspace = true }
-minijinja = { version = "3.1.0", features = ["serde"] }
 serde = { workspace = true }
 thiserror = "2.0.18"
 tracing = "0.1.44"

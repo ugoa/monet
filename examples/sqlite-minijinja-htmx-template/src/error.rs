@@ -3,7 +3,7 @@
 //! that something went wrong.
 
 use http::StatusCode;
-use monet::{FormError, IntoResponse, PathError, QueryError, Response};
+use monet::{FormError, IntoResponse, PathError, QueryError, RenderError, Response};
 
 #[derive(Debug, thiserror::Error)]
 pub enum AppError {
@@ -26,8 +26,8 @@ pub enum AppError {
     #[error("That todo no longer exists. Reload the page to see the current list.")]
     NotFound,
 
-    #[error("cannot render a template")]
-    Template(#[from] minijinja::Error),
+    #[error(transparent)]
+    Template(#[from] RenderError),
 
     #[error(transparent)]
     Store(#[from] anyhow::Error),

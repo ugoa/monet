@@ -21,9 +21,11 @@ mod store;
 #[path = "store_diesel.rs"]
 mod store;
 
-use minijinja::{Environment, Value, context, value::Serde};
 use monet::{
-    Form, Path, Request, Router, ServeDir, States, get, post, router::delete, types::Html,
+    Form, Path, Request, Router, ServeDir, States, View, get, post,
+    router::delete,
+    types::Html,
+    view::{Context, context},
 };
 use serde::{Deserialize, Serialize};
 use tracing_subscriber::EnvFilter;
@@ -57,30 +59,6 @@ struct Counts {
     done: u64,
 }
 
-/// The templates, parsed once per worker. Templates ending in `.html` escape their values.
-struct Views(Environment<'static>);
-
-impl Views {
-    fn new() -> Self {
-        let mut env = Environment::new();
-        let templates = [
-            ("index.html", include_str!("../templates/index.html")),
-            ("todos.html", include_str!("../templates/todos.html")),
-            ("item.html", include_str!("../templates/item.html")),
-            ("edit.html", include_str!("../templates/edit.html")),
-        ];
-        for (name, source) in templates {
-            env.add_template(name, source)
-                .expect("the templates should be valid");
-        }
-        Self(env)
-    }
-
-    fn render(&self, name: &str, ctx: Value) -> Result<Html<String>, AppError> {
-        Ok(Html(self.0.get_template(name)?.render(ctx)?))
-    }
-}
-
 #[derive(Deserialize)]
 struct TodoId {
     id: i32,
@@ -107,72 +85,72 @@ fn valid_title(title: &str, error_target: String) -> Result<String, AppError> {
     })
 }
 
-async fn list(store: &Store) -> Result<Value, AppError> {
+async fn list(store: &Store) -> Result<Context, AppError> {
     let todos = store.list().await?;
     let Counts { left, done } = store.counts().await?;
-    Ok(context! { todos => Serde(todos), left, done })
+    Ok(context! { todos, left, done })
 }
 
-async fn render_list(store: &Store, views: &Views) -> Result<Html<String>, AppError> {
-    views.render("todos.html", list(store).await?)
+async fn render_list(store: &Store, view: &View) -> Result<Html<String>, AppError> {
+    Ok(view.render("todos.html", list(store).await?)?)
 }
 
-async fn index(_req: Request, store: &Store, views: &Views) -> Result<Html<String>, AppError> {
-    views.render("index.html", list(store).await?)
+async fn index(_req: Request, store: &Store, view: &View) -> Result<Html<String>, AppError> {
+    Ok(view.render("index.html", list(store).await?)?)
 }
 
-async fn add(req: Request, store: &Store, views: &Views) -> Result<Html<String>, AppError> {
+async fn add(req: Request, store: &Store, view: &View) -> Result<Html<String>, AppError> {
     let Form(TitleForm { title }) = req.into_form().await?;
     let title = valid_title(&title, "#form-error".to_owned())?;
     store.add(title).await?;
-    render_list(store, views).await
+    render_list(store, view).await
 }
 
-async fn show(req: Request, store: &Store, views: &Views) -> Result<Html<String>, AppError> {
+async fn show(req: Request, store: &Store, view: &View) -> Result<Html<String>, AppError> {
     let Path(TodoId { id }) = req.path()?;
     let todo = store.get(id).await?.ok_or(AppError::NotFound)?;
-    views.render("item.html", context! { todo => Serde(todo) })
+    Ok(view.render("item.html", context! { todo })?)
 }
 
-async fn edit(req: Request, store: &Store, views: &Views) -> Result<Html<String>, AppError> {
+async fn edit(req: Request, store: &Store, view: &View) -> Result<Html<String>, AppError> {
     let Path(TodoId { id }) = req.path()?;
     let todo = store.get(id).await?.ok_or(AppError::NotFound)?;
-    views.render("edit.html", context! { todo => Serde(todo) })
+    Ok(view.render("edit.html", context! { todo })?)
 }
 
-async fn rename(req: Request, store: &Store, views: &Views) -> Result<Html<String>, AppError> {
+async fn rename(req: Request, store: &Store, view: &View) -> Result<Html<String>, AppError> {
     let Path(TodoId { id }) = req.path()?;
     let Form(TitleForm { title }) = req.into_form().await?;
     let title = valid_title(&title, format!("#edit-error-{id}"))?;
     if !store.rename(id, title).await? {
         return Err(AppError::NotFound);
     }
-    render_list(store, views).await
+    render_list(store, view).await
 }
 
-async fn toggle(req: Request, store: &Store, views: &Views) -> Result<Html<String>, AppError> {
+async fn toggle(req: Request, store: &Store, view: &View) -> Result<Html<String>, AppError> {
     let Path(TodoId { id }) = req.path()?;
     if !store.toggle(id).await? {
         return Err(AppError::NotFound);
     }
-    render_list(store, views).await
+    render_list(store, view).await
 }
 
-async fn remove(req: Request, store: &Store, views: &Views) -> Result<Html<String>, AppError> {
+async fn remove(req: Request, store: &Store, view: &View) -> Result<Html<String>, AppError> {
     let Path(TodoId { id }) = req.path()?;
     if !store.delete(id).await? {
         return Err(AppError::NotFound);
     }
-    render_list(store, views).await
+    render_list(store, view).await
 }
 
 async fn clear_completed(
     _req: Request,
     store: &Store,
-    views: &Views,
+    view: &View,
 ) -> Result<Html<String>, AppError> {
     store.clear_completed().await?;
-    render_list(store, views).await
+    render_list(store, view).await
 }
 
 fn main() {
@@ -184,12 +162,14 @@ fn main() {
         .unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/todos.db").to_owned());
     monet::block_on(store::migrate(&db)).expect("should create the database");
 
-    // Each worker opens its own connection to the database, and parses the templates once.
+    // The templates are loaded once, and each worker shares them. Each worker opens its own
+    // connection to the database.
+    let view = View::new(concat!(env!("CARGO_MANIFEST_DIR"), "/templates"));
     monet::Server::new(async move || {
         let store = Store::connect(&db)
             .await
             .expect("should connect to the database");
-        let states = States::new().add(store).add(Views::new());
+        let states = States::new().add(store).add(view.clone());
 
         let assets = concat!(env!("CARGO_MANIFEST_DIR"), "/static");
 

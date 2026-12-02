@@ -25,6 +25,8 @@ pub mod sse;
 pub mod state;
 pub mod test;
 pub mod types;
+#[cfg(feature = "view")]
+pub mod view;
 #[cfg(feature = "ws")]
 pub mod websocket;
 mod worker;
@@ -74,5 +76,7 @@ pub use crate::{
 pub use crate::middleware::compression::Compression;
 #[cfg(unix)]
 pub use crate::runtime::signal;
+#[cfg(feature = "view")]
+pub use crate::{error::RenderError, view::View};
 
 pub(crate) const NEVER_FAIL: &str = "Shall never fail. File a bug if it does";

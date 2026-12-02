@@ -1,0 +1,12 @@
+date:         2026-12-01T15:30:42Z
+monet:        01a0398 (with uncommitted changes)
+axum:         8d60d69e
+actix-web:    91254d42
+rustc:        rustc 1.95.0 (59807616e 2026-04-14)
+profile:      release, lto = fat, codegen-units = 1
+os:           Darwin 27.0.0 arm64
+cpu:          Apple M2 Max, 12 cores
+wrk:          wrk 4.2.0 [kqueue] Copyright (C) 2012 Will Glozer
+settings:     WORKERS=4 THREADS=4 CONNECTIONS=256 DURATION=3s WARMUP=1s ROUNDS=1
+pinning:      server none, wrk none
+address:      127.0.0.1:39720
