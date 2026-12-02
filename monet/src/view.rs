@@ -5,12 +5,12 @@
 //! implements, with `{% extends %}`, `{% include %}`, blocks, macros, loops and filters:
 //!
 //! ```no_run
-//! use monet::{View, Request, Router, Server, States, get, view::context};
+//! use monet::{Request, Router, Server, States, View, get, render};
 //! use monet::{response::Result, types::Html};
 //!
 //! async fn hello(req: Request, view: &View) -> Result<Html<String>> {
 //!     let name = req.uri().query().unwrap_or("world");
-//!     Ok(view.render("hello.html", context! { name })?)
+//!     Ok(render!(view, "hello.html", name)?)
 //! }
 //!
 //! // Loaded once, before the server starts, and shared by every worker.
@@ -78,8 +78,25 @@ impl View {
         Self(Arc::new(env))
     }
 
-    /// Renders the template `name` with the values in `ctx`, which is a [`context!`] or any other
-    /// value that serializes to a map, such as a struct that derives `Serialize`.
+    /// Renders the template `name` with the fields of `ctx` as its variables. `ctx` is any value
+    /// that serializes to a map, such as a struct that derives `Serialize`. For variables that
+    /// aren't already in a struct, [`render!`](crate::render) takes them one by one.
+    ///
+    /// ```no_run
+    /// use monet::{Request, View, response::Result, types::Html};
+    ///
+    /// #[derive(serde::Serialize)]
+    /// struct Profile {
+    ///     name: String,
+    ///     posts: u32,
+    /// }
+    ///
+    /// async fn profile(_req: Request, view: &View) -> Result<Html<String>> {
+    ///     let profile = Profile { name: "ann".into(), posts: 3 };
+    ///     // The template sees `{{ name }}` and `{{ posts }}`.
+    ///     Ok(view.render("profile.html", profile)?)
+    /// }
+    /// ```
     pub fn render(&self, name: &str, ctx: impl Serialize) -> Result<Html<String>, RenderError> {
         let template = self.0.get_template(name).map_err(RenderError)?;
         let page = template
@@ -117,30 +134,26 @@ fn find_templates(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) -> 
     Ok(())
 }
 
-/// The values that a template renders, built by [`context!`].
+/// The variables that [`render!`](crate::render) collects.
+#[doc(hidden)]
 #[derive(Default, Serialize)]
 #[serde(transparent)]
 pub struct Context(BTreeMap<&'static str, Value>);
 
 impl Context {
-    #[doc(hidden)]
     pub fn with(mut self, key: &'static str, value: impl Serialize) -> Self {
         self.0.insert(key, Value::from(Serde(value)));
         self
     }
 }
 
-impl std::fmt::Debug for Context {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_map().entries(&self.0).finish()
-    }
-}
-
-/// Builds the values that a template renders, for [`View::render`]. Each value can be anything
-/// that implements `Serialize`, and a name alone takes the variable of that name:
+/// Renders a template of a [`View`] with the variables that follow its name, and returns
+/// `Result<Html<String>, RenderError>`, as [`View::render`] does. A name alone passes the variable
+/// of that name, and `name => value` passes any value. Each one can be anything that implements
+/// `Serialize`:
 ///
-/// ```
-/// use monet::view::context;
+/// ```no_run
+/// use monet::{Request, View, render, response::Result, types::Html};
 ///
 /// #[derive(serde::Serialize)]
 /// struct Todo {
@@ -148,22 +161,37 @@ impl std::fmt::Debug for Context {
 ///     done: bool,
 /// }
 ///
-/// let todos = vec![Todo { title: "write docs".into(), done: false }];
-/// let ctx = context! { todos, left => 1 };
+/// async fn todos(_req: Request, view: &View) -> Result<Html<String>> {
+///     let todos = vec![Todo { title: "write docs".into(), done: false }];
+///     Ok(render!(view, "todos.html", todos, title => "My todos")?)
+/// }
+///
+/// async fn about(_req: Request, view: &View) -> Result<Html<String>> {
+///     Ok(render!(view, "about.html")?)
+/// }
 /// ```
-#[doc(hidden)]
 #[macro_export]
-macro_rules! __view_context {
-    ($($key:ident $(=> $value:expr)?),* $(,)?) => {
-        $crate::view::Context::default()
-            $(.with(stringify!($key), $crate::__view_context!(@value $key $(=> $value)?)))*
+macro_rules! render {
+    ($view:expr, $name:expr $(, $key:ident $(=> $value:expr)?)* $(,)?) => {
+        $crate::View::render(
+            &$view,
+            $name,
+            $crate::view::Context::default()
+                $(.with(stringify!($key), $crate::__view_value!($key $(=> $value)?)))*,
+        )
     };
-    (@value $key:ident) => { $key };
-    (@value $key:ident => $value:expr) => { $value };
 }
 
-#[doc(inline)]
-pub use crate::__view_context as context;
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __view_value {
+    ($key:ident) => {
+        $key
+    };
+    ($key:ident => $value:expr) => {
+        $value
+    };
+}
 
 #[cfg(test)]
 mod tests {
@@ -248,7 +276,7 @@ mod tests {
                     done: false,
                 },
             ];
-            Ok(view.render("todos/list.html", context! { todos, owner => "ann" })?)
+            Ok(render!(view, "todos/list.html", todos, owner => "ann")?)
         }
         let states = States::new().add(View::new(&dir.0));
         let client = TestClient::new((Router::new().at("/", get(list)), states));
@@ -290,10 +318,10 @@ mod tests {
         let view = View::new(&dir.0);
         let v = "<b>hi</b>";
         assert_eq!(
-            view.render("page.html", context! { v }).unwrap().0,
+            render!(view, "page.html", v).unwrap().0,
             "&lt;b&gt;hi&lt;&#x2f;b&gt;"
         );
-        assert_eq!(view.render("mail.txt", context! { v }).unwrap().0, v);
+        assert_eq!(render!(view, "mail.txt", v).unwrap().0, v);
     }
 
     #[test]
@@ -303,10 +331,10 @@ mod tests {
             "<p>secret markup</p>{{ undefined_function() }}",
         )]);
         async fn page(_: Request, view: &View) -> Result<Html<String>> {
-            Ok(view.render("page.html", context! {})?)
+            Ok(render!(view, "page.html")?)
         }
         async fn missing(_: Request, view: &View) -> Result<Html<String>> {
-            Ok(view.render("nowhere.html", context! {})?)
+            Ok(render!(view, "nowhere.html")?)
         }
         let router = Router::new()
             .at("/page", get(page))
@@ -326,9 +354,7 @@ mod tests {
     #[test]
     fn the_error_names_the_template() {
         let dir = Views::new(&[("page.html", "line one\n{{ undefined_function() }}")]);
-        let err = View::new(&dir.0)
-            .render("page.html", context! {})
-            .unwrap_err();
+        let err = render!(View::new(&dir.0), "page.html").unwrap_err();
         let message = err.to_string();
         assert!(message.contains("page.html"), "{message}");
         assert!(message.contains(":2"), "{message}");
@@ -370,8 +396,8 @@ mod tests {
             (".git/HEAD", "{% if"),
         ]);
         let view = View::new(&dir.0);
-        assert_eq!(view.render("page.html", context! {}).unwrap().0, "page");
-        assert!(view.render(".git/HEAD", context! {}).is_err());
+        assert_eq!(render!(view, "page.html").unwrap().0, "page");
+        assert!(render!(view, ".git/HEAD").is_err());
     }
 
     #[test]

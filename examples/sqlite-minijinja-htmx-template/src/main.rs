@@ -22,10 +22,8 @@ mod store;
 mod store;
 
 use monet::{
-    Form, Path, Request, Router, ServeDir, States, View, get, post,
-    router::delete,
+    Form, Path, Request, Router, ServeDir, States, View, get, post, render, router::delete,
     types::Html,
-    view::{Context, context},
 };
 use serde::{Deserialize, Serialize};
 use tracing_subscriber::EnvFilter;
@@ -85,10 +83,19 @@ fn valid_title(title: &str, error_target: String) -> Result<String, AppError> {
     })
 }
 
-async fn list(store: &Store) -> Result<Context, AppError> {
+/// What the list templates show. Both `index.html` and `todos.html` take it, so it's a struct
+/// that `View::render` passes as it is; each field becomes a variable, such as `{{ left }}`.
+#[derive(Serialize)]
+struct TodoList {
+    todos: Vec<Todo>,
+    left: u64,
+    done: u64,
+}
+
+async fn list(store: &Store) -> Result<TodoList, AppError> {
     let todos = store.list().await?;
     let Counts { left, done } = store.counts().await?;
-    Ok(context! { todos, left, done })
+    Ok(TodoList { todos, left, done })
 }
 
 async fn render_list(store: &Store, view: &View) -> Result<Html<String>, AppError> {
@@ -109,13 +116,14 @@ async fn add(req: Request, store: &Store, view: &View) -> Result<Html<String>, A
 async fn show(req: Request, store: &Store, view: &View) -> Result<Html<String>, AppError> {
     let Path(TodoId { id }) = req.path()?;
     let todo = store.get(id).await?.ok_or(AppError::NotFound)?;
-    Ok(view.render("item.html", context! { todo })?)
+    // A single variable, which `render!` names after itself: the template sees `{{ todo }}`.
+    Ok(render!(view, "item.html", todo)?)
 }
 
 async fn edit(req: Request, store: &Store, view: &View) -> Result<Html<String>, AppError> {
     let Path(TodoId { id }) = req.path()?;
     let todo = store.get(id).await?.ok_or(AppError::NotFound)?;
-    Ok(view.render("edit.html", context! { todo })?)
+    Ok(render!(view, "edit.html", todo)?)
 }
 
 async fn rename(req: Request, store: &Store, view: &View) -> Result<Html<String>, AppError> {

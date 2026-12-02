@@ -389,16 +389,27 @@ with `default-features = false, features = ["tokio-rt", "tracing"]`. `View::new(
 template in a directory, and a handler borrows it as a state:
 
 ```rust
-use monet::{View, Request, view::context, response::Result, types::Html};
+use monet::{Request, View, render, response::Result, types::Html};
 
 async fn todos(_req: Request, view: &View, store: &Store) -> Result<Html<String>> {
     let todos = store.list().await?;
-    Ok(view.render("todos.html", context! { todos, title => "My todos" })?)
+    Ok(render!(view, "todos.html", todos, title => "My todos")?)
 }
 
 let view = View::new(concat!(env!("CARGO_MANIFEST_DIR"), "/templates"));
 Server::new(move || (router(), States::new().add(view.clone())))
 ```
+
+There are two ways to pass variables to a template:
+
+- **`render!(view, name, ..)` takes them one by one.** A name alone passes the variable of that
+  name, and `name => value` passes any value. With no variables, it's `render!(view, name)`.
+- **`view.render(name, value)` takes a struct** that derives `Serialize`, whose fields become the
+  template's variables. It suits data that already lives in a struct, or that several templates
+  share.
+
+Either way, a variable can be anything that implements `Serialize`, and the result is a
+`Result<Html<String>, RenderError>`.
 
 - **A broken template stops the server at startup.** `View::new` reads and checks every template
   in the directory, so a missing directory or a syntax error panics with the path and the line,
@@ -411,15 +422,14 @@ Server::new(move || (router(), States::new().add(view.clone())))
   `View::default()` loads `templates`.
 - **Load it once and share it.** Clones of a `View` share its templates, so build it before the
   server and add a clone to each worker's states.
-- **The context is anything that implements `Serialize`**: a struct that derives it, or
-  `context! { .. }`, whose values can be any serializable type.
 - **Values are HTML-escaped** in templates whose names end in `.html`, `.htm` or `.xml`. The `safe`
   filter marks a value that is already HTML.
 - **A template that fails to render is a `500`.** The `RenderError` names the template and the
   line in the log, while the client only sees that the page failed, because the details can reveal
   the template's source.
 
-The `sqlite-minijinja-htmx-template` example is a todo list built this way.
+The `sqlite-minijinja-htmx-template` example is a todo list built this way, and it uses both ways of
+passing variables.
 
 ### WebSockets
 
