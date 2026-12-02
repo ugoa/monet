@@ -4,6 +4,9 @@ members = [
   "monet",
   "examples/*",
 ]
+# Workspaces of their own: the benchmark servers, and the sources of other frameworks that they
+# build.
+exclude = ["bench", "temp"]
 
 [workspace.package]
 version = "0.3.3"
