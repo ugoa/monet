@@ -29,7 +29,7 @@ async fn hello(_req: Request, config: &Config, visits: &Visits) -> String {
     format!("Hello from {}! {} visit(s) on this worker.\n", config.name, visits.0.get())
 }
 
-// A handler that spawn a background job
+// A handler that spawns a background task
 async fn reset(_req: Request, worker: &Worker) -> &'static str {
     worker.spawn(async |visits: &Visits| {
         sleep(Duration::from_secs(1)).await;
@@ -77,7 +77,7 @@ references. A state can hold a `Cell`, a `RefCell`, an `Rc` or a connection that
 core. There is no root state struct to define: you add independent values with
 `States::new().add(a).add(b)`, and each handler names only the ones that it needs.
 
-### Background jobs borrow state, too
+### Background tasks borrow state, too
 
 `tokio::spawn` and `spawn_local` require a `'static` future, so a task that needs state must move a
 clone of an `Arc` or an `Rc` into itself. In monet, a handler asks for the `&Worker` that runs it,
@@ -90,9 +90,9 @@ worker.spawn(async |db: &Db, cache: &Cache| {
 ```
 
 This is sound because of structured concurrency. Each worker runs one event loop that owns its
-states, its in-flight requests and its background jobs together. A job can never outlive the states
-that it borrows, and nothing is left running after the worker stops. For the same reason, a
-graceful stop knows which jobs are still running and waits for them.
+states, its in-flight requests and its background tasks together. A task can never outlive the
+states that it borrows, and nothing is left running after the worker stops. For the same reason,
+a graceful stop knows which tasks are still running and waits for them.
 
 ### Startup work in three forms
 
@@ -100,7 +100,7 @@ graceful stop knows which jobs are still running and waits for them.
   migrations. To run several tasks concurrently, join them with `monet::fc`.
 - The server factory may be an `async ||` closure. It runs on each worker and can `.await` while it
   builds that worker's states, such as a connection pool.
-- `Server::on_ready(job)` runs a job alongside the server, on the thread that calls `run`, once
+- `Server::job(job)` runs a job alongside the server, on the thread that calls `run`, once
   every worker has started. The job needn't be `Send` or `'static`, and a graceful stop waits for
   it. It can't borrow the workers' states, so share data with them through an `Arc`.
 
@@ -160,11 +160,11 @@ that runs out of time with a 503, or with the status set by `.status(..)`.
 
 SIGINT and SIGTERM stop the server gracefully. The server stops accepting connections, in-flight
 requests finish, and each connection closes once it is idle. Each worker then stops when its
-connections and background jobs are done, or when the shutdown timeout has passed (30 seconds by
+connections and background tasks are done, or when the shutdown timeout has passed (30 seconds by
 default). A second signal stops the server at once. `run()` returns after the server has stopped.
 
 A `ShutdownHandle` stops the server from code. Get one with `server.shutdown_handle()` before
-calling `run`. Handlers and jobs can ask for it as a state, because every worker has it:
+calling `run`. Handlers and tasks can ask for it as a state, because every worker has it:
 
 ```rust
 async fn quit(_req: Request, shutdown: &ShutdownHandle) -> &'static str {
@@ -173,7 +173,7 @@ async fn quit(_req: Request, shutdown: &ShutdownHandle) -> &'static str {
 }
 ```
 
-A job that loops forever would hold up a graceful stop until the timeout. It can wait for
+A task that loops forever would hold up a graceful stop until the timeout. It can wait for
 `shutdown.started()` instead, and finish early:
 
 ```rust
@@ -425,7 +425,7 @@ A variable can be anything that implements `Serialize`, and the result is a
 - **Load it once and share it.** Clones of a `View` share its templates, so build it before the
   server and add a clone to each worker's states.
 - **`render!` uses the `View` of the worker it runs on**, so it works in handlers, middleware and
-  background jobs, but not in `main` or an `on_ready` job. A handler doesn't list the `View` among
+  background tasks, but not in `main` or a server job. A handler doesn't list the `View` among
   its parameters, so the startup check can't see that it needs one: a worker without a `View` fails
   when it renders, with an error that says the `View` is missing.
 - **Values are HTML-escaped** in templates whose names end in `.html`, `.htm` or `.xml`. The `safe`
@@ -522,8 +522,8 @@ fn the_home_page_greets() {
   .body(json).await`. A body can be text, bytes, or a `Body` that streams.
 - **`client.send(req)` takes a request built elsewhere**, such as with `http::Request::builder()`.
 - **A `HEAD` response has no body**, as on a connection, where the server drops it.
-- **Background jobs wait for `client.run_jobs()`**, which runs them, and the jobs that they spawn,
-  until none is left. `client.states()` shows what they changed.
+- **Background tasks wait for `client.run_tasks()`**, which runs them, and the tasks that they
+  spawn, until none is left. `client.states()` shows what they changed.
 - **`TestClient::new` checks the app's states as a server does at start**, and panics if a route
   needs one that the app lacks.
 

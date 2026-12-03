@@ -16,7 +16,7 @@ use tracing::trace;
 
 use crate::{
     Router, acceptor,
-    on_ready::{self, Ready, ReadyJob, ReadyJobs},
+    job::{self, Job, ServerJob, ServerJobs},
     runtime,
     shutdown::{Control, Shutdown, ShutdownHandle},
     state::States,
@@ -166,7 +166,7 @@ pub struct Server<F, A = Unbound, M = SyncFactory, B = ()> {
     shutdown_signal: Option<ShutdownSignal>,
     shutdown_timeout: Duration,
     connections: worker::ConnectionConfig,
-    on_ready: B,
+    jobs: B,
     _marker: PhantomData<fn() -> (A, M)>,
 }
 
@@ -190,7 +190,7 @@ where
                 #[cfg(feature = "http2")]
                 http2_max_concurrent_streams: DEFAULT_HTTP2_MAX_CONCURRENT_STREAMS,
             },
-            on_ready: (),
+            jobs: (),
             _marker: PhantomData,
         }
     }
@@ -199,7 +199,7 @@ where
 impl<F, A, M, B> Server<F, A, M, B>
 where
     F: AppFactory<M>,
-    B: ReadyJobs,
+    B: ServerJobs,
 {
     /// Listens on a TCP address. If `addr` resolves to several addresses, as `"localhost:9527"`
     /// does to `127.0.0.1` and `::1`, the server listens on the first one that it can bind.
@@ -290,7 +290,7 @@ where
             shutdown_signal: self.shutdown_signal,
             shutdown_timeout: self.shutdown_timeout,
             connections: self.connections,
-            on_ready: self.on_ready,
+            jobs: self.jobs,
             _marker: PhantomData,
         }
     }
@@ -344,9 +344,13 @@ where
         self
     }
 
-    pub fn on_ready<J, K>(self, job: J) -> Server<F, A, M, (B, Ready<J, K>)>
+    /// Runs `job` alongside the server, once every worker has started. A job is a future, an async
+    /// closure without arguments, or one that takes the server's `&ShutdownHandle`. Jobs run on the
+    /// thread that calls `run`, so they needn't be `Send` or `'static`, and a graceful stop waits
+    /// for them.
+    pub fn job<J, K>(self, job: J) -> Server<F, A, M, (B, Job<J, K>)>
     where
-        J: ReadyJob<K>,
+        J: ServerJob<K>,
     {
         Server {
             factory: self.factory,
@@ -357,7 +361,7 @@ where
             shutdown_signal: self.shutdown_signal,
             shutdown_timeout: self.shutdown_timeout,
             connections: self.connections,
-            on_ready: (self.on_ready, Ready(job, PhantomData)),
+            jobs: (self.jobs, Job(job, PhantomData)),
             _marker: PhantomData,
         }
     }
@@ -405,7 +409,7 @@ where
             core_ids,
             listeners,
             &Arc::new(app_factory),
-            self.on_ready,
+            self.jobs,
             &shutdown,
             self.connections,
         );
@@ -420,11 +424,11 @@ fn spawn_workers<R, F, B>(
     core_ids: Vec<core_affinity::CoreId>,
     listeners: Vec<acceptor::Listener>,
     factory: &Arc<F>,
-    on_ready: B,
+    jobs: B,
     shutdown: &Shutdown,
     connections: worker::ConnectionConfig,
 ) where
-    B: ReadyJobs,
+    B: ServerJobs,
     R: IntoApp,
     F: Send + Sync + 'static + AsyncFn() -> R,
 {
@@ -453,11 +457,11 @@ fn spawn_workers<R, F, B>(
         drop(ready_tx);
 
         let accept = move || acceptor.run(listeners, ready_rx, &shutdown.control, shutdown.signals);
-        if on_ready.is_empty() {
+        if jobs.is_empty() {
             return accept();
         }
         let acceptor = scope.spawn(accept);
-        on_ready::run(on_ready, &shutdown.control, shutdown.timeout);
+        job::run(jobs, &shutdown.control, shutdown.timeout);
         acceptor
             .join()
             .unwrap_or_else(|panic| std::panic::resume_unwind(panic))

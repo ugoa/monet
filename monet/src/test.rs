@@ -52,14 +52,14 @@ use crate::{
     body::Body,
     router::report_missing,
     shutdown::Control,
-    worker::{JobFut, Queue},
+    worker::{Queue, TaskFut},
 };
 
 /// Sends requests to an app's router, as a worker of a running server would.
 ///
 /// Its states are the app's, with the [`Worker`] and [`ShutdownHandle`] that a worker adds, so a
-/// handler that spawns a background job works as it does in a server. The jobs wait until
-/// [`run_jobs`](Self::run_jobs) runs them.
+/// handler that spawns a background task works as it does in a server. The tasks wait until
+/// [`run_tasks`](Self::run_tasks) runs them.
 pub struct TestClient {
     router: Router,
     states: States,
@@ -120,16 +120,16 @@ impl TestClient {
         }
     }
 
-    /// Runs the background jobs that handlers have spawned, and the jobs that those jobs spawn,
+    /// Runs the background tasks that handlers have spawned, and the tasks that those tasks spawn,
     /// until none is left.
-    pub async fn run_jobs(&self) {
-        let mut jobs = FutureGroup::<JobFut<'_>>::new();
+    pub async fn run_tasks(&self) {
+        let mut tasks = FutureGroup::<TaskFut<'_>>::new();
         poll_fn(|cx| {
             #[cfg(feature = "view")]
             crate::view::enter(self.states.get::<crate::View>().cloned());
-            // Each poll starts the jobs that were queued, so the last one leaves the queue empty.
-            while self.queue.poll(cx, &self.states, &mut jobs).is_ready() {}
-            if jobs.is_empty() {
+            // Each poll starts the tasks that were queued, so the last one leaves the queue empty.
+            while self.queue.poll(cx, &self.states, &mut tasks).is_ready() {}
+            if tasks.is_empty() {
                 Poll::Ready(())
             } else {
                 Poll::Pending
@@ -232,10 +232,10 @@ mod tests {
             .at(
                 "/later",
                 post(async |_: Request, worker: &Worker| {
-                    // A job that spawns another one, which `run_jobs` waits for too.
+                    // A task that spawns another one, which `run_tasks` waits for too.
                     worker.spawn(async |hits: &Hits, worker: &Worker| {
                         hits.0.set(hits.0.get() + 1);
-                        // It waits once, so `run_jobs` has to wait for it.
+                        // It waits once, so `run_tasks` has to wait for it.
                         worker.spawn(async |hits: &Hits| {
                             futures_lite::future::yield_now().await;
                             hits.0.set(hits.0.get() + 10);
@@ -275,13 +275,13 @@ mod tests {
     }
 
     #[test]
-    fn jobs_wait_for_run_jobs_and_include_the_ones_they_spawn() {
+    fn tasks_wait_for_run_tasks_and_include_the_ones_they_spawn() {
         crate::runtime::block_on(async {
             let client = TestClient::new(app());
             let response = client.request(Method::POST, "/later");
             assert_eq!(response.await.status(), StatusCode::ACCEPTED);
             assert_eq!(client.states().expect::<Hits>().0.get(), 0);
-            client.run_jobs().await;
+            client.run_tasks().await;
             assert_eq!(client.states().expect::<Hits>().0.get(), 11);
         });
     }

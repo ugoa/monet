@@ -25,7 +25,7 @@ across the workers, and a stop request must be able to interrupt it.
 - `Poller::add` is `unsafe` because the listener must be removed from the poller before it is
   closed. The code removes it before dropping it, and the `// SAFETY:` comment next to the call
   says so.
-- The accept thread is the thread that calls `run`, unless there are `on_ready` jobs, in which case
+- The accept thread is the thread that calls `run`, unless there are server jobs, in which case
   it runs on a thread of its own (see ADR 6).
 
 ## Consequences

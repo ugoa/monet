@@ -31,15 +31,15 @@ use crate::{
     state::{StateMetadata, States},
 };
 
-pub(crate) type JobFut<'a> = Pin<Box<dyn Future<Output = ()> + 'a>>;
+pub(crate) type TaskFut<'a> = Pin<Box<dyn Future<Output = ()> + 'a>>;
 
-type Job = Box<dyn for<'a> FnOnce(&'a States) -> JobFut<'a>>;
+type Task = Box<dyn for<'a> FnOnce(&'a States) -> TaskFut<'a>>;
 
 pub struct Worker(pub(crate) Rc<Queue>);
 
 #[derive(Default)]
 pub(crate) struct Queue {
-    jobs: RefCell<Vec<Job>>,
+    tasks: RefCell<Vec<Task>>,
     waker: RefCell<Option<Waker>>,
     states: RefCell<Vec<(TypeId, &'static str)>>,
 }
@@ -50,11 +50,11 @@ impl Worker {
         (Self(Rc::clone(&queue)), queue)
     }
 
-    pub fn spawn<M>(&self, job_init: impl IntoJob<M>) {
-        let PendingJob { run: job, needs } = job_init.into_job();
+    pub fn spawn<M>(&self, task: impl IntoTask<M>) {
+        let PendingTask { run, needs } = task.into_task();
         self.0.check_states("spawn", &needs);
 
-        self.0.jobs.borrow_mut().push(job);
+        self.0.tasks.borrow_mut().push(run);
         let waker = self.0.waker.borrow().clone();
         if let Some(waker) = waker {
             waker.wake();
@@ -87,31 +87,31 @@ impl Queue {
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.jobs.borrow().is_empty()
+        self.tasks.borrow().is_empty()
     }
 
     pub(crate) fn poll<'a>(
         &self,
         cx: &mut Context<'_>,
         states: &'a States,
-        jobs: &mut FutureGroup<JobFut<'a>>,
+        tasks: &mut FutureGroup<TaskFut<'a>>,
     ) -> Poll<()> {
         *self.waker.borrow_mut() = Some(cx.waker().clone());
 
-        let queued = std::mem::take(&mut *self.jobs.borrow_mut());
+        let queued = std::mem::take(&mut *self.tasks.borrow_mut());
         for make in queued {
-            let job = make(states);
-            jobs.insert(Box::pin(async move {
-                if AssertUnwindSafe(job).catch_unwind().await.is_err() {
-                    tracing::error!("a background job panicked");
+            let task = make(states);
+            tasks.insert(Box::pin(async move {
+                if AssertUnwindSafe(task).catch_unwind().await.is_err() {
+                    tracing::error!("a background task panicked");
                 }
             }));
         }
 
-        if jobs.is_empty() {
+        if tasks.is_empty() {
             return Poll::Pending;
         }
-        match Pin::new(jobs).poll_next(cx) {
+        match Pin::new(tasks).poll_next(cx) {
             Poll::Ready(Some(())) => Poll::Ready(()),
             _ => Poll::Pending,
         }
@@ -119,48 +119,48 @@ impl Queue {
 }
 
 #[doc(hidden)]
-pub struct PendingJob {
-    run: Job,
+pub struct PendingTask {
+    run: Task,
     needs: Vec<StateMetadata>,
 }
 
 #[doc(hidden)]
-pub struct FutureJob;
+pub struct FutureTask;
 #[doc(hidden)]
-pub struct NoStatesJob;
+pub struct NoStatesTask;
 #[doc(hidden)]
-pub struct StatesJob<T>(PhantomData<fn() -> T>);
+pub struct StatesTask<T>(PhantomData<fn() -> T>);
 
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
-    message = "`{Self}` can't be used as a background job",
-    label = "not a job",
-    note = "a job is a future (`async {{ .. }}`), or an async closure that takes up to 23 states, \
+    message = "`{Self}` can't be used as a background task",
+    label = "not a task",
+    note = "a task is a future (`async {{ .. }}`), or an async closure that takes up to 23 states, \
             each as `&T`, in any order: `async |db: &Db, cfg: &Config| {{ .. }}`",
     note = "a state parameter needs its type written out, like `|db: &Db|`"
 )]
-pub trait IntoJob<M>: 'static {
-    fn into_job(self) -> PendingJob;
+pub trait IntoTask<M>: 'static {
+    fn into_task(self) -> PendingTask;
 }
 
-impl<F> IntoJob<FutureJob> for F
+impl<F> IntoTask<FutureTask> for F
 where
     F: Future<Output = ()> + 'static,
 {
-    fn into_job(self) -> PendingJob {
-        PendingJob {
+    fn into_task(self) -> PendingTask {
+        PendingTask {
             run: Box::new(move |_states| Box::pin(self)),
             needs: Vec::new(),
         }
     }
 }
 
-impl<F> IntoJob<NoStatesJob> for F
+impl<F> IntoTask<NoStatesTask> for F
 where
     F: AsyncFnOnce() + 'static,
 {
-    fn into_job(self) -> PendingJob {
-        PendingJob {
+    fn into_task(self) -> PendingTask {
+        PendingTask {
             run: Box::new(move |_states| Box::pin(async move { self().await })),
             needs: Vec::new(),
         }
@@ -171,20 +171,20 @@ enum Event {
     NewConnection(acceptor::Stream),
     AcceptorStopped,
     ConnectionClosed,
-    BackgroundJobCompleted,
+    TaskCompleted,
     Forced,
     DeadlinePassed,
 }
 
-macro_rules! impl_job {
+macro_rules! impl_task {
     ($($a:ident),+) => {
-        impl<F, $($a),+> IntoJob<StatesJob<($($a,)+)>> for F
+        impl<F, $($a),+> IntoTask<StatesTask<($($a,)+)>> for F
         where
             F: AsyncFnOnce($(&$a),+) + 'static,
             $($a: 'static,)+
         {
-            fn into_job(self) -> PendingJob {
-                PendingJob {
+            fn into_task(self) -> PendingTask {
+                PendingTask {
                     run: Box::new(move |states: &States| {
                         Box::pin(async move { self($(states.expect::<$a>()),+).await })
                     }),
@@ -195,7 +195,7 @@ macro_rules! impl_job {
     };
 }
 
-all_states!(impl_job);
+all_states!(impl_task);
 
 pub fn run<R>(
     init: impl Future<Output = R>,
@@ -224,7 +224,7 @@ pub fn run<R>(
 
         queue.set_states(&states);
 
-        let mut jobs: FutureGroup<JobFut<'_>> = FutureGroup::new();
+        let mut tasks: FutureGroup<TaskFut<'_>> = FutureGroup::new();
         let mut connections = FutureGroup::new();
 
         let (drain_tx, drain_rx) = oneshot::channel::<()>();
@@ -238,7 +238,7 @@ pub fn run<R>(
 
         loop {
             let draining = deadline.is_some();
-            if draining && connections.is_empty() && jobs.is_empty() && queue.is_empty() {
+            if draining && connections.is_empty() && tasks.is_empty() && queue.is_empty() {
                 break;
             }
 
@@ -263,9 +263,9 @@ pub fn run<R>(
                 }
             };
 
-            let bg_jobs_fut = async {
-                poll_fn(|cx| queue.poll(cx, &states, &mut jobs)).await;
-                Event::BackgroundJobCompleted
+            let tasks_fut = async {
+                poll_fn(|cx| queue.poll(cx, &states, &mut tasks)).await;
+                Event::TaskCompleted
             };
 
             let stop_fut = async {
@@ -279,16 +279,16 @@ pub fn run<R>(
                 }
             };
 
-            match next_event(stop_fut, connections_fut, bg_jobs_fut, accept_fut).await {
+            match next_event(stop_fut, connections_fut, tasks_fut, accept_fut).await {
                 Event::NewConnection(stream) => {
                     let conn = serve(stream, &router, &states, drain.clone(), config);
                     connections.insert(AssertUnwindSafe(conn).catch_unwind());
                 }
                 Event::AcceptorStopped => {
                     info!(
-                        "Draining {} connection(s) and {} job(s)",
+                        "Draining {} connection(s) and {} task(s)",
                         connections.len(),
-                        jobs.len()
+                        tasks.len()
                     );
                     if let Some(drain_tx) = drain_tx.take() {
                         let _ = drain_tx.send(());
@@ -296,22 +296,22 @@ pub fn run<R>(
                     deadline = Some(Box::pin(runtime::sleep(shutdown.timeout)));
                 }
                 Event::ConnectionClosed => (),
-                Event::BackgroundJobCompleted => (),
+                Event::TaskCompleted => (),
                 Event::Forced => {
-                    if !connections.is_empty() || !jobs.is_empty() {
+                    if !connections.is_empty() || !tasks.is_empty() {
                         warn!(
-                            "Stopping now: dropping {} connection(s) and {} job(s)",
+                            "Stopping now: dropping {} connection(s) and {} task(s)",
                             connections.len(),
-                            jobs.len()
+                            tasks.len()
                         );
                     }
                     break;
                 }
                 Event::DeadlinePassed => {
                     warn!(
-                        "The shutdown timeout has passed: dropping {} connection(s) and {} job(s)",
+                        "The shutdown timeout has passed: dropping {} connection(s) and {} task(s)",
                         connections.len(),
-                        jobs.len()
+                        tasks.len()
                     );
                     break;
                 }
@@ -323,16 +323,16 @@ pub fn run<R>(
 }
 
 /// Waits for the next event of the worker loop. When several are ready at once, the earlier ones
-/// win: a stop, so that a forced stop never waits; then the open connections and the jobs; and new
+/// win: a stop, so that a forced stop never waits; then the open connections and the tasks; and new
 /// connections last, so that a burst of them can't hold up the work in progress. Each loop starts
 /// a new race, which polls its futures in order, so the order of the arguments is the priority.
 async fn next_event(
     stop: impl Future<Output = Event>,
     connections: impl Future<Output = Event>,
-    jobs: impl Future<Output = Event>,
+    tasks: impl Future<Output = Event>,
     accept: impl Future<Output = Event>,
 ) -> Event {
-    (stop, connections, jobs, accept).race().await
+    (stop, connections, tasks, accept).race().await
 }
 
 /// How the worker serves its connections, as the server was set up.
@@ -548,13 +548,13 @@ mod tests {
     use super::*;
 
     /// The events that are ready, in the order that the worker loop passes them.
-    fn first_of(stop: bool, connections: bool, jobs: bool, accept: bool) -> Event {
+    fn first_of(stop: bool, connections: bool, tasks: bool, accept: bool) -> Event {
         let event =
             |ready: bool, event: Event| async move { if ready { event } else { pending().await } };
         let next = next_event(
             event(stop, Event::Forced),
             event(connections, Event::ConnectionClosed),
-            event(jobs, Event::BackgroundJobCompleted),
+            event(tasks, Event::TaskCompleted),
             event(accept, Event::AcceptorStopped),
         );
         crate::runtime::block_on(next)
@@ -566,7 +566,7 @@ mod tests {
     }
 
     #[test]
-    fn open_connections_go_before_jobs_and_new_connections() {
+    fn open_connections_go_before_tasks_and_new_connections() {
         assert!(matches!(
             first_of(false, true, true, true),
             Event::ConnectionClosed
@@ -574,10 +574,10 @@ mod tests {
     }
 
     #[test]
-    fn jobs_go_before_new_connections() {
+    fn tasks_go_before_new_connections() {
         assert!(matches!(
             first_of(false, false, true, true),
-            Event::BackgroundJobCompleted
+            Event::TaskCompleted
         ));
     }
 
@@ -600,7 +600,7 @@ mod tests {
     }
 
     #[test]
-    fn job_borrows_the_state_and_can_queue_another_job() {
+    fn task_borrows_the_state_and_can_queue_another_task() {
         crate::runtime::block_on(async {
             let (states, queue) = worker_with(States::new().add(Counter(Cell::new(0))));
             let worker = states.expect::<Worker>();
@@ -613,16 +613,16 @@ mod tests {
                 worker.spawn(async |counter: &Counter| counter.0.set(counter.0.get() + 10));
             });
 
-            let mut jobs = FutureGroup::new();
+            let mut tasks = FutureGroup::new();
             for _ in 0..2 {
-                poll_fn(|cx| queue.poll(cx, &states, &mut jobs)).await;
+                poll_fn(|cx| queue.poll(cx, &states, &mut tasks)).await;
             }
             assert_eq!(states.expect::<Counter>().0.get(), 11);
         });
     }
 
     #[test]
-    fn a_job_can_use_any_of_the_states() {
+    fn a_task_can_use_any_of_the_states() {
         crate::runtime::block_on(async {
             let (states, queue) =
                 worker_with(States::new().add(Counter(Cell::new(0))).add(Label("monet")));
@@ -631,16 +631,16 @@ mod tests {
             worker.spawn(async |label: &Label| assert_eq!(label.0, "monet"));
             worker.spawn(async |counter: &Counter| counter.0.set(5));
 
-            let mut jobs = FutureGroup::new();
+            let mut tasks = FutureGroup::new();
             for _ in 0..2 {
-                poll_fn(|cx| queue.poll(cx, &states, &mut jobs)).await;
+                poll_fn(|cx| queue.poll(cx, &states, &mut tasks)).await;
             }
             assert_eq!(states.expect::<Counter>().0.get(), 5);
         });
     }
 
     #[test]
-    fn queueing_a_job_wakes_the_loop() {
+    fn queueing_a_task_wakes_the_loop() {
         struct CountWakes(AtomicUsize);
         impl Wake for CountWakes {
             fn wake(self: Arc<Self>) {
@@ -652,9 +652,9 @@ mod tests {
         let worker = states.expect::<Worker>();
         let wakes = Arc::new(CountWakes(AtomicUsize::new(0)));
         let waker = Waker::from(Arc::clone(&wakes));
-        let mut jobs = FutureGroup::new();
+        let mut tasks = FutureGroup::new();
 
-        let polled = queue.poll(&mut Context::from_waker(&waker), &states, &mut jobs);
+        let polled = queue.poll(&mut Context::from_waker(&waker), &states, &mut tasks);
         assert!(polled.is_pending());
         assert_eq!(wakes.0.load(SeqCst), 0);
 
@@ -663,7 +663,7 @@ mod tests {
     }
 
     #[test]
-    fn a_panicking_job_is_dropped_and_does_not_stop_the_loop() {
+    fn a_panicking_task_is_dropped_and_does_not_stop_the_loop() {
         crate::runtime::block_on(async {
             let (states, queue) = worker_with(States::new().add(Counter(Cell::new(0))));
             let worker = states.expect::<Worker>();
@@ -671,9 +671,9 @@ mod tests {
             worker.spawn(async |_: &Counter| panic!("boom, on purpose"));
             worker.spawn(async |counter: &Counter| counter.0.set(7));
 
-            let mut jobs = FutureGroup::new();
+            let mut tasks = FutureGroup::new();
             for _ in 0..2 {
-                poll_fn(|cx| queue.poll(cx, &states, &mut jobs)).await;
+                poll_fn(|cx| queue.poll(cx, &states, &mut tasks)).await;
             }
             assert_eq!(states.expect::<Counter>().0.get(), 7);
         });
@@ -681,7 +681,7 @@ mod tests {
 
     #[test]
     #[should_panic(expected = "has no state of type")]
-    fn a_job_panics_for_a_missing_state() {
+    fn a_task_panics_for_a_missing_state() {
         let (states, _queue) = worker_with(States::new().add(Counter(Cell::new(0))));
         let worker = states.expect::<Worker>();
         worker.spawn(async |_: &Label| {});
@@ -714,7 +714,7 @@ mod tests {
     struct Fourth(Cell<u32>);
 
     #[test]
-    fn jobs_take_none_to_four_states_and_overlap_on_the_same_state() {
+    fn tasks_take_none_to_four_states_and_overlap_on_the_same_state() {
         crate::runtime::block_on(async {
             let (states, queue) = worker_with(
                 States::new()
@@ -745,9 +745,9 @@ mod tests {
                 c.0.set(c.0.get() + 100);
             });
 
-            let mut jobs = FutureGroup::new();
+            let mut tasks = FutureGroup::new();
             for _ in 0..7 {
-                poll_fn(|cx| queue.poll(cx, &states, &mut jobs)).await;
+                poll_fn(|cx| queue.poll(cx, &states, &mut tasks)).await;
             }
 
             assert_eq!(states.expect::<Counter>().0.get(), 106);
@@ -763,7 +763,7 @@ mod tests {
     numbered_states!(S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12, S13, S14, S15, S16, S17, S18, S19, S20, S21, S22, S23);
 
     #[test]
-    fn a_job_can_take_23_states_in_any_order() {
+    fn a_task_can_take_23_states_in_any_order() {
         crate::runtime::block_on(async {
             let (states, queue) = worker_with(
                 States::new()
@@ -843,8 +843,8 @@ mod tests {
                 },
             );
 
-            let mut jobs = FutureGroup::new();
-            poll_fn(|cx| queue.poll(cx, &states, &mut jobs)).await;
+            let mut tasks = FutureGroup::new();
+            poll_fn(|cx| queue.poll(cx, &states, &mut tasks)).await;
 
             let sum = states.expect::<S1>().0.get()
                 + states.expect::<S2>().0.get()

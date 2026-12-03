@@ -15,7 +15,7 @@ use crate::{
 type JobFut<'h> = Pin<Box<dyn Future<Output = ()> + 'h>>;
 
 #[doc(hidden)]
-pub trait ReadyJobs {
+pub trait ServerJobs {
     fn is_empty(&self) -> bool;
 
     fn start<'h>(self, shutdown: &'h ShutdownHandle, jobs: &mut Vec<JobFut<'h>>)
@@ -23,7 +23,7 @@ pub trait ReadyJobs {
         Self: 'h;
 }
 
-impl ReadyJobs for () {
+impl ServerJobs for () {
     fn is_empty(&self) -> bool {
         true
     }
@@ -35,10 +35,10 @@ impl ReadyJobs for () {
     }
 }
 
-impl<B, J, K> ReadyJobs for (B, Ready<J, K>)
+impl<B, J, K> ServerJobs for (B, Job<J, K>)
 where
-    B: ReadyJobs,
-    J: ReadyJob<K>,
+    B: ServerJobs,
+    J: ServerJob<K>,
 {
     fn is_empty(&self) -> bool {
         false
@@ -48,14 +48,14 @@ where
     where
         Self: 'h,
     {
-        let (before, Ready(job, _)) = self;
+        let (before, Job(job, _)) = self;
         before.start(shutdown, jobs);
         jobs.push(job.start(shutdown));
     }
 }
 
 #[doc(hidden)]
-pub struct Ready<J, K>(pub(crate) J, pub(crate) PhantomData<fn() -> K>);
+pub struct Job<J, K>(pub(crate) J, pub(crate) PhantomData<fn() -> K>);
 
 #[doc(hidden)]
 pub struct FutureForm;
@@ -66,19 +66,19 @@ pub struct HandleForm;
 
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
-    message = "`{Self}` can't be used as an `on_ready` job",
-    label = "not an `on_ready` job",
-    note = "an `on_ready` job is a future (`async {{ .. }}`), an async closure without arguments \
+    message = "`{Self}` can't be used as a server job",
+    label = "not a server job",
+    note = "a server job is a future (`async {{ .. }}`), an async closure without arguments \
             (`async || {{ .. }}`), or one that takes the server's handle: \
             `async |shutdown: &ShutdownHandle| {{ .. }}`"
 )]
-pub trait ReadyJob<K> {
+pub trait ServerJob<K> {
     fn start<'h>(self, shutdown: &'h ShutdownHandle) -> JobFut<'h>
     where
         Self: 'h;
 }
 
-impl<F> ReadyJob<FutureForm> for F
+impl<F> ServerJob<FutureForm> for F
 where
     F: Future<Output = ()>,
 {
@@ -90,7 +90,7 @@ where
     }
 }
 
-impl<F> ReadyJob<NoArgsForm> for F
+impl<F> ServerJob<NoArgsForm> for F
 where
     F: AsyncFnOnce(),
 {
@@ -102,7 +102,7 @@ where
     }
 }
 
-impl<F> ReadyJob<HandleForm> for F
+impl<F> ServerJob<HandleForm> for F
 where
     F: AsyncFnOnce(&ShutdownHandle),
 {
@@ -120,7 +120,7 @@ enum End {
     Forced,
 }
 
-pub(crate) fn run(jobs: impl ReadyJobs, control: &Arc<Control>, timeout: Duration) {
+pub(crate) fn run(jobs: impl ServerJobs, control: &Arc<Control>, timeout: Duration) {
     runtime::block_on(async {
         let ready = control.ready.wait().map(|_| true);
         let stopped = control.draining.wait().map(|_| false);
@@ -139,7 +139,7 @@ pub(crate) fn run(jobs: impl ReadyJobs, control: &Arc<Control>, timeout: Duratio
         let done = async {
             while let Some(result) = group.next().await {
                 if result.is_err() {
-                    error!("an `on_ready` job panicked");
+                    error!("a server job panicked");
                 }
             }
             End::Done
@@ -156,9 +156,9 @@ pub(crate) fn run(jobs: impl ReadyJobs, control: &Arc<Control>, timeout: Duratio
         match end {
             End::Done => {}
             End::Timeout => {
-                warn!("The shutdown timeout has passed: dropping {left} `on_ready` job(s)")
+                warn!("The shutdown timeout has passed: dropping {left} server job(s)")
             }
-            End::Forced => warn!("Stopping now: dropping {left} `on_ready` job(s)"),
+            End::Forced => warn!("Stopping now: dropping {left} server job(s)"),
         }
     });
 }

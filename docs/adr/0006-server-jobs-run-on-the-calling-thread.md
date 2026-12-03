@@ -1,4 +1,4 @@
-# 6. `on_ready` jobs run on the thread that calls `run`
+# 6. Server jobs run on the thread that calls `run`
 
 - Status: Accepted
 - Date: 2026-11-21
@@ -11,7 +11,7 @@ shutdown, and have as few constraints as possible.
 
 ## Decision
 
-- `Server::on_ready(job)` registers a job: a future, an async closure without arguments, or one
+- `Server::job(job)` registers a job: a future, an async closure without arguments, or one
   that takes the server's `&ShutdownHandle`.
 - The jobs run on the thread that calls `run`, in a runtime of the selected kind. When there are
   jobs, the accept thread moves to a thread of its own, so that a job that blocks its thread doesn't
@@ -21,7 +21,7 @@ shutdown, and have as few constraints as possible.
 - A graceful shutdown waits for the jobs until the timeout, and `force()` drops them at once. A
   panicking job is logged. `run` returns once the workers, the accept thread and the jobs are all
   done.
-- The builder keeps each job with its own type, in a nested tuple `(B, Ready<J, K>)`, so that a
+- The builder keeps each job with its own type, in a nested tuple `(B, Job<J, K>)`, so that a
   server is `Send` exactly when its jobs are. The marker is held as `PhantomData<fn() -> K>`, which
   keeps it out of the auto traits.
 - The jobs needn't be `Send` or `'static`. They run only inside `run`, which returns only once they
@@ -35,4 +35,4 @@ shutdown, and have as few constraints as possible.
 ## Consequences
 
 - `Server` has a fourth type parameter for its jobs.
-- Per-worker long-running jobs at startup are not covered; they would need a separate hook.
+- Per-worker long-running tasks at startup are not covered; they would need a separate hook.

@@ -31,7 +31,7 @@ worker that fails to start must not leave the others waiting forever.
 - If fewer than `n` workers report, the accept thread logs how many failed and forces a shutdown,
   since the workers that did start have nothing to finish. The failed worker's panic then reaches
   the caller of `run` through `thread::scope`.
-- Once every worker has reported, the accept thread fires the `ready` signal, which `on_ready` jobs
+- Once every worker has reported, the accept thread fires the `ready` signal, which server jobs
   wait for (see ADR 6).
 
 ## Consequences
