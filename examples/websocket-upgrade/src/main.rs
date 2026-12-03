@@ -1,25 +1,3 @@
-//! WebSockets: a handler checks the handshake with `req.into_websocket()`, and its callback talks to
-//! the client once the connection is upgraded. The callback runs on the worker that served the
-//! request, so it can borrow the worker's states, which needn't be `Send`.
-//!
-//! Run it with `cargo run -p websocket-upgrade`, or on compio with
-//! `cargo run -p websocket-upgrade --features compio`. It listens on `127.0.0.1:9527`, and any
-//! WebSocket client can talk to it, such as `websocat`:
-//!
-//! ```sh
-//! websocat ws://localhost:9527/echo    # echoes each message
-//! websocat ws://localhost:9527/clock   # the time every second, until the server stops
-//! curl -i 127.0.0.1:9527/echo          # 400: not a WebSocket handshake
-//! ```
-//!
-//! An open socket keeps a graceful stop waiting until the shutdown timeout, 5 seconds here. The
-//! clock closes itself as soon as the server starts to stop, while the echo socket doesn't, so it
-//! is dropped when the timeout passes. The echo socket pings the client every 10 seconds, and
-//! ends if the client stops answering.
-//!
-//! The server logs each socket's life at INFO: when it opens, each message, and how it closes. The
-//! thread ID in each line shows which worker serves the socket.
-
 use std::{
     cell::Cell,
     time::{Duration, SystemTime, UNIX_EPOCH},

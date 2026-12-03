@@ -18,7 +18,7 @@ atomic, even when the data never has to leave one core.
   may be `!Send`.
 - `States` holds at most one value per type. Adding a type twice panics, and `merge` panics with a
   list of every type that both sides have. Several values of one type need newtypes.
-- Handlers, middlewares and jobs borrow states as `&T`, and mutate them through `Cell` or
+- Handlers, middlewares and tasks borrow states as `&T`, and mutate them through `Cell` or
   `RefCell`. Response futures are boxed and `!Send`, so they can borrow from their handler and from
   the worker's states.
 - Data that all workers share goes in an `Arc`, and a clone of it is added to each worker's

@@ -147,7 +147,7 @@ fn servers() -> std::sync::MutexGuard<'static, Vec<Weak<Control>>> {
 fn on_signal() {
     let running: Vec<_> = servers().iter().filter_map(Weak::upgrade).collect();
     if running.is_empty() {
-        std::process::exit(130);
+        std::process::exit(130); // 128 + 2(SIGINT)
     }
     for control in running {
         let shutdown = ShutdownHandle(control);

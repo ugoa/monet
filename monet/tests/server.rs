@@ -495,7 +495,7 @@ mod stopping {
     }
 
     #[test]
-    fn a_job_finishes_early_when_the_server_drains() {
+    fn a_task_finishes_early_when_the_server_drains() {
         let (shutdown, rx) = serve(39609, |s| s);
         let mut stream = connect(39609);
         send(&mut stream, "/watch");
@@ -508,7 +508,7 @@ mod stopping {
     }
 
     #[test]
-    fn a_job_can_stop_the_server() {
+    fn a_task_can_stop_the_server() {
         let (_shutdown, rx) = serve(39614, |s| s);
         assert_eq!(get_and_close_path(39614, "/stop-later"), "stopping soon");
         stopped(&rx, Duration::from_secs(5));
@@ -598,7 +598,7 @@ mod stopping {
     }
 }
 
-mod on_ready {
+mod job {
     use std::{
         cell::Cell,
         future::pending,
@@ -636,7 +636,7 @@ mod on_ready {
             let server = Server::new(router as fn() -> Router)
                 .disable_signals()
                 .shutdown_timeout(timeout)
-                .on_ready(make_job());
+                .job(make_job());
             handle_tx.send(server.shutdown_handle()).unwrap();
             server.bind(("127.0.0.1", port)).workers(1).run();
             let _ = tx.send(());
@@ -719,7 +719,7 @@ mod on_ready {
     #[test]
     fn a_panicking_job_does_not_stop_the_server() {
         let (shutdown, rx) = serve(39626, Duration::from_secs(30), || {
-            async |_: &ShutdownHandle| panic!("a background job fails, on purpose")
+            async |_: &ShutdownHandle| panic!("a server job fails, on purpose")
         });
         thread::sleep(Duration::from_millis(100));
         assert_eq!(get_and_close(connect(39626)), "ok");
@@ -733,8 +733,8 @@ mod on_ready {
         let (closure_tx, closure_rx) = mpsc::channel();
         let server = Server::new(router as fn() -> Router)
             .disable_signals()
-            .on_ready(async move { future_tx.send(()).unwrap() })
-            .on_ready(async move || closure_tx.send(()).unwrap());
+            .job(async move { future_tx.send(()).unwrap() })
+            .job(async move || closure_tx.send(()).unwrap());
         let shutdown = server.shutdown_handle();
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
@@ -758,7 +758,7 @@ mod on_ready {
                 .disable_signals()
                 .bind(("127.0.0.1", 39629))
                 .workers(1)
-                .on_ready(async |shutdown: &ShutdownHandle| {
+                .job(async |shutdown: &ShutdownHandle| {
                     assert_eq!(greeting, "hello");
                     runs.set(runs.get() + 1);
                     shutdown.start();
@@ -775,8 +775,8 @@ mod on_ready {
     fn a_server_is_send_when_its_jobs_are() {
         fn assert_send<T: Send>(_: &T) {}
         let shared = std::sync::Arc::new(0);
-        let server = Server::new(router as fn() -> Router)
-            .on_ready(async move |_: &ShutdownHandle| drop(shared));
+        let server =
+            Server::new(router as fn() -> Router).job(async move |_: &ShutdownHandle| drop(shared));
         assert_send(&server);
     }
 
@@ -788,7 +788,7 @@ mod on_ready {
         thread::spawn(move || {
             let server = Server::new(router as fn() -> Router)
                 .disable_signals()
-                .on_ready(async |_: &ShutdownHandle| STARTED.store(true, Ordering::SeqCst));
+                .job(async |_: &ShutdownHandle| STARTED.store(true, Ordering::SeqCst));
             server.shutdown_handle().start();
             server.bind(("127.0.0.1", 39627)).workers(1).run();
             let _ = tx.send(());

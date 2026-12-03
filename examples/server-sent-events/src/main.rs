@@ -1,19 +1,3 @@
-//! Responses that stream: server-sent events with `Sse`, and a plain body with
-//! `Body::from_stream`.
-//!
-//! Run it with `cargo run -p server-sent-events`, or on compio with
-//! `cargo run -p server-sent-events --features compio`, then open http://localhost:9527 in a
-//! browser. It listens on `127.0.0.1:9527`. From a terminal:
-//!
-//! ```sh
-//! curl -N 127.0.0.1:9527/clock # an event every second, and a comment after 5s of silence
-//! curl -N 127.0.0.1:9527/lines # five lines, one every half second
-//! ```
-//!
-//! The clock never ends on its own, but it ends when the server starts a graceful stop, so Ctrl-C
-//! doesn't wait for open pages. The browser then reconnects, and continues from the last event ID
-//! that it saw once the server is back.
-
 use std::{
     convert::Infallible,
     time::{Duration, SystemTime, UNIX_EPOCH},

@@ -23,7 +23,7 @@
   `'static`, because the handler has returned by then. A panic in the callback is logged and ends
   only that connection.
 - The callback takes the socket, then up to 23 of the worker's states, as `&T`, the way handlers
-  and jobs get them. The states outlive every connection, so the callback can borrow them even
+  and tasks get them. The states outlive every connection, so the callback can borrow them even
   though it outlives the handler. Missing states make the handler panic, and so answer with a
   `500`, before the `101` is sent. Because one method accepts callbacks of several shapes, Rust
   can't infer their parameter types, so every parameter's type is written out, the socket's too:

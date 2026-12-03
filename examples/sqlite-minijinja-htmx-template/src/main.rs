@@ -1,16 +1,3 @@
-//! A todo list built with SQLite, minijinja and htmx.
-//!
-//! On tokio it reaches the database through SeaORM, and on compio through Diesel. Both use the same
-//! table, so the same database file works with either runtime.
-//!
-//! ```sh
-//! cd examples/sqlite-minijinja-htmx-template
-//! cargo run                                           # tokio and SeaORM
-//! cargo run --no-default-features --features compio   # compio and Diesel
-//! ```
-//!
-//! Then visit http://127.0.0.1:9527
-
 mod error;
 
 #[cfg(not(feature = "compio"))]

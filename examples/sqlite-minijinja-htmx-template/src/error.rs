@@ -1,7 +1,3 @@
-//! The error of every handler. monet's errors keep their own responses, a bad title is shown next
-//! to its form, and an internal failure is logged with its causes while the client only learns
-//! that something went wrong.
-
 use http::StatusCode;
 use monet::{FormError, IntoResponse, PathError, QueryError, RenderError, Response};
 

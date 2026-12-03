@@ -1,7 +1,7 @@
 //! HTML pages from Jinja templates, with the `view` feature, which is on by default.
 //!
 //! A [`View`] loads every template in a directory. Add it to the states in the app factory, and
-//! [`render!`](crate::render) renders a page with it, from any handler, middleware or job. The
+//! [`render!`](crate::render) renders a page with it, from any handler, middleware or task. The
 //! templates use the Jinja syntax that [minijinja](https://docs.rs/minijinja) implements, with
 //! `{% extends %}`, `{% include %}`, blocks, macros, loops and filters:
 //!
@@ -225,8 +225,8 @@ pub fn render(name: &str, ctx: Context) -> Result<Html, RenderError> {
 /// }
 /// ```
 ///
-/// It renders on a worker's thread, so it works in handlers, middleware and background jobs, but
-/// not in `main` or an `on_ready` job. The startup check can't see it, so a worker without a
+/// It renders on a worker's thread, so it works in handlers, middleware and background tasks, but
+/// not in `main` or a server job. The startup check can't see it, so a worker without a
 /// `View` only fails when it renders, with an error that says the `View` is missing.
 #[macro_export]
 macro_rules! render {
@@ -482,7 +482,7 @@ mod tests {
     }
 
     #[test]
-    fn a_background_job_renders_too() {
+    fn a_background_task_renders_too() {
         struct Sent(RefCell<String>);
         let dir = Views::new(&[("mail.txt", "dear {{ name }}")]);
         async fn signup(_: Request, worker: &Worker) -> &'static str {
@@ -500,7 +500,7 @@ mod tests {
         block_on(async {
             client.request(Method::POST, "/").await;
             enter(None);
-            client.run_jobs().await;
+            client.run_tasks().await;
         });
         assert_eq!(*client.states().expect::<Sent>().0.borrow(), "dear ann");
     }

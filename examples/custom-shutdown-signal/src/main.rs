@@ -1,19 +1,3 @@
-//! The server chooses its own stop triggers with `shutdown_signal`: SIGTERM, SIGHUP, or an uptime
-//! limit of 10 minutes. Each one stops the server gracefully. monet then leaves SIGINT alone, so
-//! Ctrl-C still ends the process at once.
-//!
-//! Run it with `cargo run -p custom-shutdown-signal`, or on compio with
-//! `cargo run -p custom-shutdown-signal --features compio`. It prints its pid and listens on
-//! `127.0.0.1:9527`. In another terminal:
-//!
-//! ```sh
-//! curl 127.0.0.1:9527/slow &  # a 5s request, then within 5s:
-//! kill -HUP <pid>             # the request still gets its answer, then the server stops
-//! ```
-//!
-//! `monet::signal` waits for a signal on whichever runtime monet uses, so the example is the same
-//! on both.
-
 use std::{process, time::Duration};
 
 use monet::{Request, Router, fc::prelude::*, get, rt::time::sleep};

@@ -15,7 +15,7 @@ and there must always be a way to stop it at once.
   can wait for it, and checking it is cheap.
 - `ShutdownHandle` wraps the `Control`. `start()` fires `draining` and wakes the accept thread.
   `force()` fires `forced` and then calls `start()`. `started()` resolves once `draining` has fired,
-  so that long-running jobs can finish early. Every worker has a `ShutdownHandle` as a state, unless
+  so that long-running work can finish early. Every worker has a `ShutdownHandle` as a state, unless
   the factory added one itself, and `Server::shutdown_handle()` returns one before the server runs.
 - A stop requested during startup takes effect once every worker has started. The accept thread
   checks `draining` before each wait, so that a stop requested before the poller existed isn't
@@ -23,7 +23,7 @@ and there must always be a way to stop it at once.
 - When the accept thread stops, each worker's inbox closes and the worker drains. It stops reading
   its inbox, because a closed inbox would yield `None` again at once. Each connection gets hyper's
   graceful shutdown: an idle one closes at once, and a busy one finishes its request with
-  `Connection: close`. The worker stops once it has no connections and no running or queued jobs,
+  `Connection: close`. The worker stops once it has no connections and no running or queued tasks,
   when the shutdown timeout (30 seconds by default) has passed, or at once when `forced` fires.
 - SIGINT and SIGTERM are handled with `ctrlc` and its `termination` feature, which also catches
   SIGHUP on Unix. The handler is installed once per process and keeps a registry of running servers.
