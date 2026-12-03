@@ -30,7 +30,8 @@ The server serves HTTPS on `127.0.0.1:9443` and plain HTTP on `127.0.0.1:9527`.
 
 ## Try it
 
-Open `https://localhost:9443` in a browser. From a terminal, point curl at that authority:
+Open `https://localhost:9443` in a browser: it trusts the certificate, because `mkcert -install` added
+mkcert's authority to the system. From a terminal, point curl at that authority.
 
 ```sh
 CA="$(mkcert -CAROOT)/rootCA.pem"
