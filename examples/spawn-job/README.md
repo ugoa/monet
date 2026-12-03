@@ -23,10 +23,8 @@ handler runs on that worker, so check it over the same connection:
 ```sh
 curl 127.0.0.1:9527/status
 curl 127.0.0.1:9527/fire                                      # stdout after 1s: plain task done
-curl 127.0.0.1:9527/refresh                                   # cache warmed: false, 1 queued, 0 done
-curl 127.0.0.1:9527/status
-curl --rate 1/s 127.0.0.1:9527/refresh                        # cache warmed: true, 1 queued, 1 done
-curl 127.0.0.1:9527/status
+curl 127.0.0.1:9527/refresh 127.0.0.1:9527/status             # cache warmed: false, 1 queued, 0 done
+curl --rate 1/s 127.0.0.1:9527/refresh 127.0.0.1:9527/status  # cache warmed: true, 1 queued, 1 done
 ```
 
 ## Server jobs
