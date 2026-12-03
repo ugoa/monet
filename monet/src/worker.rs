@@ -23,9 +23,7 @@ use hyper::{server::conn::http1, service::service_fn};
 use tracing::{debug, error, info, warn};
 
 use crate::{
-    IntoResponse, Response, Router, acceptor,
-    router::report_missing,
-    runtime,
+    IntoResponse, Response, Router, acceptor, runtime,
     server::IntoApp,
     shutdown::{Shutdown, ShutdownHandle},
     state::{StateMetadata, States},
@@ -216,11 +214,6 @@ pub fn run<R>(
         let states = states.add(worker);
         #[cfg(feature = "view")]
         crate::view::enter(states.get::<crate::View>().cloned());
-
-        let problems = router.missing(&states);
-        if !problems.is_empty() {
-            panic!("{}", report_missing(problems, &states));
-        }
 
         queue.set_states(&states);
 

@@ -62,7 +62,6 @@
 
 ## Consequences
 
-- The startup check of missing states doesn't cover the fallback's states yet.
 - Windows reserved device names such as `CON` are not rejected.
 - A file that shrinks between reading its metadata and reading its contents gives a body shorter
   than its `Content-Length`.

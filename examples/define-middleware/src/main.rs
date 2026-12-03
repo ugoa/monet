@@ -1,10 +1,7 @@
 use std::cell::{Cell, RefCell};
 
 use http::{HeaderValue, StatusCode};
-use monet::{
-    IntoResponse, Middleware, Next, Request, Response, ResponseFut, Router, States, get,
-    state::StateMetadata,
-};
+use monet::{IntoResponse, Middleware, Next, Request, Response, ResponseFut, Router, States, get};
 
 async fn log(req: Request, next: Next<'_>) -> Response {
     println!("{} {}", req.method(), req.uri());
@@ -68,10 +65,6 @@ impl Middleware for RequireToken {
                 _ => (StatusCode::UNAUTHORIZED, "missing or wrong token").into_response(),
             }
         })
-    }
-
-    fn need(&self, out: &mut Vec<StateMetadata>) {
-        out.push(StateMetadata::of::<Tokens>());
     }
 }
 

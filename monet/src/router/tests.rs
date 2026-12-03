@@ -98,7 +98,6 @@ mod states {
     use crate::{
         Middleware, Next, Request, Response, Router, States, get,
         response::ResponseFut,
-        state::StateMetadata,
         test::{TestClient, text},
     };
 
@@ -143,10 +142,6 @@ mod states {
                 audit.0.set(audit.0.get() + 10);
                 next.run(req).await
             })
-        }
-
-        fn need(&self, out: &mut Vec<StateMetadata>) {
-            out.push(StateMetadata::of::<Audit>());
         }
     }
 
@@ -223,66 +218,10 @@ mod states {
 
     #[test]
     fn modules_can_be_merged_and_nested_without_any_state_type() {
-        let router = Router::new()
+        let _router = Router::new()
             .merge(Router::new().at("/banner", get(banner)))
             .nest("/a", auth_router())
             .nest("/b", auth_router());
-        router.validate(&all_states()).unwrap();
-    }
-
-    #[test]
-    fn validate_checks_the_middleware_of_a_route_with_only_a_method_fallback() {
-        async fn any_method(_req: Request) -> &'static str {
-            "any"
-        }
-
-        let router = Router::new()
-            .at("/any", crate::router::fallback(any_method))
-            .wrap(count_visits);
-        let message = router.validate(&States::new()).unwrap_err();
-        assert!(message.contains("count_visits"), "{message}");
-        assert!(message.contains("Visits"), "{message}");
-    }
-
-    #[test]
-    fn validate_reports_everything_that_is_missing() {
-        async fn fallback(_req: Request, _cfg: &Config) -> &'static str {
-            "not found"
-        }
-
-        let router = Router::new()
-            .at("/banner", get(banner))
-            .nest("/auth", auth_router())
-            .fallback(fallback)
-            .wrap(AuditMw)
-            .wrap(count_visits);
-
-        let states = States::new().add(Auth(Cell::new(0)));
-        let message = router.validate(&states).unwrap_err();
-
-        for expected in [
-            "handler `",
-            "banner",
-            "fallback",
-            "needs the state `",
-            "Config",
-            "Visits",
-            "Audit",
-            "middleware `",
-            "AuditMw",
-            "count_visits",
-            "the states of this worker are: [",
-            "Auth]",
-        ] {
-            assert!(
-                message.contains(expected),
-                "`{expected}` is missing from:\n{message}"
-            );
-        }
-        assert!(!message.contains("`login` needs"), "{message}");
-        assert_eq!(message.matches("AuditMw").count(), 1, "{message}");
-
-        router.validate(&all_states()).unwrap();
     }
 
     #[test]
@@ -484,19 +423,6 @@ mod states {
             assert_eq!(text(resp).await, "276");
         });
     }
-
-    #[test]
-    fn all_23_missing_states_are_reported() {
-        let router = Router::new().at("/sum", get(sum_of_all));
-        let message = router.validate(&States::new()).unwrap_err();
-
-        for n in 1..=23 {
-            assert!(
-                message.contains(&format!("P{n}`")),
-                "P{n} is missing from:\n{message}"
-            );
-        }
-    }
 }
 
 mod path_errors {
@@ -563,7 +489,7 @@ mod fallbacks {
     use http::{Method, StatusCode};
 
     use crate::{
-        Request, Router, States, get,
+        Request, Router, get,
         router::{fallback, post},
         test::{TestClient, TestRequest, text},
     };
@@ -846,17 +772,6 @@ mod fallbacks {
         Router::new()
             .nest("/api", Router::new().fallback(api_fallback))
             .nest("/api", Router::new().fallback(site_fallback));
-    }
-
-    #[test]
-    fn validate_checks_nested_fallbacks() {
-        struct Missing;
-        async fn needs_state(_req: Request, _m: &Missing) -> &'static str {
-            "never"
-        }
-        let router = Router::new().nest("/api", Router::new().fallback(needs_state));
-        let message = router.validate(&States::new()).unwrap_err();
-        assert!(message.contains("Missing"), "{message}");
     }
 }
 

@@ -13,7 +13,7 @@ use crate::{
     request::Request,
     response::{IntoResponse, ResponseFut},
     router::Next,
-    state::{StateMetadata, States},
+    state::States,
 };
 
 pub trait Middleware: Any {
@@ -24,8 +24,6 @@ pub trait Middleware: Any {
         request: Request,
         next: Next<'a>,
     ) -> ResponseFut<'a>;
-
-    fn need(&self, _out: &mut Vec<StateMetadata>) {}
 
     fn name(&self) -> &str {
         type_name::<Self>()
@@ -123,10 +121,6 @@ macro_rules! impl_middleware {
                 Box::pin(async move {
                     (self.0)(req, next, $(states.expect::<$s>()),+).await.into_response()
                 })
-            }
-
-            fn need(&self, out: &mut Vec<StateMetadata>) {
-                $(out.push(StateMetadata::of::<$s>());)+
             }
 
             fn name(&self) -> &str {
