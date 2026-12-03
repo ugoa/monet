@@ -14,21 +14,19 @@ async fn hello(req: Request) -> String {
 }
 
 /// The certificate chain and private key from the PEM files that `TLS_CERT` and `TLS_KEY` name,
-/// or a self-signed certificate for `localhost`.
+/// or else from the ones that mkcert made in `certs/`.
 fn certificate() -> (Vec<CertificateDer<'static>>, PrivateKeyDer<'static>) {
-    if let (Ok(cert), Ok(key)) = (env::var("TLS_CERT"), env::var("TLS_KEY")) {
-        let chain = CertificateDer::pem_file_iter(&cert)
-            .and_then(|certs| certs.collect())
-            .unwrap_or_else(|e| panic!("cannot read the certificates in {cert}: {e}"));
-        let key = PrivateKeyDer::from_pem_file(&key)
-            .unwrap_or_else(|e| panic!("cannot read the private key in {key}: {e}"));
-        return (chain, key);
-    }
-    let certified = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()])
-        .expect("should make a self-signed certificate");
-    let key = PrivateKeyDer::try_from(certified.key_pair.serialize_der())
-        .expect("should encode the key of the self-signed certificate");
-    (vec![certified.cert.der().clone()], key)
+    let file = |var: &str, default: &str| {
+        env::var(var).unwrap_or_else(|_| format!("{}/certs/{default}", env!("CARGO_MANIFEST_DIR")))
+    };
+    let (cert, key) = (file("TLS_CERT", "cert.pem"), file("TLS_KEY", "key.pem"));
+    let hint = "make them with mkcert, as the README shows";
+    let chain = CertificateDer::pem_file_iter(&cert)
+        .and_then(|certs| certs.collect())
+        .unwrap_or_else(|e| panic!("cannot read the certificates in {cert}: {e}; {hint}"));
+    let key = PrivateKeyDer::from_pem_file(&key)
+        .unwrap_or_else(|e| panic!("cannot read the private key in {key}: {e}; {hint}"));
+    (chain, key)
 }
 
 fn main() {

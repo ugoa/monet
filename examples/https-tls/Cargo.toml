@@ -1,5 +1,5 @@
 [package]
-name = "tls"
+name = "https-tls"
 version = "0.0.0"
 edition = { workspace = true }
 publish = false
@@ -11,8 +11,6 @@ compio = ["monet/compio-rt"]
 monet = { workspace = true, features = ["tls"] }
 # The crypto provider of monet's `rustls`. An app picks one, `ring` or `aws_lc_rs`.
 rustls = { version = "0.23.27", default-features = false, features = ["ring"] }
-# Only to make a self-signed certificate when none is given.
-rcgen = "0.13.2"
 
 [lints]
 workspace = true
