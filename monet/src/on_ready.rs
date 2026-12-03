@@ -17,6 +17,7 @@ type JobFut<'h> = Pin<Box<dyn Future<Output = ()> + 'h>>;
 #[doc(hidden)]
 pub trait ReadyJobs {
     fn is_empty(&self) -> bool;
+
     fn start<'h>(self, shutdown: &'h ShutdownHandle, jobs: &mut Vec<JobFut<'h>>)
     where
         Self: 'h;

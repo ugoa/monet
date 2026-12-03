@@ -262,7 +262,7 @@ impl Acceptor {
         }
 
         let mut events = Events::new();
-        let result = 'accept: loop {
+        let result = 'outer: loop {
             if control.draining.has_fired() {
                 break Ok(());
             }
@@ -278,10 +278,10 @@ impl Acceptor {
                     continue;
                 };
                 if !self.accept_ready(listener) {
-                    break 'accept Ok(());
+                    break 'outer Ok(());
                 }
                 if let Err(e) = poller.modify(listener, Event::readable(key)) {
-                    break 'accept Err(e);
+                    break 'outer Err(e);
                 }
             }
         };
@@ -310,6 +310,7 @@ impl Acceptor {
         }
     }
 
+    // Dispatch new conection to workers in round-robin fashion
     fn dispatch(&mut self, mut stream: Stream) -> bool {
         while !self.workers.is_empty() {
             let i = self.next % self.workers.len();
