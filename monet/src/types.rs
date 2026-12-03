@@ -52,9 +52,12 @@ impl<T> std::ops::DerefMut for Query<T> {
     }
 }
 
+/// An HTML response: the body, sent with `Content-Type: text/html; charset=utf-8`. The body is a
+/// `String` unless another type is named, so a handler that returns a rendered page can write
+/// plain `Html`, as in `Result<Html>`.
 #[derive(Clone, Copy, Debug)]
 #[must_use]
-pub struct Html<T>(pub T);
+pub struct Html<T = String>(pub T);
 
 pub(super) fn has_content_type(headers: &HeaderMap, expected_content_type: &mime::Mime) -> bool {
     let Some(content_type) = headers.get(header::CONTENT_TYPE) else {

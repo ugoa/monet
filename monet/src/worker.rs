@@ -214,6 +214,8 @@ pub fn run<R>(
         }
         let (worker, queue) = Worker::new();
         let states = states.add(worker);
+        #[cfg(feature = "view")]
+        crate::view::enter(states.get::<crate::View>().cloned());
 
         let problems = router.missing(&states);
         if !problems.is_empty() {

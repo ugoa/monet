@@ -381,6 +381,62 @@ async fn clock(_req: Request) -> Sse {
 
 The `server-sent-events` example shows both.
 
+### HTML templates
+
+The `view` feature, which is on by default, renders HTML pages from Jinja templates, with minijinja
+underneath, so an app needs no template crate of its own. An app without pages can leave it out
+with `default-features = false, features = ["tokio-rt", "tracing"]`. `View::new(dir)` loads every
+template in a directory. Add it to the states in the app factory, and `render!` renders a page
+with it:
+
+```rust
+use monet::{Request, View, render, response::Result, types::Html};
+
+async fn todos(_req: Request, store: &Store) -> Result<Html> {
+    let todos = store.list().await?;
+    Ok(render!("todos.html", todos, title => "My todos")?)
+}
+
+let view = View::new(concat!(env!("CARGO_MANIFEST_DIR"), "/templates"));
+Server::new(move || (router(), States::new().add(view.clone())))
+```
+
+The template's name comes first in `render!`, and its variables follow:
+
+- **A name alone**, such as `todos`, passes the variable of that name.
+- **`name => value`** passes any value under that name.
+- **`..value`** passes the fields of a struct as variables, which suits data that already lives in a
+  struct, or that several templates share. A named variable wins over a field of the same name, as
+  in Rust's struct update syntax.
+- **With no variables**, it's just `render!("about.html")`.
+
+A variable can be anything that implements `Serialize`, and the result is a
+`Result<Html, RenderError>`.
+
+- **A broken template stops the server at startup.** `View::new` reads and checks every template
+  in the directory, so a missing directory or a syntax error panics with the path and the line,
+  rather than failing the first request for that page. Files whose names start with `.` are
+  skipped.
+- **A template is named by its path in the directory**, such as `partials/nav.html`, which is also
+  the name that `{% extends %}` and `{% include %}` take.
+- **A relative directory is relative to where the process runs**, which differs between
+  `cargo run` and a deployment, so build the path from `CARGO_MANIFEST_DIR` during development.
+  `View::default()` loads `templates`.
+- **Load it once and share it.** Clones of a `View` share its templates, so build it before the
+  server and add a clone to each worker's states.
+- **`render!` uses the `View` of the worker it runs on**, so it works in handlers, middleware and
+  background jobs, but not in `main` or an `on_ready` job. A handler doesn't list the `View` among
+  its parameters, so the startup check can't see that it needs one: a worker without a `View` fails
+  when it renders, with an error that says the `View` is missing.
+- **Values are HTML-escaped** in templates whose names end in `.html`, `.htm` or `.xml`. The `safe`
+  filter marks a value that is already HTML.
+- **A template that fails to render is a `500`.** The `RenderError` names the template and the
+  line in the log, while the client only sees that the page failed, because the details can reveal
+  the template's source.
+
+The `sqlite-minijinja-htmx-template` example is a todo list built this way, and it uses both ways of
+passing variables.
+
 ### WebSockets
 
 The `ws` feature adds WebSockets, on both runtimes. A handler checks the handshake with
