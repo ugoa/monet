@@ -22,5 +22,4 @@
   includes `HEAD` whenever the route has `GET`.
 - `Layers` implements `Clone` by hand, because deriving it would require its type parameter to be
   `Clone`.
-- The report of missing states lists each problem once, even when a middleware wraps many routes.
 

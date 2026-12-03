@@ -21,7 +21,7 @@ use crate::{
     request::Request,
     response::{IntoResponse, Response, ResponseFut},
     router::url::{FALLBACK_PARAM_WILDCARD, NEST_TAIL_PARAM_WILDCARD, insert_matched_params},
-    state::{StateMetadata, States},
+    state::States,
 };
 
 type RouteId = usize;
@@ -350,57 +350,6 @@ impl Router {
         self
     }
 
-    pub fn validate(&self, states: &States) -> Result<(), String> {
-        let problems = self.missing(states);
-        if problems.is_empty() {
-            Ok(())
-        } else {
-            Err(report_missing(problems, states))
-        }
-    }
-
-    pub(crate) fn missing(&self, states: &States) -> Vec<(String, &'static str)> {
-        let mut problems: Vec<(String, &'static str)> = Vec::new();
-
-        let check_handler = |problems: &mut Vec<(String, &'static str)>,
-                             handler: &Rc<dyn Handler>| {
-            let mut needs = Vec::new();
-            handler.need(&mut needs);
-            record(problems, states, "handler", handler.name(), needs);
-        };
-        let check_middleware = |problems: &mut Vec<(String, &'static str)>,
-                                middleware: &Rc<dyn Middleware>| {
-            let mut needs = Vec::new();
-            middleware.need(&mut needs);
-            record(problems, states, "middleware", middleware.name(), needs);
-        };
-
-        if let Some(fallback) = &self.fallback {
-            check_handler(&mut problems, fallback);
-        }
-        for route in &self.routes {
-            let mut layers_of_route: Vec<&Layers> = Vec::new();
-            match route {
-                Route::Service(layers) => layers_of_route.push(layers),
-                Route::FallBack(handler) => check_handler(&mut problems, handler),
-                Route::MethodRoute(mr) => {
-                    layers_of_route.extend(mr.map.values());
-                    layers_of_route.push(&mr.fallback);
-                }
-            }
-            for layers in layers_of_route {
-                let shared = layers.0.borrow();
-                check_handler(&mut problems, &shared.handler);
-                shared
-                    .middlewares
-                    .iter()
-                    .for_each(|mw| check_middleware(&mut problems, mw));
-            }
-        }
-
-        problems
-    }
-
     fn route_id(&self, path: &str) -> Option<RouteId> {
         self.id_to_path
             .iter()
@@ -663,36 +612,4 @@ fn concat_path(prefix: &str, rest: &str) -> String {
     } else {
         format!("{prefix}{rest}")
     }
-}
-
-fn record(
-    problems: &mut Vec<(String, &'static str)>,
-    states: &States,
-    kind: &str,
-    name: &str,
-    needs: Vec<StateMetadata>,
-) {
-    for need in needs {
-        if !states.contains_id(need.id) {
-            let problem = (format!("{kind} `{name}`"), need.name);
-            if !problems.contains(&problem) {
-                problems.push(problem);
-            }
-        }
-    }
-}
-
-pub(crate) fn report_missing(mut problems: Vec<(String, &'static str)>, states: &States) -> String {
-    problems.sort();
-    problems.dedup();
-
-    let mut message = String::from("missing state:\n");
-    for (who, state) in &problems {
-        message.push_str(&format!("  {who} needs the state `{state}`\n"));
-    }
-    message.push_str(&format!(
-        "the states of this worker are: [{}]\nadd the missing ones with `States::new().add(..)`",
-        states.names().join(", ")
-    ));
-    message
 }

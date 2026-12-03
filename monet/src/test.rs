@@ -50,7 +50,6 @@ use http_body_util::BodyExt;
 use crate::{
     IntoApp, Request, Response, ResponseFut, Router, ShutdownHandle, States, Worker,
     body::Body,
-    router::report_missing,
     shutdown::Control,
     worker::{Queue, TaskFut},
 };
@@ -68,10 +67,6 @@ pub struct TestClient {
 
 impl TestClient {
     /// Takes the app as a server's initializer returns it: a router, or a router and its states.
-    ///
-    /// # Panics
-    ///
-    /// Panics if a route needs a state that the app doesn't provide, as a server does at start.
     pub fn new(app: impl IntoApp) -> Self {
         let (router, mut states) = app.into_app();
         if !states.contains::<ShutdownHandle>() {
@@ -79,10 +74,6 @@ impl TestClient {
         }
         let (worker, queue) = Worker::new();
         let states = states.add(worker);
-        let problems = router.missing(&states);
-        if !problems.is_empty() {
-            panic!("{}", report_missing(problems, &states));
-        }
         queue.set_states(&states);
         Self {
             router,
@@ -316,9 +307,10 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "Hits")]
-    fn an_app_that_lacks_a_state_that_a_route_needs_is_rejected() {
+    #[should_panic(expected = "no state of type `monet::test::tests::Hits`")]
+    fn a_route_that_needs_a_missing_state_panics_when_it_runs() {
         let (router, _) = app();
-        TestClient::new(router);
+        let client = TestClient::new(router);
+        crate::runtime::block_on(client.request(Method::GET, "/hits"));
     }
 }

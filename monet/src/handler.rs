@@ -6,15 +6,13 @@ use std::{
 use crate::{
     request::Request,
     response::{IntoResponse, ResponseFut},
-    state::{StateMetadata, States},
+    state::States,
 };
 
 /// `Any` to keep Handler's type information by downcast Any, useful to check
 /// if a fallback handler is builtin or user customized
 pub trait Handler: Any {
     fn call<'a>(&'a self, states: &'a States, req: Request) -> ResponseFut<'a>;
-
-    fn need(&self, _out: &mut Vec<StateMetadata>) {}
 
     fn name(&self) -> &str {
         type_name::<Self>()
@@ -100,10 +98,6 @@ macro_rules! impl_handler {
                 Box::pin(async move {
                     (self.0)(req, $(states.expect::<$s>()),+).await.into_response()
                 })
-            }
-
-            fn need(&self, out: &mut Vec<StateMetadata>) {
-                $(out.push(StateMetadata::of::<$s>());)+
             }
 
             fn name(&self) -> &str {

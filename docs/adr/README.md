@@ -5,7 +5,7 @@ next number when making such a decision, and mark a record as superseded rather 
 deleting it.
 
 - [1. Thread-per-core workers own their states](0001-thread-per-core-workers-own-their-states.md)
-- [2. Startup checks and the startup barrier](0002-startup-checks-and-the-startup-barrier.md)
+- [2. The startup barrier](0002-the-startup-barrier.md)
 - [3. One accept thread with round-robin dispatch](0003-one-accept-thread-with-round-robin-dispatch.md)
 - [4. Graceful shutdown and signals](0004-graceful-shutdown-and-signals.md)
 - [5. Background tasks belong to a worker](0005-background-tasks-belong-to-a-worker.md)

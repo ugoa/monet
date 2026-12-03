@@ -239,6 +239,10 @@ invalid header. `Redirect::to(uri)` answers with a `303 See Other`, the usual re
   the same type, wrap each one in its own newtype, such as `struct PrimaryDb(Db)`.
 - **Modules can bring their own states.** A module can provide both a `Router` and a `States`, and
   the app combines them with `Router::merge` and `States::merge`.
+- **A missing state fails the request that needs it.** monet doesn't check the states when the
+  server starts. A handler or middleware that asks for a state that its worker lacks panics when it
+  runs: the client gets a `500`, and the log names the missing type and the states that the worker
+  has.
 
 ### Requests
 
@@ -425,9 +429,8 @@ A variable can be anything that implements `Serialize`, and the result is a
 - **Load it once and share it.** Clones of a `View` share its templates, so build it before the
   server and add a clone to each worker's states.
 - **`render!` uses the `View` of the worker it runs on**, so it works in handlers, middleware and
-  background tasks, but not in `main` or a server job. A handler doesn't list the `View` among
-  its parameters, so the startup check can't see that it needs one: a worker without a `View` fails
-  when it renders, with an error that says the `View` is missing.
+  background tasks, but not in `main` or a server job. On a worker without a `View`, it returns an
+  error that says the `View` is missing.
 - **Values are HTML-escaped** in templates whose names end in `.html`, `.htm` or `.xml`. The `safe`
   filter marks a value that is already HTML.
 - **A template that fails to render is a `500`.** The `RenderError` names the template and the
@@ -524,8 +527,8 @@ fn the_home_page_greets() {
 - **A `HEAD` response has no body**, as on a connection, where the server drops it.
 - **Background tasks wait for `client.run_tasks()`**, which runs them, and the tasks that they
   spawn, until none is left. `client.states()` shows what they changed.
-- **`TestClient::new` checks the app's states as a server does at start**, and panics if a route
-  needs one that the app lacks.
+- **A route that needs a missing state panics when the test sends it a request**, with a message
+  that names the state, so testing each route also tests that the app provides its states.
 
 ## Status
 
