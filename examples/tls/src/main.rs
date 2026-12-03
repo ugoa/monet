@@ -1,22 +1,3 @@
-//! HTTPS with HTTP/2, next to plain HTTP.
-//!
-//! Run it with `cargo run -p tls`, or on compio with `cargo run -p tls --features compio`. It
-//! serves HTTPS on `127.0.0.1:9443` and plain HTTP on `127.0.0.1:9527`. In another terminal:
-//!
-//! ```sh
-//! curl -k https://127.0.0.1:9443             # HTTP/2.0, since curl offers it during the handshake
-//! curl -k --http1.1 https://127.0.0.1:9443   # HTTP/1.1
-//! curl http://127.0.0.1:9527                 # HTTP/1.1, without TLS
-//! ```
-//!
-//! `-k` tells curl to accept the self-signed certificate that the example makes for `localhost`
-//! when it is given none. A browser warns about that certificate in the same way. To serve a real
-//! one, such as a Let's Encrypt certificate, pass its files:
-//!
-//! ```sh
-//! TLS_CERT=fullchain.pem TLS_KEY=privkey.pem cargo run -p tls
-//! ```
-
 use std::{env, sync::Arc};
 
 use monet::{

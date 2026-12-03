@@ -1,7 +1,3 @@
-//! The store on compio, through Diesel. Diesel's calls block, so each one runs in compio's thread
-//! pool, and the worker thread keeps serving other requests in the meantime. Each worker has one
-//! connection, so its queries run one at a time; SQLite runs its writes one at a time anyway.
-
 use std::sync::{Arc, Mutex, PoisonError};
 
 use anyhow::anyhow;

@@ -1,6 +1,3 @@
-//! The store on tokio, through SeaORM. Each worker has its own small pool of connections, which
-//! runs on the worker's own runtime.
-
 use sea_orm::{
     ActiveValue::Set, ConnectOptions, ConnectionTrait, Database, DatabaseConnection, QueryOrder,
     entity::prelude::*,

@@ -1,17 +1,3 @@
-//! Press Ctrl-C once to stop the server gracefully, and a second time to stop it now. The server
-//! also stops when a handler asks it to, and by itself after 10 minutes.
-//!
-//! Run it with `cargo run -p graceful-shutdown`, then try these in another terminal. It listens on
-//! `127.0.0.1:9527`.
-//!
-//! ```sh
-//! curl 127.0.0.1:9527/slow       # press Ctrl-C within 5s: the request still gets its answer
-//! curl 127.0.0.1:9527/log/hello  # buffered, and written out once the server has stopped
-//! curl 127.0.0.1:9527/quit       # a handler stops the server
-//! ```
-//!
-//! A graceful stop waits up to 10s for requests to finish, then drops what is left.
-
 use std::{
     sync::{Arc, Mutex},
     thread,

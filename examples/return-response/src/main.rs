@@ -1,28 +1,3 @@
-//! The types a handler can return, and how each one sets the status, the headers and the body.
-//!
-//! Run it with `cargo run -p return-response`, then try these in another terminal. It listens on
-//! `127.0.0.1:9527`.
-//!
-//! ```sh
-//! curl -i 127.0.0.1:9527/str
-//! curl -i 127.0.0.1:9527/string
-//! curl -i 127.0.0.1:9527/status
-//! curl -i 127.0.0.1:9527/status-and-body
-//! curl -i 127.0.0.1:9527/html
-//! curl -i 127.0.0.1:9527/json
-//! curl -i 127.0.0.1:9527/form
-//! curl -i 127.0.0.1:9527/bytes
-//! curl -i 127.0.0.1:9527/headers
-//! curl -i 127.0.0.1:9527/headers-and-body
-//! curl -i 127.0.0.1:9527/created
-//! curl -i 127.0.0.1:9527/accepted
-//! curl -i 127.0.0.1:9527/cookies/set
-//! curl -i 127.0.0.1:9527/cookies/clear
-//! curl -i 127.0.0.1:9527/redirect
-//! curl -i 127.0.0.1:9527/empty
-//! curl -i 127.0.0.1:9527/builder
-//! ```
-
 use bytes::Bytes;
 use http::{HeaderMap, HeaderValue, StatusCode, header};
 use monet::{
