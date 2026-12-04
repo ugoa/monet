@@ -5,7 +5,6 @@ pub(crate) mod url;
 use core::panic;
 use std::{
     any::Any,
-    cell::RefCell,
     collections::{HashMap, hash_map::Entry},
     future::ready,
     rc::Rc,
@@ -42,55 +41,42 @@ pub struct Router {
 #[derive(Debug)]
 pub enum Route {
     MethodRoute(MethodRoute),
-    Service(CallChain),
+    Service(Chain),
     FallBack(Rc<dyn Handler>),
 }
 
 #[derive(Debug)]
 pub struct MethodRoute {
-    pub map: HashMap<Method, CallChain>,
-    /// Answers the methods that `map` doesn't have: a `405` by default, or the route's fallback.
-    /// `wrap` wraps it like the other methods, so that a middleware such as `Cors` can answer a
-    /// method that the route doesn't handle.
-    pub(crate) fallback: CallChain,
+    pub map: HashMap<Method, Chain>,
+    pub(crate) fallback: Chain,
 }
 
 impl Default for MethodRoute {
     fn default() -> Self {
-        let default_fallback = MethodNotAllowed(HeaderValue::from_static(""));
+        let default_fallback = MethodNotAllowed("".to_string());
         Self {
             map: HashMap::new(),
-            fallback: CallChain::new(default_fallback),
+            fallback: Chain::new(default_fallback),
         }
     }
 }
 
-#[derive(Debug)]
-pub struct CallChain(Rc<RefCell<SharedLayers>>);
-
-impl Clone for CallChain {
-    fn clone(&self) -> Self {
-        CallChain(Rc::clone(&self.0))
-    }
-}
-
-#[derive(Debug)]
-pub struct SharedLayers {
-    pub handler: Rc<dyn Handler>,
+#[derive(Debug, Clone)]
+pub struct Chain {
     pub middlewares: Vec<Rc<dyn Middleware>>,
+    pub handler: Rc<dyn Handler>,
 }
 
-pub struct Next<'a> {
-    layers: Rc<RefCell<SharedLayers>>,
-    states: &'a States,
-    cursor: usize,
-}
+impl Chain {
+    pub(crate) fn new(handler: impl Handler) -> Self {
+        Chain {
+            middlewares: vec![],
+            handler: Rc::new(handler),
+        }
+    }
 
-impl std::fmt::Debug for Next<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Next")
-            .field("cursor", &self.cursor)
-            .finish()
+    pub(crate) fn push(&mut self, m: Rc<dyn Middleware>) {
+        self.middlewares.push(m.clone());
     }
 }
 
@@ -368,25 +354,26 @@ impl Router {
     }
 }
 
-impl CallChain {
-    pub(crate) fn new(handler: impl Handler) -> Self {
-        CallChain(Rc::new(RefCell::new(SharedLayers {
-            handler: Rc::new(handler),
-            middlewares: Default::default(),
-        })))
-    }
+pub struct Next<'a> {
+    chain: Chain,
+    cursor: usize,
+    states: &'a States,
+}
 
-    pub(crate) fn push(&mut self, m: Rc<dyn Middleware>) {
-        self.0.borrow_mut().middlewares.push(m.clone());
+impl std::fmt::Debug for Next<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Next")
+            .field("cursor", &self.cursor)
+            .finish()
     }
 }
 
 impl<'a> Next<'a> {
-    pub(crate) fn new(layers: &CallChain, states: &'a States) -> Self {
+    pub(crate) fn new(chain: &Chain, states: &'a States) -> Self {
         Self {
-            layers: Rc::clone(&layers.0),
+            chain: chain.clone(),
             states,
-            cursor: layers.0.borrow().middlewares.len(),
+            cursor: chain.middlewares.len(),
         }
     }
 
@@ -395,10 +382,10 @@ impl<'a> Next<'a> {
 
         if self.cursor > 0 {
             self.cursor -= 1;
-            let mw: Rc<dyn Middleware> = self.layers.borrow().middlewares[self.cursor].clone();
+            let mw: Rc<dyn Middleware> = self.chain.middlewares[self.cursor].clone();
             mw.transform(states, req, self).await
         } else {
-            let handler: Rc<dyn Handler> = self.layers.borrow().handler.clone();
+            let handler: Rc<dyn Handler> = self.chain.handler.clone();
             handler.call(states, req).await
         }
     }
@@ -460,7 +447,7 @@ impl Route {
                             }
                         };
                     });
-                    this.update_allow();
+                    this.update_allow_header();
                 }
             }
         }
@@ -479,9 +466,7 @@ impl Route {
         }
         self
     }
-}
 
-impl Route {
     // Copies the layers instead of sharing them, so that a later `wrap` adds its middleware to
     // each copy once.
     fn deep_clone(&self) -> Self {
@@ -490,23 +475,13 @@ impl Route {
                 map: mr
                     .map
                     .iter()
-                    .map(|(method, layers)| (method.clone(), layers.deep_clone()))
+                    .map(|(method, chain)| (method.clone(), chain.clone()))
                     .collect(),
-                fallback: mr.fallback.deep_clone(),
+                fallback: mr.fallback.clone(),
             }),
-            Route::Service(layers) => Route::Service(layers.deep_clone()),
+            Route::Service(chain) => Route::Service(chain.clone()),
             Route::FallBack(handler) => Route::FallBack(Rc::clone(handler)),
         }
-    }
-}
-
-impl CallChain {
-    fn deep_clone(&self) -> Self {
-        let shared = self.0.borrow();
-        CallChain(Rc::new(RefCell::new(SharedLayers {
-            handler: Rc::clone(&shared.handler),
-            middlewares: shared.middlewares.clone(),
-        })))
     }
 }
 
@@ -515,7 +490,7 @@ impl MethodRoute {
         Default::default()
     }
 
-    fn allow(&self) -> HeaderValue {
+    fn allow(&self) -> String {
         const ORDER: [Method; 9] = [
             Method::GET,
             Method::HEAD,
@@ -541,30 +516,27 @@ impl MethodRoute {
         });
 
         let methods: Vec<&str> = methods.iter().map(|method| method.as_str()).collect();
-        HeaderValue::from_str(&methods.join(", ")).expect(NEVER_FAIL)
+        methods.join(", ")
     }
 
     /// Replaces the default `405` with `handler`, for the methods that the route doesn't handle.
     pub fn fallback<M>(&mut self, handler: impl IntoHandler<M>) {
-        self.fallback.0.borrow_mut().handler = Rc::new(handler.into_handler());
+        self.fallback = Chain {
+            middlewares: vec![],
+            handler: Rc::new(handler.into_handler()),
+        };
     }
 
     fn has_custom_fallback(&self) -> bool {
-        let handler = &self.fallback.0.borrow().handler;
-        !(&**handler as &dyn Any).is::<MethodNotAllowed>()
+        !(&*self.fallback.handler as &dyn Any).is::<MethodNotAllowed>()
     }
 
-    /// Keeps the default `405`'s `Allow` header in step with the route's methods.
-    fn update_allow(&mut self) {
+    fn update_allow_header(&mut self) {
         if !self.has_custom_fallback() {
-            self.fallback.0.borrow_mut().handler = Rc::new(MethodNotAllowed(self.allow()));
+            self.fallback.handler = Rc::new(MethodNotAllowed(self.allow()));
         }
     }
 
-    /// A method fallback keeps the middlewares that it was wrapped in, whichever route it came
-    /// from. Without a fallback on either side, the merged route's `405` runs the middlewares of
-    /// both, so it doesn't depend on the order of the merge, and a `Cors` wrapped around either
-    /// one still answers preflights. It's only a `405`, so the extra middlewares expose nothing.
     fn merge_fallback(&mut self, other: &MethodRoute) {
         match (self.has_custom_fallback(), other.has_custom_fallback()) {
             (true, true) => {
@@ -573,8 +545,9 @@ impl MethodRoute {
             (true, false) => (),
             (false, true) => self.fallback = other.fallback.clone(),
             (false, false) => {
-                let theirs = other.fallback.0.borrow().middlewares.clone();
-                let ours = &mut self.fallback.0.borrow_mut().middlewares;
+                //todo
+                let theirs = other.fallback.middlewares.clone();
+                let ours = &mut self.fallback.middlewares;
                 for mw in theirs {
                     if !ours.iter().any(|m| Rc::ptr_eq(m, &mw)) {
                         ours.push(mw);
@@ -586,20 +559,19 @@ impl MethodRoute {
 
     fn register(&mut self, handler: impl Handler, method: Method) {
         match self.map.entry(method.clone()) {
-            Entry::Vacant(e) => e.insert(CallChain::new(handler)),
+            Entry::Vacant(e) => e.insert(Chain::new(handler)),
             Entry::Occupied(_) => {
                 panic!(
                     "Overlapping method route. Cannot add two methods that both handle `{method}`"
                 )
             }
         };
-        self.update_allow();
+        self.update_allow_header();
     }
 }
 
-/// Answers a method that a route doesn't handle, listing the ones it does.
 #[derive(Debug)]
-struct MethodNotAllowed(HeaderValue);
+struct MethodNotAllowed(String);
 
 impl Handler for MethodNotAllowed {
     fn call<'a>(&'a self, _states: &'a States, _req: Request) -> ResponseFut<'a> {
@@ -607,8 +579,15 @@ impl Handler for MethodNotAllowed {
     }
 }
 
-pub(crate) fn method_not_allowed(allow: HeaderValue) -> Response {
-    (StatusCode::METHOD_NOT_ALLOWED, [(header::ALLOW, allow)]).into_response()
+pub(crate) fn method_not_allowed(allowed: String) -> Response {
+    (
+        StatusCode::METHOD_NOT_ALLOWED,
+        [(
+            header::ALLOW,
+            HeaderValue::try_from(allowed).expect(NEVER_FAIL),
+        )],
+    )
+        .into_response()
 }
 
 fn concat_path(prefix: &str, rest: &str) -> String {
