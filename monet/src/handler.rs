@@ -37,8 +37,7 @@ pub struct WithStates<T>(PhantomData<fn() -> T>);
     message = "`{Self}` can't be used as a handler",
     label = "not a handler",
     note = "a handler is an `async fn` whose first parameter is the `Request`, followed by up to \
-            23 states, each as `&State`, in any order; or a type that implements `Handler`",
-    note = "for example `(Request)`, `(Request, &Auth)`, `(Request, &Config, &Auth)`"
+            23 states, each as `&State`, in any order; or a type that implements `Handler`"
 )]
 pub trait IntoHandler<M>: 'static {
     type Handler: Handler;

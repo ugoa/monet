@@ -20,7 +20,9 @@ use crate::{
     middleware::{IntoMiddleware, Middleware},
     request::Request,
     response::{IntoResponse, Response, ResponseFut},
-    router::url::{FALLBACK_PARAM_WILDCARD, NEST_TAIL_PARAM_WILDCARD, insert_matched_params},
+    router::url::{
+        FALLBACK_PARAM_WILDCARD, MatchedPath, NEST_TAIL_PARAM_WILDCARD, insert_matched_params,
+    },
     state::States,
 };
 
@@ -154,11 +156,18 @@ impl Router {
                 None => Box::pin(ready(StatusCode::NOT_FOUND.into_response())),
             };
         };
+
         let route_id: RouteId = *matched.value;
+        let matched_path = &self.id_to_path[&route_id];
+        let route = self.routes.get(route_id).expect(NEVER_FAIL);
+
+        // TODO: check serve_dir later
+        if !matches!(route, Route::FallBack(_)) && !matched_path.contains(NEST_TAIL_PARAM_WILDCARD)
+        {
+            req.insert_ext(MatchedPath(Rc::clone(matched_path)));
+        }
 
         insert_matched_params(&mut req, &matched.params);
-
-        let route = self.routes.get(route_id).expect(NEVER_FAIL);
 
         let method = req.method();
 

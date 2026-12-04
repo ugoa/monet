@@ -23,6 +23,7 @@ pub mod server;
 mod shutdown;
 pub mod sse;
 pub mod state;
+#[cfg(test)]
 pub mod test;
 pub mod types;
 #[cfg(feature = "view")]
