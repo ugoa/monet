@@ -4,6 +4,9 @@ members = [
   "monet",
   "examples/*",
 ]
+default-members = [
+  "monet",
+]
 
 [workspace.package]
 version = "0.3.3"
