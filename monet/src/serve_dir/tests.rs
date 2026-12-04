@@ -2,10 +2,15 @@ use std::{convert::Infallible, fs, io::Read};
 
 use brotli::BrotliDecompress;
 use bytes::Bytes;
+// Run each test on the runtime that monet picks, because the file system backend uses it.
+#[cfg(feature = "compio-rt")]
+pub(super) use compio::test as async_test;
 use flate2::bufread::{DeflateDecoder, GzDecoder};
 use http::{Method, Request, StatusCode, header, header::ALLOW};
 use http_body::Body as HttpBody;
 use http_body_util::BodyExt;
+#[cfg(not(feature = "compio-rt"))]
+pub(super) use tokio::test as async_test;
 
 use crate::{
     Handler, IntoResponse, Response,
@@ -13,12 +18,6 @@ use crate::{
     serve_dir::{ServeDir, ServeFile},
     state::States,
 };
-
-// Run each test on the runtime that monet picks, because the file system backend uses it.
-#[cfg(feature = "compio-rt")]
-pub(super) use compio::test as async_test;
-#[cfg(not(feature = "compio-rt"))]
-pub(super) use tokio::test as async_test;
 
 pub(super) trait Oneshot {
     async fn oneshot(self, req: Request<Body>) -> Result<Response, Infallible>;
@@ -40,7 +39,7 @@ const EXPECTED_CONTENT_PREFIX: &str = "Test file";
 /// Root of the repository, relative to the working directory of the test binary.
 const REPO_ROOT: &str = "..";
 /// Directory containing test fixture files.
-const TEST_FILES_DIR: &str = "../test-files";
+const TEST_FILES_DIR: &str = "./test-files";
 /// Path to the repository README, used as a large test fixture.
 const README_PATH: &str = "../README.md";
 
@@ -1296,7 +1295,7 @@ async fn reject_percent_encoded_windows_drive_prefixed_path() {
 // Accept-Encoding: identity should not cause extension stripping
 #[async_test]
 async fn identity_encoding_does_not_strip_extension() {
-    let svc = ServeDir::new("../test-files");
+    let svc = ServeDir::new("./test-files");
 
     let req = Request::builder()
         .uri("/extensionless_precompressed.foobar")
@@ -1310,7 +1309,7 @@ async fn identity_encoding_does_not_strip_extension() {
 
 #[async_test]
 async fn identity_encoding_does_not_strip_extension_head_request() {
-    let svc = ServeDir::new("../test-files");
+    let svc = ServeDir::new("./test-files");
 
     let req = Request::builder()
         .uri("/extensionless_precompressed.foobar")
