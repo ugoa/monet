@@ -42,34 +42,35 @@ pub struct Router {
 #[derive(Debug)]
 pub enum Route {
     MethodRoute(MethodRoute),
-    Service(Layers),
+    Service(CallChain),
     FallBack(Rc<dyn Handler>),
 }
 
 #[derive(Debug)]
 pub struct MethodRoute {
-    pub map: HashMap<Method, Layers>,
+    pub map: HashMap<Method, CallChain>,
     /// Answers the methods that `map` doesn't have: a `405` by default, or the route's fallback.
     /// `wrap` wraps it like the other methods, so that a middleware such as `Cors` can answer a
     /// method that the route doesn't handle.
-    pub(crate) fallback: Layers,
+    pub(crate) fallback: CallChain,
 }
 
 impl Default for MethodRoute {
     fn default() -> Self {
+        let default_fallback = MethodNotAllowed(HeaderValue::from_static(""));
         Self {
             map: HashMap::new(),
-            fallback: Layers::new(MethodNotAllowed(HeaderValue::from_static(""))),
+            fallback: CallChain::new(default_fallback),
         }
     }
 }
 
 #[derive(Debug)]
-pub struct Layers(Rc<RefCell<SharedLayers>>);
+pub struct CallChain(Rc<RefCell<SharedLayers>>);
 
-impl Clone for Layers {
+impl Clone for CallChain {
     fn clone(&self) -> Self {
-        Layers(Rc::clone(&self.0))
+        CallChain(Rc::clone(&self.0))
     }
 }
 
@@ -367,9 +368,9 @@ impl Router {
     }
 }
 
-impl Layers {
+impl CallChain {
     pub(crate) fn new(handler: impl Handler) -> Self {
-        Layers(Rc::new(RefCell::new(SharedLayers {
+        CallChain(Rc::new(RefCell::new(SharedLayers {
             handler: Rc::new(handler),
             middlewares: Default::default(),
         })))
@@ -381,7 +382,7 @@ impl Layers {
 }
 
 impl<'a> Next<'a> {
-    pub(crate) fn new(layers: &Layers, states: &'a States) -> Self {
+    pub(crate) fn new(layers: &CallChain, states: &'a States) -> Self {
         Self {
             layers: Rc::clone(&layers.0),
             states,
@@ -499,10 +500,10 @@ impl Route {
     }
 }
 
-impl Layers {
+impl CallChain {
     fn deep_clone(&self) -> Self {
         let shared = self.0.borrow();
-        Layers(Rc::new(RefCell::new(SharedLayers {
+        CallChain(Rc::new(RefCell::new(SharedLayers {
             handler: Rc::clone(&shared.handler),
             middlewares: shared.middlewares.clone(),
         })))
@@ -585,7 +586,7 @@ impl MethodRoute {
 
     fn register(&mut self, handler: impl Handler, method: Method) {
         match self.map.entry(method.clone()) {
-            Entry::Vacant(e) => e.insert(Layers::new(handler)),
+            Entry::Vacant(e) => e.insert(CallChain::new(handler)),
             Entry::Occupied(_) => {
                 panic!(
                     "Overlapping method route. Cannot add two methods that both handle `{method}`"
