@@ -988,7 +988,6 @@ mod rejections {
                 .at("/query", get(tags_from_query))
                 .at("/form", get(tags_from_form).post(tags_from_form)),
         );
-        // On GET, `into_form` reads the query string.
         for uri in ["/query?tag=a&tag=b", "/form?tag=a&tag=b"] {
             assert_eq!(send(client.get(uri)).2, "a,b");
         }

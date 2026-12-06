@@ -142,9 +142,8 @@ impl Router {
     }
 
     pub fn dispatch<'a>(&'a self, states: &'a States, mut req: Request) -> ResponseFut<'a> {
-        let path = req.uri().path().to_string();
-
-        let Ok(matched) = self.matcher.at(path.as_str()) else {
+        let uri = req.uri().clone();
+        let Ok(matched) = self.matcher.at(uri.path()) else {
             return Box::pin(Next::new(&self.fallback, states).run(req));
         };
 
@@ -163,23 +162,22 @@ impl Router {
 
         let method = req.method();
 
-        let resp_fut = match slot {
+        let chain = match slot {
             Slot::Route(route) => match route.map.get(method) {
-                Some(chain) => Next::new(chain, states).run(req),
+                Some(chain) => chain,
                 None => {
                     if method == Method::HEAD
                         && let Some(chain) = route.map.get(&Method::GET)
                     {
-                        Next::new(chain, states).run(req)
+                        chain
                     } else {
-                        Next::new(&route.any, states).run(req)
+                        &route.any
                     }
                 }
             },
-            Slot::NestFallback(chain) => Next::new(chain, states).run(req),
+            Slot::NestFallback(chain) => chain,
         };
-
-        Box::pin(resp_fut)
+        Box::pin(Next::new(chain, states).run(req))
     }
 
     pub fn at(self, path: &str, route: Route) -> Self {
@@ -367,7 +365,7 @@ impl Router {
 }
 
 pub struct Next<'a> {
-    chain: Chain,
+    chain: &'a Chain,
     cursor: usize,
     states: &'a States,
 }
@@ -381,24 +379,21 @@ impl std::fmt::Debug for Next<'_> {
 }
 
 impl<'a> Next<'a> {
-    pub(crate) fn new(chain: &Chain, states: &'a States) -> Self {
+    pub(crate) fn new(chain: &'a Chain, states: &'a States) -> Self {
         Self {
-            chain: chain.clone(),
+            chain,
             states,
             cursor: chain.middlewares.len(),
         }
     }
 
     pub async fn run(mut self, req: Request) -> Response {
-        let states = self.states;
-
         if self.cursor > 0 {
             self.cursor -= 1;
-            let mw: Rc<dyn Middleware> = self.chain.middlewares[self.cursor].clone();
-            mw.transform(states, req, self).await
+            let mw = &self.chain.middlewares[self.cursor];
+            mw.transform(self.states, req, self).await
         } else {
-            let handler: Rc<dyn Handler> = self.chain.handler.clone();
-            handler.call(states, req).await
+            self.chain.handler.call(self.states, req).await
         }
     }
 }
