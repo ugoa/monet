@@ -983,6 +983,51 @@ mod rejections {
     }
 
     #[test]
+    fn json_and_forms_accept_a_content_type_with_parameters_a_suffix_or_another_case() {
+        let client = TestClient::new(
+            Router::new()
+                .at("/json", post(json))
+                .at("/form", post(form)),
+        );
+        for content_type in [
+            "application/json; charset=utf-8",
+            "application/json;charset=UTF-8",
+            "Application/JSON",
+            "application/problem+json",
+            "application/cloudevents+json; charset=utf-8",
+        ] {
+            let req = post_body(&client, "/json", content_type, r#"{"age":3}"#);
+            assert_eq!(send(req).2, "3", "{content_type}");
+        }
+        for content_type in [
+            "application/x-www-form-urlencoded; charset=UTF-8",
+            "Application/X-WWW-Form-Urlencoded",
+        ] {
+            let req = post_body(&client, "/form", content_type, "age=3");
+            assert_eq!(send(req).2, "3", "{content_type}");
+        }
+    }
+
+    #[test]
+    fn a_content_type_that_only_looks_like_json_gets_a_415() {
+        let client = TestClient::new(Router::new().at("/json", post(json)));
+        for content_type in [
+            "application/jsonx",
+            "application/json-seq",
+            "text/json",
+            "text/problem+json",
+            "not a type",
+        ] {
+            let req = post_body(&client, "/json", content_type, r#"{"age":3}"#);
+            assert_eq!(
+                status(req),
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                "{content_type}"
+            );
+        }
+    }
+
+    #[test]
     fn a_body_over_the_default_limit_gets_a_413() {
         let client = TestClient::new(Router::new().at("/bytes", post(bytes)));
         let at_limit = post_body(

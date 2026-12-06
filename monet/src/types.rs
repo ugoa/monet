@@ -59,16 +59,19 @@ impl<T> std::ops::DerefMut for Query<T> {
 #[must_use]
 pub struct Html<T = String>(pub T);
 
-pub(super) fn has_content_type(headers: &HeaderMap, expected_content_type: &mime::Mime) -> bool {
-    let Some(content_type) = headers.get(header::CONTENT_TYPE) else {
-        return false;
-    };
-
-    let Ok(content_type) = content_type.to_str() else {
-        return false;
-    };
-
-    content_type == expected_content_type.as_ref()
+/// Whether the request's `Content-Type` is `expected`, ignoring parameters such as `charset` and
+/// the case of the type, as clients may send `application/json; charset=utf-8`. A subtype with
+/// `expected`'s subtype as its suffix also counts, such as `application/problem+json`.
+pub(super) fn has_content_type(headers: &HeaderMap, expected: &mime::Mime) -> bool {
+    headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<mime::Mime>().ok())
+        .is_some_and(|mime| {
+            mime.type_() == expected.type_()
+                && (mime.subtype() == expected.subtype()
+                    || mime.suffix() == Some(expected.subtype()))
+        })
 }
 
 impl<T> std::ops::Deref for Html<T> {
