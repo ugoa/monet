@@ -28,8 +28,9 @@
 //! }
 //! ```
 //!
-//! The callback can also borrow the worker's states, as a handler does. The callback can wait for the server to stop with
-//! [`WebSocket::server_stopping`], and end the socket with [`WebSocket::close`].
+//! The callback can also borrow the worker's states, as a handler does. The callback can wait for
+//! the server to stop with [`WebSocket::server_stopping`], and end the socket with
+//! [`WebSocket::close`].
 //!
 //! Browsers let any website open a WebSocket to any server, with the user's cookies, so a socket
 //! that relies on cookies should check where the page came from with

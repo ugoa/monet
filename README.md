@@ -316,8 +316,9 @@ async fn balance(req: Request) -> Result<String> {
 }
 ```
 
-- **Bodies have a size limit.** `into_bytes`, `into_json`, `into_form` and `into_multipart` read at
-  most 2 MiB and answer a larger body with a 413. `.wrap(BodyLimit(n))` sets another limit for the routes it wraps.
+- **Bodies have a size limit.** The methods that read a body, such as `into_json`, read at most 2 MiB
+  and answer a larger body with a 413. `.wrap(BodyLimit(n))` sets another limit for the routes it
+  wraps.
 - **Rejections are logged** under the `monet::rejection` target: a 4xx at `TRACE`, and a 5xx, which
   means a bug in the app, at `ERROR`.
 - **A panicking handler gets a 500**, and the panic is logged with the request's method and URI.
