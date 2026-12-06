@@ -10,8 +10,8 @@ use serde::Serialize;
 use crate::{
     BoxError, Form, Json,
     body::Body,
+    common::{Html, Redirect},
     error::reject,
-    types::{Html, Redirect},
 };
 
 pub type Response<T = Body> = HttpResponse<T>;
@@ -301,7 +301,7 @@ where
     T: Serialize,
 {
     fn into_response(self) -> Response {
-        match serde_urlencoded::to_string(&self.0) {
+        match serde_html_form::to_string(&self.0) {
             Ok(body) => {
                 let form = HeaderValue::from_static(mime::APPLICATION_WWW_FORM_URLENCODED.as_ref());
                 ([(CONTENT_TYPE, form)], body).into_response()

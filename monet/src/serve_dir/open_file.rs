@@ -138,8 +138,7 @@ pub(super) async fn open_file<B: Backend>(
     };
 
     if req.method() == Method::HEAD {
-        #[cfg(feature = "tracing")]
-        let _path_str = path_to_file.display().to_string();
+        let path_str = path_to_file.display().to_string();
         let (meta, maybe_encoding) =
             file_metadata_with_fallback(&backend, path_to_file, negotiated_encodings).await?;
 
@@ -149,10 +148,9 @@ pub(super) async fn open_file<B: Backend>(
             .ok()
             .and_then(|mtime| ETag::from_metadata(meta.len(), mtime));
 
-        #[cfg(feature = "tracing")]
         if etag.is_none() {
             let error = "ETag generation failed (mtime unavailable or pre-epoch)";
-            rate_limited(60, _path_str, error);
+            rate_limited(60, path_str, error);
         }
 
         if let Some(output) = preconditions.check(etag.as_ref(), last_modified.as_ref()) {
@@ -171,8 +169,7 @@ pub(super) async fn open_file<B: Backend>(
             etag,
         })))
     } else {
-        #[cfg(feature = "tracing")]
-        let _path_str = path_to_file.display().to_string();
+        let path_str = path_to_file.display().to_string();
         let (file, maybe_encoding) =
             match open_file_with_fallback(&backend, path_to_file, negotiated_encodings).await {
                 Ok(result) => result,
@@ -191,10 +188,9 @@ pub(super) async fn open_file<B: Backend>(
             .ok()
             .and_then(|mtime| ETag::from_metadata(meta.len(), mtime));
 
-        #[cfg(feature = "tracing")]
         if etag.is_none() {
             let error = "ETag generation failed (mtime unavailable or pre-epoch)";
-            rate_limited(60, _path_str, error);
+            rate_limited(60, path_str, error);
         }
 
         if let Some(output) = preconditions.check(etag.as_ref(), last_modified.as_ref()) {
@@ -553,9 +549,8 @@ fn append_slash_on_path(uri: Uri) -> Result<Uri, OpenFileOutput> {
         uri_builder.path_and_query("/")
     };
 
-    uri_builder.build().map_err(|_err| {
-        #[cfg(feature = "tracing")]
-        tracing::error!(err = ?_err, "redirect uri failed to build");
+    uri_builder.build().map_err(|err| {
+        tracing::error!(err = ?err, "redirect uri failed to build");
 
         OpenFileOutput::InvalidRedirectUri
     })

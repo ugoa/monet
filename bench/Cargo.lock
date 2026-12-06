@@ -1615,7 +1615,6 @@ dependencies = [
  "form_urlencoded",
  "futures",
  "futures-concurrency",
- "futures-lite",
  "futures-util",
  "http 1.5.0",
  "http-body",
@@ -1638,13 +1637,10 @@ dependencies = [
  "serde_html_form",
  "serde_json",
  "serde_path_to_error",
- "serde_urlencoded",
- "smallvec",
  "socket2",
  "thiserror",
  "tokio",
  "tracing",
- "tracing-subscriber",
 ]
 
 [[package]]

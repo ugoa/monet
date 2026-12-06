@@ -1,7 +1,7 @@
 use http::StatusCode;
 use monet::{
-    Form, IntoResponse, Json, Next, Path, Request, Response, Router, get, post, response::Result,
-    types::Query,
+    Form, IntoResponse, Json, Next, Path, Request, Response, Router, common::Query, get, post,
+    response::Result,
 };
 use serde::{Deserialize, Serialize};
 

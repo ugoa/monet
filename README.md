@@ -4,7 +4,7 @@ monet is a Rust async thread-per-core async web framework with structured concur
 
 ## Example
 
-Checkout usage at [examples](https://https://github.com/ugoa/monet/tree/main/examples).
+Checkout usage at [examples](https://github.com/ugoa/monet/tree/main/examples).
 
 
 ## License

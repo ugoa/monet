@@ -1,7 +1,7 @@
 use std::{
     any::{Any, TypeId},
     collections::HashMap,
-    hash::{BuildHasherDefault, Hasher},
+    hash::BuildHasherDefault,
     net::SocketAddr,
     rc::Rc,
 };
@@ -14,10 +14,10 @@ use serde_core::de::DeserializeOwned;
 
 use crate::{
     body::Body,
+    common::{Form, IdHasher, Json, Path, Query, has_content_type},
     error::{BodyError, BoxError, BytesError, FormError, JsonError, PathError, QueryError},
     middleware::body_limit::{BodyLimit, DEFAULT_BODY_LIMIT},
     router::url::UrlParams,
-    types::{Form, Json, Path, Query, has_content_type},
 };
 
 pub struct Parts {
@@ -145,7 +145,7 @@ impl Request {
                 let encoded_querystring = serializer.finish();
 
                 let parser = form_urlencoded::parse(encoded_querystring.as_bytes());
-                let deserializer = serde_urlencoded::Deserializer::new(parser);
+                let deserializer = serde_html_form::Deserializer::new(parser);
                 serde_path_to_error::deserialize(deserializer)
                     .map(Path)
                     .map_err(PathError::Data)
@@ -163,7 +163,7 @@ impl Request {
     {
         let query = self.uri().query().unwrap_or_default();
         let parser = form_urlencoded::parse(query.as_bytes());
-        let deserializer = serde_urlencoded::Deserializer::new(parser);
+        let deserializer = serde_html_form::Deserializer::new(parser);
         serde_path_to_error::deserialize(deserializer)
             .map(Query)
             .map_err(QueryError::Data)
@@ -339,24 +339,5 @@ impl Extensions {
     #[inline]
     pub fn len(&self) -> usize {
         self.0.as_ref().map_or(0, |map| map.len())
-    }
-}
-
-#[derive(Default)]
-struct IdHasher(u64);
-
-impl Hasher for IdHasher {
-    fn write(&mut self, _: &[u8]) {
-        unreachable!("TypeId calls write_u64");
-    }
-
-    #[inline]
-    fn write_u64(&mut self, id: u64) {
-        self.0 = id;
-    }
-
-    #[inline]
-    fn finish(&self) -> u64 {
-        self.0
     }
 }

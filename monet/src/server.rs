@@ -4,6 +4,7 @@ use std::{
     future::Future,
     marker::PhantomData,
     net::{SocketAddr, ToSocketAddrs},
+    num::NonZeroUsize,
     pin::Pin,
     sync::{Arc, mpsc},
     thread,
@@ -12,7 +13,7 @@ use std::{
 
 use futures_concurrency::future::Race;
 use futures_util::FutureExt;
-use tracing::trace;
+use tracing::{debug, trace};
 
 use crate::{
     Router, acceptor,
@@ -374,10 +375,9 @@ where
     where
         A: IsBound,
     {
-        let mut core_ids = core_affinity::get_core_ids().expect("no reason to fail");
-        if self.workers > 0 && self.workers < core_ids.len() {
-            core_ids.truncate(self.workers);
-        }
+        let available = thread::available_parallelism().map_or(1, NonZeroUsize::get);
+        let cores = core_affinity::get_core_ids().unwrap_or_default();
+        let core_ids = worker_cores(self.workers, available, &cores);
 
         let factory = self.factory;
         let app_factory = async move || factory.build().await;
@@ -420,8 +420,18 @@ where
     }
 }
 
+fn worker_cores(
+    workers: usize,
+    available: usize,
+    cores: &[core_affinity::CoreId],
+) -> Vec<Option<core_affinity::CoreId>> {
+    let count = if workers > 0 { workers } else { available };
+    let should_pin = count <= cores.len() && available >= cores.len();
+    (0..count).map(|i| should_pin.then(|| cores[i])).collect()
+}
+
 fn spawn_workers<R, F, B>(
-    core_ids: Vec<core_affinity::CoreId>,
+    core_ids: Vec<Option<core_affinity::CoreId>>,
     listeners: Vec<acceptor::Listener>,
     factory: &Arc<F>,
     jobs: B,
@@ -441,9 +451,19 @@ fn spawn_workers<R, F, B>(
             let ready = ready_tx.clone();
 
             scope.spawn(move || {
-                trace!("Starting Worker thread {:?} ", core_id.id);
+                trace!(
+                    "Starting Worker thread on core {:?}",
+                    core_id.map(|core| core.id)
+                );
 
-                core_affinity::set_for_current(core_id);
+                if let Some(core_id) = core_id
+                    && !core_affinity::set_for_current(core_id)
+                {
+                    debug!(
+                        "Cannot pin worker thread to core {}, it will run unpinned on any CPU",
+                        core_id.id
+                    );
+                }
 
                 worker::run(
                     async move { factory().await },
@@ -466,4 +486,57 @@ fn spawn_workers<R, F, B>(
             .join()
             .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use core_affinity::CoreId;
+
+    use super::worker_cores;
+
+    fn ids(cores: &[Option<CoreId>]) -> Vec<Option<usize>> {
+        cores.iter().map(|core| core.map(|core| core.id)).collect()
+    }
+
+    fn cores(n: usize) -> Vec<CoreId> {
+        (0..n).map(|id| CoreId { id }).collect()
+    }
+
+    #[test]
+    fn by_default_one_worker_runs_per_available_cpu_not_per_core() {
+        // A container limited to 2 CPUs on an 8-core machine.
+        assert_eq!(ids(&worker_cores(0, 2, &cores(8))).len(), 2);
+        assert_eq!(
+            ids(&worker_cores(0, 8, &cores(8))),
+            (0..8).map(Some).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn under_a_cpu_quota_workers_run_unpinned() {
+        // Pods on one node share its core list, so pins would put them all on the first cores.
+        assert_eq!(ids(&worker_cores(0, 2, &cores(8))), [None, None]);
+        assert_eq!(ids(&worker_cores(3, 2, &cores(8))), [None; 3]);
+    }
+
+    #[test]
+    fn the_number_of_workers_asked_for_is_kept() {
+        assert_eq!(
+            ids(&worker_cores(3, 8, &cores(8))),
+            [Some(0), Some(1), Some(2)]
+        );
+        assert_eq!(ids(&worker_cores(2, 8, &cores(2))), [Some(0), Some(1)]);
+    }
+
+    #[test]
+    fn more_workers_than_cores_run_unpinned() {
+        assert_eq!(ids(&worker_cores(5, 2, &cores(2))), [None; 5]);
+        assert_eq!(ids(&worker_cores(0, 4, &cores(2))), [None; 4]);
+    }
+
+    #[test]
+    fn without_a_core_list_workers_run_unpinned() {
+        assert_eq!(ids(&worker_cores(0, 3, &[])), [None, None, None]);
+        assert_eq!(ids(&worker_cores(2, 3, &[])), [None, None]);
+    }
 }

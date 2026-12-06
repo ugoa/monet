@@ -177,6 +177,7 @@ pub struct TestRequest<'a> {
     body: Body,
 }
 
+#[cfg(test)]
 pub(crate) fn send(req: TestRequest<'_>) -> (StatusCode, String) {
     crate::runtime::block_on(async {
         let resp = req.await;

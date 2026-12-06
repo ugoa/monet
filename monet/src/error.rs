@@ -7,7 +7,6 @@ use crate::response::{IntoResponse, Response};
 
 type JsonDataError = serde_path_to_error::Error<serde_json::Error>;
 type FormDataError = serde_path_to_error::Error<serde_html_form::de::Error>;
-type UrlDataError = serde_path_to_error::Error<serde_urlencoded::de::Error>;
 
 /// Builds the response for a rejected request, and logs the rejection. A 5xx means a mistake in
 /// the app, so it's logged as an error; a 4xx is the client's mistake, so it's logged at TRACE.
@@ -184,7 +183,7 @@ impl_rejection!(FormError);
 #[non_exhaustive]
 pub enum QueryError {
     #[error("Failed to deserialize the query string: {0}")]
-    Data(#[source] UrlDataError),
+    Data(#[source] FormDataError),
 }
 
 impl QueryError {
@@ -204,7 +203,7 @@ pub enum PathError {
     #[error("Invalid UTF-8 in the path parameter `{key}`")]
     InvalidUtf8 { key: String },
     #[error("Failed to deserialize the path parameters: {0}")]
-    Data(#[source] UrlDataError),
+    Data(#[source] FormDataError),
 }
 
 impl PathError {

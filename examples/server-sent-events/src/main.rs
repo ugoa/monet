@@ -6,11 +6,11 @@ use std::{
 use monet::{
     Request, Response, Router,
     body::Body,
+    common::Html,
     get,
     rt::time::sleep,
     sse::{Event, Sse},
     stream,
-    types::Html,
 };
 
 const PAGE: &str = r#"<!doctype html>

@@ -7,7 +7,7 @@
 //!
 //! ```no_run
 //! use monet::{Request, Router, Server, States, View, get, render};
-//! use monet::{response::Result, types::Html};
+//! use monet::{response::Result, common::Html};
 //!
 //! async fn hello(req: Request) -> Result<Html> {
 //!     let name = req.uri().query().unwrap_or("world");
@@ -40,8 +40,8 @@ use serde::Serialize;
 
 use crate::{
     ResponseFut,
+    common::Html,
     error::{RenderError, RenderErrorKind},
-    types::Html,
 };
 
 /// The templates of an app, loaded from a directory and ready to render.
@@ -195,7 +195,7 @@ pub fn render(name: &str, ctx: Context) -> Result<Html, RenderError> {
 /// Each value can be anything that implements `Serialize`:
 ///
 /// ```no_run
-/// use monet::{Request, render, response::Result, types::Html};
+/// use monet::{Request, render, response::Result, common::Html};
 ///
 /// #[derive(serde::Serialize)]
 /// struct Todo {

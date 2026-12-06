@@ -582,14 +582,41 @@ async fn monet_a_suffix_range_on_an_empty_file_is_ignored() {
     assert!(to_bytes(res.into_body()).await.unwrap().is_empty());
 }
 
+struct TempFile {
+    dir: std::path::PathBuf,
+}
+
+impl TempFile {
+    fn new(name: &str, contents: &[u8]) -> Self {
+        let dir =
+            std::env::temp_dir().join(format!("monet-serve-dir-{}-{name}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(name), contents).unwrap();
+        Self { dir }
+    }
+}
+
+impl Drop for TempFile {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// `a` to `z` repeated, so that bytes taken from the wrong offset don't match.
+fn alphabet(len: u32) -> Vec<u8> {
+    (0..len).map(|i| b'a' + (i % 26) as u8).collect()
+}
+
 #[async_test]
 async fn read_partial_in_bounds() {
-    let svc = ServeDir::new(REPO_ROOT);
+    let file_contents = alphabet(2048);
+    let file = TempFile::new("partial.md", &file_contents);
+    let svc = ServeDir::new(&file.dir);
     let bytes_start_incl = 9;
     let bytes_end_incl = 1023;
 
     let req = Request::builder()
-        .uri("/README.md")
+        .uri("/partial.md")
         .header(
             "Range",
             format!("bytes={}-{}", bytes_start_incl, bytes_end_incl),
@@ -598,7 +625,6 @@ async fn read_partial_in_bounds() {
         .unwrap();
     let res = svc.oneshot(req).await.unwrap();
 
-    let file_contents = std::fs::read(README_PATH).unwrap();
     assert_eq!(res.status(), StatusCode::PARTIAL_CONTENT);
     assert_eq!(
         res.headers()["content-length"],
@@ -632,15 +658,16 @@ async fn data_frames(mut body: Body) -> Vec<Bytes> {
 
 #[async_test]
 async fn a_file_is_streamed_one_chunk_at_a_time() {
-    let svc = ServeDir::new(REPO_ROOT).with_buf_chunk_size(1024);
+    let contents = alphabet(4096);
+    let file = TempFile::new("streamed.md", &contents);
+    let svc = ServeDir::new(&file.dir).with_buf_chunk_size(1024);
 
     let req = Request::builder()
-        .uri("/README.md")
+        .uri("/streamed.md")
         .body(Body::empty())
         .unwrap();
     let res = svc.oneshot(req).await.unwrap();
 
-    let contents = std::fs::read(README_PATH).unwrap();
     assert_eq!(res.headers()["content-length"], contents.len().to_string());
     let frames = data_frames(res.into_body()).await;
     assert!(frames.len() > 1);
@@ -650,10 +677,12 @@ async fn a_file_is_streamed_one_chunk_at_a_time() {
 
 #[async_test]
 async fn a_range_is_streamed_one_chunk_at_a_time_and_stops_at_its_end() {
-    let svc = ServeDir::new(REPO_ROOT).with_buf_chunk_size(100);
+    let contents = alphabet(2048);
+    let file = TempFile::new("streamed-range.md", &contents);
+    let svc = ServeDir::new(&file.dir).with_buf_chunk_size(100);
 
     let req = Request::builder()
-        .uri("/README.md")
+        .uri("/streamed-range.md")
         .header("Range", "bytes=9-1023")
         .body(Body::empty())
         .unwrap();
@@ -663,7 +692,6 @@ async fn a_range_is_streamed_one_chunk_at_a_time_and_stops_at_its_end() {
     let frames = data_frames(res.into_body()).await;
     assert!(frames.len() > 1);
     assert!(frames.iter().all(|frame| frame.len() <= 100));
-    let contents = std::fs::read(README_PATH).unwrap();
     assert_eq!(frames.concat(), contents[9..=1023]);
 }
 

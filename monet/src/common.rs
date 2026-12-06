@@ -1,3 +1,5 @@
+use std::hash::Hasher;
+
 use http::{HeaderMap, header};
 
 #[derive(Debug, Clone, Copy, Default, serde::Deserialize)]
@@ -52,23 +54,20 @@ impl<T> std::ops::DerefMut for Query<T> {
     }
 }
 
-/// An HTML response: the body, sent with `Content-Type: text/html; charset=utf-8`. The body is a
-/// `String` unless another type is named, so a handler that returns a rendered page can write
-/// plain `Html`, as in `Result<Html>`.
 #[derive(Clone, Copy, Debug)]
 #[must_use]
 pub struct Html<T = String>(pub T);
 
-pub(super) fn has_content_type(headers: &HeaderMap, expected_content_type: &mime::Mime) -> bool {
-    let Some(content_type) = headers.get(header::CONTENT_TYPE) else {
-        return false;
-    };
-
-    let Ok(content_type) = content_type.to_str() else {
-        return false;
-    };
-
-    content_type == expected_content_type.as_ref()
+pub(super) fn has_content_type(headers: &HeaderMap, expected: &mime::Mime) -> bool {
+    headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<mime::Mime>().ok())
+        .is_some_and(|mime| {
+            mime.type_() == expected.type_()
+                && (mime.subtype() == expected.subtype()
+                    || mime.suffix() == Some(expected.subtype()))
+        })
 }
 
 impl<T> std::ops::Deref for Html<T> {
@@ -134,5 +133,26 @@ impl Redirect {
             status,
             location: uri.into(),
         }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct IdHasher(u64);
+
+impl Hasher for IdHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        for byte in bytes {
+            self.0 = self.0.rotate_left(8) ^ u64::from(*byte);
+        }
+    }
+
+    #[inline]
+    fn write_u64(&mut self, id: u64) {
+        self.0 = id;
+    }
+
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
     }
 }
