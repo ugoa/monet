@@ -150,6 +150,10 @@ where
         mut buf: hyper::rt::ReadBufCursor<'_>,
     ) -> Poll<io::Result<()>> {
         let uninit = unsafe { buf.as_mut() };
+        // One read fills at most 8 KiB (compio's plain stream buffer) or 16 KiB (a TLS record), so
+        // we zero only that much, instead of hyper's whole spare buffer.
+        let len = uninit.len().min(16 * 1024);
+        let uninit = &mut uninit[..len];
         uninit.fill(MaybeUninit::new(0));
         let res = ready!(futures_util::AsyncRead::poll_read(
             Pin::new(&mut *self.0),
