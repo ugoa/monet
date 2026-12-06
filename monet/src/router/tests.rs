@@ -970,7 +970,7 @@ mod rejections {
     }
 
     #[test]
-    fn the_query_and_a_form_on_get_read_a_repeated_key_the_same_way() {
+    fn query_params_and_into_form_read_a_repeated_key_the_same_way() {
         #[derive(Deserialize)]
         struct Tags {
             tag: Vec<String>,
@@ -986,11 +986,19 @@ mod rejections {
         let client = TestClient::new(
             Router::new()
                 .at("/query", get(tags_from_query))
-                .at("/form", get(tags_from_form)),
+                .at("/form", get(tags_from_form).post(tags_from_form)),
         );
+        // On GET, `into_form` reads the query string.
         for uri in ["/query?tag=a&tag=b", "/form?tag=a&tag=b"] {
-            assert_eq!(send(client.get(uri)).2, "a,b", "{uri}");
+            assert_eq!(send(client.get(uri)).2, "a,b");
         }
+        let body = post_body(
+            &client,
+            "/form",
+            "application/x-www-form-urlencoded",
+            "tag=a&tag=b",
+        );
+        assert_eq!(send(body).2, "a,b");
     }
 
     #[test]
