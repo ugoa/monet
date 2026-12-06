@@ -41,13 +41,13 @@ pub struct Router {
 #[derive(Debug, Clone)]
 pub enum Route {
     MethodRoute(MethodRoute),
-    FallBack(Chain),
+    NestFallback(Chain),
 }
 
 #[derive(Debug, Clone)]
 pub struct MethodRoute {
-    pub map: HashMap<Method, Chain>,
-    pub(crate) any: Chain,
+    map: HashMap<Method, Chain>,
+    any: Chain,
 }
 
 impl Default for MethodRoute {
@@ -148,7 +148,8 @@ impl Router {
         let route = self.routes.get(route_id).expect(NEVER_FAIL);
 
         // TODO: check serve_dir later
-        if !matches!(route, Route::FallBack(_)) && !matched_path.contains(NEST_TAIL_PARAM_WILDCARD)
+        if !matches!(route, Route::NestFallback(_))
+            && !matched_path.contains(NEST_TAIL_PARAM_WILDCARD)
         {
             req.insert_ext(MatchedPath(Rc::clone(matched_path)));
         }
@@ -170,7 +171,7 @@ impl Router {
                     }
                 }
             },
-            Route::FallBack(chain) => Next::new(chain, states).run(req),
+            Route::NestFallback(chain) => Next::new(chain, states).run(req),
         };
 
         Box::pin(resp_fut)
@@ -203,10 +204,10 @@ impl Router {
                     match (&self.routes[existing_route_id], &other) {
                         // (/{id}, /{*fallback_wildcard} )
                         //      -> do nothing, fallback shouldn't replace real route
-                        (_, Route::FallBack(_)) => (),
+                        (_, Route::NestFallback(_)) => (),
                         // (/{*fallback_wildcard}, /{id})
                         //      -> real route replace fallback
-                        (Route::FallBack(_), _) => {
+                        (Route::NestFallback(_), _) => {
                             self.matcher.remove(existing_path);
                             self.matcher
                                 .insert(path, existing_route_id)
@@ -267,7 +268,7 @@ impl Router {
                 format!("{base}{FALLBACK_PARAM_WILDCARD}"),
             ];
             for path in paths {
-                self = self.at(&path, Route::FallBack(Chain::new(Rc::clone(&handler))));
+                self = self.at(&path, Route::NestFallback(Chain::new(Rc::clone(&handler))));
             }
         }
 
@@ -325,7 +326,7 @@ impl Router {
                     .chain([&mut mr.any])
                     .for_each(|chain| chain.push(Rc::clone(&mw)));
             }
-            Route::FallBack(chain) => chain.push(Rc::clone(&mw)),
+            Route::NestFallback(chain) => chain.push(Rc::clone(&mw)),
         });
 
         self
@@ -425,10 +426,10 @@ impl Route {
 
     pub fn merge(&mut self, other: Route) {
         match (&self, &other) {
-            (Route::FallBack(_), Route::FallBack(_)) => {
+            (Route::NestFallback(_), Route::NestFallback(_)) => {
                 panic!("Cannot merge two Routers that both have fallbacks")
             }
-            (Route::FallBack(_), _) => *self = other,
+            (Route::NestFallback(_), _) => *self = other,
             _ => {
                 if let &mut Route::MethodRoute(ref mut this) = self
                     && let Route::MethodRoute(ref other) = other
