@@ -9,8 +9,6 @@ use crate::{
     state::States,
 };
 
-/// `Any` to keep Handler's type information by downcast Any, useful to check
-/// if a fallback handler is builtin or user customized
 pub trait Handler: Any {
     fn call<'a>(&'a self, states: &'a States, req: Request) -> ResponseFut<'a>;
 
@@ -37,8 +35,7 @@ pub struct WithStates<T>(PhantomData<fn() -> T>);
     message = "`{Self}` can't be used as a handler",
     label = "not a handler",
     note = "a handler is an `async fn` whose first parameter is the `Request`, followed by up to \
-            23 states, each as `&State`, in any order; or a type that implements `Handler`",
-    note = "for example `(Request)`, `(Request, &Auth)`, `(Request, &Config, &Auth)`"
+            23 states, each as `&State`, in any order; or a type that implements `Handler`"
 )]
 pub trait IntoHandler<M>: 'static {
     type Handler: Handler;

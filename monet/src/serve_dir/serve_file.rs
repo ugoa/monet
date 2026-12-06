@@ -75,7 +75,7 @@ mod tests {
     const EXPECTED_CONTENT_PREFIX: &str = "Test file";
 
     /// Directory containing test fixture files.
-    const TEST_FILES_DIR: &str = "../test-files";
+    const TEST_FILES_DIR: &str = "./test-files";
     /// Path to the repository README, used as a large test fixture.
     const README_PATH: &str = "../README.md";
 

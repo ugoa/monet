@@ -1,0 +1,12 @@
+[package]
+name = "bench-monet"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+
+[features]
+compio = ["monet/compio-rt"]
+
+[dependencies]
+monet = { path = "../../monet" }
+serde.workspace = true

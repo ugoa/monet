@@ -13,7 +13,6 @@ default = ["tokio-rt", "tracing", "view"]
 tracing = []
 tokio-rt = ["dep:tokio", "dep:hyper-util"]
 compio-rt = ["dep:compio", "dep:send_wrapper"]
-matched-path = []
 ws = ["dep:async-tungstenite"]
 cookie = ["dep:cookie"]
 multipart = ["dep:multer", "dep:send_wrapper", "send_wrapper/futures"]
@@ -88,6 +87,7 @@ rcgen = "0.13.2"
 rustls = { version = "0.23.27", default-features = false, features = ["std", "tls12", "ring"] }
 tokio = { version = "1.54.1", features = ["rt", "net", "time", "macros", "io-util"] }
 tokio-rustls = { version = "0.26.4", default-features = false, features = ["tls12"] }
+criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support", "html_reports"] }
 
 
 [lints]

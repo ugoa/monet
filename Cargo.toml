@@ -4,6 +4,10 @@ members = [
   "monet",
   "examples/*",
 ]
+default-members = [
+  "monet",
+]
+exclude = ["bench"]
 
 [workspace.package]
 version = "0.3.3"

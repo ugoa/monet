@@ -1,105 +1,107 @@
-use http::{HeaderValue, StatusCode};
+mod basic {
+    use http::{HeaderValue, StatusCode};
 
-use crate::{Next, Request, Response, Router, get, post};
+    use crate::{Next, Request, Response, Router, get, post};
 
-#[test]
-#[should_panic(expected = "Cannot add two handlers that both handle `GET`")]
-fn merge_test1() {
-    let app5 = Router::new().at("/hi", get(hello));
-    let app6 = Router::new().at("/hi", get(hi));
-    app5.merge(app6);
-}
-
-#[test]
-#[should_panic(expected = "Cannot merge two Routes on same path that both have a fallback")]
-fn merge_test2() {
-    let app3 = Router::new().at("/hello", get(hello).fallback(no_support));
-    let app4 = Router::new().at("/hello", post(hi).fallback(no_support));
-    app3.merge(app4);
-}
-
-#[test]
-#[should_panic(expected = "Cannot merge two `Router`s that both have a fallback")]
-fn merge_test3() {
-    let app1 = Router::new().at("/hello", get(hello)).fallback(notfound);
-    let app2 = Router::new().at("/hi", get(hi)).fallback(notfound);
-    app1.merge(app2);
-}
-
-async fn hello(_req: Request) -> &'static str {
-    "hello"
-}
-
-async fn hi(_req: Request) -> &'static str {
-    "hello"
-}
-
-async fn notfound(_req: Request) -> (StatusCode, &'static str) {
-    (StatusCode::NOT_FOUND, "Page not Found")
-}
-
-async fn no_support(_req: Request) -> String {
-    format!("No support for {} METHOD at this route", _req.method())
-}
-
-#[test]
-fn wrap_middleware_ok() {
-    Router::new().at("/", get(hello)).wrap(middleware_api);
-}
-
-async fn middleware_api(req: Request, next: Next<'_>) -> Response {
-    let mut resp = next.run(req).await;
-    resp.headers_mut()
-        .insert("mark", HeaderValue::from_static("modified"));
-    resp
-}
-
-#[test]
-fn nest_route_ok() {
-    let app1 = Router::new().at("/world", get(hello)).fallback(notfound);
-    Router::new().nest("/hello", app1);
-}
-
-#[test]
-fn handler_forms_ok() {
-    struct Auth;
-    struct Config;
-
-    async fn request_only(_req: Request) -> &'static str {
-        "request"
-    }
-    async fn one_state(_req: Request, _auth: &Auth) -> &'static str {
-        "one state"
-    }
-    async fn two_states(_req: Request, _auth: &Auth, _cfg: &Config) -> &'static str {
-        "two states"
-    }
-    async fn two_states_swapped(_req: Request, _cfg: &Config, _auth: &Auth) -> &'static str {
-        "two states, swapped"
+    #[test]
+    #[should_panic(expected = "Cannot add two handlers that both handle `GET`")]
+    fn merge_test1() {
+        let app5 = Router::new().at("/hi", get(hello));
+        let app6 = Router::new().at("/hi", get(hi));
+        app5.merge(app6);
     }
 
-    let _router = Router::new()
-        .at("/request", get(request_only))
-        .at("/state", get(one_state))
-        .at("/two", get(two_states))
-        .at("/two-swapped", get(two_states_swapped))
-        .at("/closure", get(async |_req: Request| "closure"))
-        .at(
-            "/closure-state",
-            get(async |_req: Request, _auth: &Auth| "closure with a state"),
-        );
+    #[test]
+    #[should_panic(expected = "Cannot merge two Routes on same path that both have a fallback")]
+    fn merge_test2() {
+        let app3 = Router::new().at("/hello", get(hello).any(no_support));
+        let app4 = Router::new().at("/hello", post(hi).any(no_support));
+        app3.merge(app4);
+    }
+
+    #[test]
+    #[should_panic(expected = "Cannot merge two `Router`s that both have a fallback")]
+    fn merge_test3() {
+        let app1 = Router::new().at("/hello", get(hello)).fallback(notfound);
+        let app2 = Router::new().at("/hi", get(hi)).fallback(notfound);
+        app1.merge(app2);
+    }
+
+    async fn hello(_req: Request) -> &'static str {
+        "hello"
+    }
+
+    async fn hi(_req: Request) -> &'static str {
+        "hello"
+    }
+
+    async fn notfound(_req: Request) -> (StatusCode, &'static str) {
+        (StatusCode::NOT_FOUND, "Page not Found")
+    }
+
+    async fn no_support(_req: Request) -> String {
+        format!("No support for {} METHOD at this route", _req.method())
+    }
+
+    #[test]
+    fn wrap_middleware_ok() {
+        Router::new().at("/", get(hello)).wrap(middleware_api);
+    }
+
+    async fn middleware_api(req: Request, next: Next<'_>) -> Response {
+        let mut resp = next.run(req).await;
+        resp.headers_mut()
+            .insert("mark", HeaderValue::from_static("modified"));
+        resp
+    }
+
+    #[test]
+    fn nest_route_ok() {
+        let app1 = Router::new().at("/world", get(hello)).fallback(notfound);
+        Router::new().nest("/hello", app1);
+    }
 }
 
 mod states {
     use std::cell::Cell;
 
-    use http::{HeaderValue, Method};
+    use http::HeaderValue;
 
     use crate::{
         Middleware, Next, Request, Response, Router, States, get,
         response::ResponseFut,
         test::{TestClient, text},
     };
+
+    #[test]
+    fn handler_with_states() {
+        struct Auth;
+        struct Config;
+
+        async fn request_only(_req: Request) -> &'static str {
+            "request"
+        }
+        async fn one_state(_req: Request, _auth: &Auth) -> &'static str {
+            "one state"
+        }
+        async fn two_states(_req: Request, _auth: &Auth, _cfg: &Config) -> &'static str {
+            "two states"
+        }
+        async fn two_states_swapped(_req: Request, _cfg: &Config, _auth: &Auth) -> &'static str {
+            "two states, swapped"
+        }
+
+        let _router = Router::new()
+            .at("/request", get(request_only))
+            .at("/state", get(one_state))
+            .at("/two", get(two_states))
+            .at("/two-swapped", get(two_states_swapped))
+            .at("/closure", get(async |_req: Request| "closure"))
+            .at(
+                "/closure-state",
+                get(async |_req: Request, _auth: &Auth| "closure with a state"),
+            );
+    }
 
     struct Auth(Cell<u32>);
     struct Visits(Cell<u32>);
@@ -194,7 +196,7 @@ mod states {
         crate::runtime::block_on(async {
             let mut seen = Vec::new();
             for uri in ["/banner", "/auth/login", "/auth/login", "/auth/who"] {
-                let resp = client.request(Method::GET, uri).await;
+                let resp = client.get(uri).await;
                 let tag = resp
                     .headers()
                     .get("x-tag")
@@ -259,7 +261,7 @@ mod states {
 
         crate::runtime::block_on(async {
             for uri in ["/forward", "/backward"] {
-                let resp = client.request(Method::GET, uri).await;
+                let resp = client.get(uri).await;
                 assert_eq!(resp.headers().get("x-forward").unwrap(), "7:c");
                 assert_eq!(resp.headers().get("x-backward").unwrap(), "7:c");
                 assert_eq!(text(resp).await, "7:c");
@@ -418,7 +420,7 @@ mod states {
         let client = TestClient::new((router, numbered_states()));
 
         crate::runtime::block_on(async {
-            let resp = client.request(Method::GET, "/sum").await;
+            let resp = client.get("/sum").await;
             assert_eq!(resp.headers().get("x-sum").unwrap(), "276");
             assert_eq!(text(resp).await, "276");
         });
@@ -426,11 +428,15 @@ mod states {
 }
 
 mod path_errors {
-    use http::{Method, StatusCode};
+    use http::StatusCode;
     use serde::Deserialize;
 
     use crate::{
-        IntoResponse, Next, Request, Response, Router, body::Body, get, test::TestClient,
+        IntoResponse, Next, Request, Response, Router,
+        body::Body,
+        get,
+        router::{any, url::MatchedPath},
+        test::{TestClient, send},
         types::Path,
     };
 
@@ -447,7 +453,7 @@ mod path_errors {
     }
 
     fn status(client: &TestClient, uri: &str) -> StatusCode {
-        crate::runtime::block_on(client.request(Method::GET, uri)).status()
+        crate::runtime::block_on(client.get(uri)).status()
     }
 
     #[test]
@@ -483,15 +489,65 @@ mod path_errors {
         );
         assert_eq!(status(&client, "/users/7"), StatusCode::OK);
     }
+
+    #[test]
+    fn extract_matched_path_from_request() {
+        let client = TestClient::new(Router::new().at(
+            "/{a}",
+            get(|req: Request| async move { req.ext::<MatchedPath>().unwrap().0.to_string() }),
+        ));
+
+        let resp = send(client.get("/matchme"));
+        assert_eq!(resp.1, "/{a}");
+    }
+
+    #[test]
+    fn shall_ok_to_extract_matched_path_from_inner_nested_router() {
+        let client = TestClient::new(Router::new().nest(
+            "/{a}",
+            Router::new().at(
+                "/{b}",
+                get(|req: Request| async move { req.ext::<MatchedPath>().unwrap().0.to_string() }),
+            ),
+        ));
+
+        let resp = send(client.get("/foo/bar"));
+        assert_eq!(resp.1, "/{a}/{b}");
+    }
+
+    #[test]
+    fn a_nested_fallback_has_no_matched_path() {
+        let client = TestClient::new(Router::new().nest(
+            "/{a}",
+            Router::new().fallback(|req: Request| async move {
+                format!("{:?}", req.ext::<MatchedPath>().map(|m| m.0.to_string()))
+            }),
+        ));
+        for uri in ["/foo", "/foo/", "/foo/bar"] {
+            assert_eq!(send(client.get(uri)).1, "None");
+        }
+    }
+
+    #[test]
+    fn an_any_route_has_its_matched_path() {
+        let client = TestClient::new(Router::new().nest(
+            "/{a}",
+            Router::new().at(
+                "/{b}",
+                any(|req: Request| async move { req.ext::<MatchedPath>().unwrap().0.to_string() }),
+            ),
+        ));
+        assert_eq!(send(client.get("/foo/bar")).1, "/{a}/{b}");
+    }
 }
 
 mod fallbacks {
-    use http::{Method, StatusCode};
+    use http::StatusCode;
 
     use crate::{
         Request, Router, get,
-        router::{fallback, post},
-        test::{TestClient, TestRequest, text},
+        router::{any, post},
+        test::{TestClient, TestRequest, send},
     };
 
     async fn page(_req: Request) -> &'static str {
@@ -506,13 +562,6 @@ mod fallbacks {
         format!("api fallback for {}", req.uri().path())
     }
 
-    fn send(req: TestRequest<'_>) -> (StatusCode, String) {
-        crate::runtime::block_on(async {
-            let resp = req.await;
-            (resp.status(), text(resp).await)
-        })
-    }
-
     // A gate that answers every request itself, to show which requests a middleware sees.
     async fn teapot(_req: Request, _next: crate::Next<'_>) -> StatusCode {
         StatusCode::IM_A_TEAPOT
@@ -521,16 +570,10 @@ mod fallbacks {
     #[test]
     fn an_unhandled_method_runs_through_the_routes_middleware() {
         let client = TestClient::new(Router::new().at("/page", get(page)).wrap(teapot));
-        assert_eq!(
-            send(client.request(Method::PUT, "/page")).0,
-            StatusCode::IM_A_TEAPOT
-        );
+        assert_eq!(send(client.put("/page")).0, StatusCode::IM_A_TEAPOT);
 
-        let client = TestClient::new(Router::new().at("/any", fallback(page)).wrap(teapot));
-        assert_eq!(
-            send(client.request(Method::PUT, "/any")).0,
-            StatusCode::IM_A_TEAPOT
-        );
+        let client = TestClient::new(Router::new().at("/any", any(page)).wrap(teapot));
+        assert_eq!(send(client.put("/any")).0, StatusCode::IM_A_TEAPOT);
     }
 
     #[test]
@@ -539,18 +582,9 @@ mod fallbacks {
         let open = || Router::new().at("/page", post(page));
 
         for client in [gated().merge(open()), open().merge(gated())].map(TestClient::new) {
-            assert_eq!(
-                send(client.request(Method::GET, "/page")).0,
-                StatusCode::IM_A_TEAPOT
-            );
-            assert_eq!(
-                send(client.request(Method::POST, "/page")).0,
-                StatusCode::OK
-            );
-            assert_eq!(
-                send(client.request(Method::PUT, "/page")).0,
-                StatusCode::IM_A_TEAPOT
-            );
+            assert_eq!(send(client.get("/page")).0, StatusCode::IM_A_TEAPOT);
+            assert_eq!(send(client.post("/page")).0, StatusCode::OK);
+            assert_eq!(send(client.put("/page")).0, StatusCode::IM_A_TEAPOT);
         }
 
         let client = TestClient::new(
@@ -558,32 +592,25 @@ mod fallbacks {
                 .at("/page", get(page))
                 .merge(Router::new().at("/page", post(page))),
         );
-        assert_eq!(
-            send(client.request(Method::PUT, "/page")).0,
-            StatusCode::METHOD_NOT_ALLOWED
-        );
+        assert_eq!(send(client.put("/page")).0, StatusCode::METHOD_NOT_ALLOWED);
     }
 
     #[test]
     fn a_method_fallback_keeps_its_own_middleware_through_a_merge() {
         let gated = || {
             Router::new()
-                .at("/page", get(page).fallback(api_fallback))
+                .at("/page", get(page).any(api_fallback))
                 .wrap(teapot)
         };
         let open = || Router::new().at("/page", post(page));
         for client in [gated().merge(open()), open().merge(gated())].map(TestClient::new) {
-            assert_eq!(
-                send(client.request(Method::PUT, "/page")).0,
-                StatusCode::IM_A_TEAPOT
-            );
+            assert_eq!(send(client.put("/page")).0, StatusCode::IM_A_TEAPOT);
         }
 
-        // The other side's middleware doesn't follow a fallback that came without it.
         let gated = || Router::new().at("/page", get(page)).wrap(teapot);
-        let open = || Router::new().at("/page", post(page).fallback(api_fallback));
+        let open = || Router::new().at("/page", post(page).any(api_fallback));
         for client in [gated().merge(open()), open().merge(gated())].map(TestClient::new) {
-            let (status, body) = send(client.request(Method::PUT, "/page"));
+            let (status, body) = send(client.put("/page"));
             assert_eq!(status, StatusCode::OK);
             assert_eq!(body, "api fallback for /page");
         }
@@ -592,27 +619,18 @@ mod fallbacks {
     #[test]
     fn an_unmatched_path_gets_a_404_without_a_fallback() {
         let client = TestClient::new(Router::new().at("/page", get(page)));
-        assert_eq!(
-            send(client.request(Method::GET, "/nowhere")).0,
-            StatusCode::NOT_FOUND
-        );
+        assert_eq!(send(client.get("/nowhere")).0, StatusCode::NOT_FOUND);
     }
 
     #[test]
     fn an_unhandled_method_gets_a_405_without_a_fallback() {
         let client = TestClient::new(Router::new().at("/page", get(page)).at("/form", post(page)));
         assert_eq!(
-            send(client.request(Method::DELETE, "/page")).0,
+            send(client.delete("/page")).0,
             StatusCode::METHOD_NOT_ALLOWED
         );
-        assert_eq!(
-            send(client.request(Method::GET, "/form")).0,
-            StatusCode::METHOD_NOT_ALLOWED
-        );
-        assert_eq!(
-            send(client.request(Method::HEAD, "/page")).0,
-            StatusCode::OK
-        );
+        assert_eq!(send(client.get("/form")).0, StatusCode::METHOD_NOT_ALLOWED);
+        assert_eq!(send(client.head("/page")).0, StatusCode::OK);
     }
 
     fn allow(req: TestRequest<'_>) -> Option<String> {
@@ -631,32 +649,26 @@ mod fallbacks {
                 .at("/both", get(page).head(page)),
         );
         assert_eq!(
-            allow(client.request(Method::PUT, "/page")).as_deref(),
+            allow(client.put("/page")).as_deref(),
             Some("GET, HEAD, POST, DELETE")
         );
-        assert_eq!(
-            allow(client.request(Method::GET, "/form")).as_deref(),
-            Some("POST")
-        );
-        assert_eq!(
-            allow(client.request(Method::PUT, "/both")).as_deref(),
-            Some("GET, HEAD")
-        );
+        assert_eq!(allow(client.get("/form")).as_deref(), Some("POST"));
+        assert_eq!(allow(client.put("/both")).as_deref(), Some("GET, HEAD"));
     }
 
     #[test]
     fn a_route_fallback_handles_every_method_that_the_route_does_not() {
         let client = TestClient::new(
             Router::new()
-                .at("/page", get(page).fallback(api_fallback))
-                .at("/any", fallback(page)),
+                .at("/page", get(page).any(api_fallback))
+                .at("/any", any(page)),
         );
-        assert_eq!(send(client.request(Method::PUT, "/page")).0, StatusCode::OK);
-        assert_eq!(send(client.request(Method::PUT, "/any")).1, "page");
+        assert_eq!(send(client.put("/page")).0, StatusCode::OK);
+        assert_eq!(send(client.put("/any")).1, "page");
     }
 
     fn body(client: &TestClient, uri: &str) -> String {
-        send(client.request(Method::GET, uri)).1
+        send(client.get(uri)).1
     }
 
     #[test]
@@ -670,10 +682,7 @@ mod fallbacks {
         assert_eq!(body(&client, "/"), "page");
         assert_eq!(body(&client, "/7"), "page");
         assert_eq!(body(&client, "/7/deep"), "site fallback for /7/deep");
-        assert_eq!(
-            send(client.request(Method::POST, "/")).0,
-            StatusCode::METHOD_NOT_ALLOWED
-        );
+        assert_eq!(send(client.post("/")).0, StatusCode::METHOD_NOT_ALLOWED);
     }
 
     #[test]
@@ -739,10 +748,7 @@ mod fallbacks {
 
         assert_eq!(body(&client, "/api/v1/x"), "site fallback for /api/v1/x");
         assert_eq!(body(&client, "/api/v2/x"), "api fallback for /api/v2/x");
-        assert_eq!(
-            send(client.request(Method::GET, "/other")).0,
-            StatusCode::NOT_FOUND
-        );
+        assert_eq!(send(client.get("/other")).0, StatusCode::NOT_FOUND);
     }
 
     #[test]
@@ -767,6 +773,22 @@ mod fallbacks {
     }
 
     #[test]
+    fn a_nested_fallback_runs_through_the_middleware_that_wraps_it() {
+        let client = TestClient::new(
+            Router::new()
+                .nest("/api", Router::new().fallback(api_fallback))
+                .wrap(teapot)
+                .at("/api/", get(page)),
+        );
+        for uri in ["/api", "/api/nope"] {
+            assert_eq!(send(client.get(uri)).0, StatusCode::IM_A_TEAPOT);
+        }
+        // A route added after the middleware replaces the fallback at its path, without the
+        // middleware.
+        assert_eq!(body(&client, "/api/"), "page");
+    }
+
+    #[test]
     #[should_panic(expected = "Cannot merge two Routers that both have fallbacks")]
     fn two_nested_fallbacks_at_one_prefix_panic() {
         Router::new()
@@ -779,7 +801,7 @@ mod rejections {
     use std::convert::Infallible;
 
     use bytes::Bytes;
-    use http::{HeaderValue, Method, StatusCode, header::CONTENT_TYPE};
+    use http::{HeaderValue, StatusCode, header::CONTENT_TYPE};
     use http_body::Frame;
     use http_body_util::StreamBody;
     use serde::Deserialize;
@@ -818,7 +840,7 @@ mod rejections {
         body: impl Into<Body>,
     ) -> TestRequest<'a> {
         client
-            .request(Method::POST, uri)
+            .post(uri)
             .header(CONTENT_TYPE, content_type)
             .body(body)
     }
@@ -866,7 +888,7 @@ mod rejections {
     #[test]
     fn a_form_in_the_query_string_that_fails_to_deserialize_gets_a_400() {
         let client = TestClient::new(Router::new().at("/form", get(form)));
-        let req = client.request(Method::GET, "/form?age=old");
+        let req = client.get("/form?age=old");
         assert_eq!(status(req), StatusCode::BAD_REQUEST);
     }
 
@@ -907,7 +929,7 @@ mod rejections {
         let client = TestClient::new(Router::new().at("/bytes", post(bytes)).wrap(BodyLimit(10)));
         let chunks = (0..3).map(|_| Ok::<_, Infallible>(Frame::data(Bytes::from_static(b"1234"))));
         let body = Body::new(StreamBody::new(futures::stream::iter(chunks)));
-        let req = client.request(Method::POST, "/bytes").body(body);
+        let req = client.post("/bytes").body(body);
         assert_eq!(status(req), StatusCode::PAYLOAD_TOO_LARGE);
     }
 
@@ -948,7 +970,7 @@ mod rejections {
         }
 
         let client = TestClient::new(Router::new().at("/user", get(user)));
-        let req = client.request(Method::GET, "/user");
+        let req = client.get("/user");
         assert_eq!(status(req), StatusCode::INTERNAL_SERVER_ERROR);
     }
 

@@ -2,10 +2,15 @@ use std::{convert::Infallible, fs, io::Read};
 
 use brotli::BrotliDecompress;
 use bytes::Bytes;
+// Run each test on the runtime that monet picks, because the file system backend uses it.
+#[cfg(feature = "compio-rt")]
+pub(super) use compio::test as async_test;
 use flate2::bufread::{DeflateDecoder, GzDecoder};
 use http::{Method, Request, StatusCode, header, header::ALLOW};
 use http_body::Body as HttpBody;
 use http_body_util::BodyExt;
+#[cfg(not(feature = "compio-rt"))]
+pub(super) use tokio::test as async_test;
 
 use crate::{
     Handler, IntoResponse, Response,
@@ -13,12 +18,6 @@ use crate::{
     serve_dir::{ServeDir, ServeFile},
     state::States,
 };
-
-// Run each test on the runtime that monet picks, because the file system backend uses it.
-#[cfg(feature = "compio-rt")]
-pub(super) use compio::test as async_test;
-#[cfg(not(feature = "compio-rt"))]
-pub(super) use tokio::test as async_test;
 
 pub(super) trait Oneshot {
     async fn oneshot(self, req: Request<Body>) -> Result<Response, Infallible>;
@@ -40,7 +39,7 @@ const EXPECTED_CONTENT_PREFIX: &str = "Test file";
 /// Root of the repository, relative to the working directory of the test binary.
 const REPO_ROOT: &str = "..";
 /// Directory containing test fixture files.
-const TEST_FILES_DIR: &str = "../test-files";
+const TEST_FILES_DIR: &str = "./test-files";
 /// Path to the repository README, used as a large test fixture.
 const README_PATH: &str = "../README.md";
 
@@ -1296,7 +1295,7 @@ async fn reject_percent_encoded_windows_drive_prefixed_path() {
 // Accept-Encoding: identity should not cause extension stripping
 #[async_test]
 async fn identity_encoding_does_not_strip_extension() {
-    let svc = ServeDir::new("../test-files");
+    let svc = ServeDir::new("./test-files");
 
     let req = Request::builder()
         .uri("/extensionless_precompressed.foobar")
@@ -1310,7 +1309,7 @@ async fn identity_encoding_does_not_strip_extension() {
 
 #[async_test]
 async fn identity_encoding_does_not_strip_extension_head_request() {
-    let svc = ServeDir::new("../test-files");
+    let svc = ServeDir::new("./test-files");
 
     let req = Request::builder()
         .uri("/extensionless_precompressed.foobar")
@@ -1843,7 +1842,7 @@ async fn if_modified_since_304_includes_etag() {
 }
 
 mod mounted {
-    use http::{HeaderMap, Method, StatusCode, header};
+    use http::{HeaderMap, StatusCode, header};
 
     use super::{TEST_FILES_DIR, async_test, body_into_text};
     use crate::{
@@ -1855,7 +1854,7 @@ mod mounted {
     const INDEX: &str = "<b>HTML!</b>\n";
 
     async fn get_text(client: &TestClient, uri: &str) -> (StatusCode, String) {
-        let res = client.request(Method::GET, uri).await;
+        let res = client.get(uri).await;
         (res.status(), body_into_text(res.into_body()).await)
     }
 
@@ -1887,7 +1886,7 @@ mod mounted {
         let client =
             TestClient::new(Router::new().serve_dir("/static", ServeDir::new(TEST_FILES_DIR)));
 
-        let res = client.request(Method::GET, "/static").await;
+        let res = client.get("/static").await;
         assert_eq!(res.status(), StatusCode::TEMPORARY_REDIRECT);
         assert_eq!(location(res.headers()), "/static/");
 
@@ -1902,7 +1901,7 @@ mod mounted {
         let client =
             TestClient::new(Router::new().serve_dir("/static/", ServeDir::new(TEST_FILES_DIR)));
 
-        let res = client.request(Method::GET, "/static/foo?key=value").await;
+        let res = client.get("/static/foo?key=value").await;
         assert_eq!(res.status(), StatusCode::TEMPORARY_REDIRECT);
         assert_eq!(location(res.headers()), "/static/foo/?key=value");
     }
@@ -1916,7 +1915,7 @@ mod mounted {
             get_text(&client, "/app/static/foo/").await,
             (StatusCode::OK, INDEX.into())
         );
-        let res = client.request(Method::GET, "/app/static/foo").await;
+        let res = client.get("/app/static/foo").await;
         assert_eq!(location(res.headers()), "/app/static/foo/");
     }
 
@@ -1936,7 +1935,7 @@ mod mounted {
             let site = Router::new().serve_dir("/", ServeDir::new(TEST_FILES_DIR));
             let client = TestClient::new(Router::new().nest(prefix, site));
 
-            let res = client.request(Method::GET, "/app").await;
+            let res = client.get("/app").await;
             assert_eq!(res.status(), StatusCode::TEMPORARY_REDIRECT);
             assert_eq!(location(res.headers()), "/app/");
 
@@ -1994,7 +1993,7 @@ mod mounted {
 
         for uri in ["/app", "/app/"] {
             let before = calls();
-            client.request(Method::GET, uri).await;
+            client.get(uri).await;
             assert_eq!(calls() - before, 2, "{uri}");
         }
     }
@@ -2033,11 +2032,11 @@ mod mounted {
         let client =
             TestClient::new(Router::new().serve_dir("/static", ServeDir::new(TEST_FILES_DIR)));
 
-        let res = client.request(Method::POST, "/static/foo/").await;
+        let res = client.post("/static/foo/").await;
         assert_eq!(res.status(), StatusCode::METHOD_NOT_ALLOWED);
         assert_eq!(res.headers()[header::ALLOW], "GET, HEAD");
 
-        let res = client.request(Method::HEAD, "/static/foo/").await;
+        let res = client.head("/static/foo/").await;
         assert_eq!(res.status(), StatusCode::OK);
         assert_eq!(res.headers()[header::CONTENT_LENGTH], "13");
         assert!(body_into_text(res.into_body()).await.is_empty());
@@ -2087,7 +2086,7 @@ mod mounted {
             Router::new().serve_dir("/static", ServeDir::new(TEST_FILES_DIR).fallback(fallback));
         let client = TestClient::new((routes, States::new().add(Greeting("missing"))));
 
-        let res = client.request(Method::GET, "/static/nope.txt").await;
+        let res = client.get("/static/nope.txt").await;
         assert_eq!(res.status(), StatusCode::OK);
         assert_eq!(
             body_into_text(res.into_body()).await,
@@ -2102,14 +2101,14 @@ mod mounted {
             ServeDir::new(TEST_FILES_DIR).fallback(async |_req: crate::Request| "fallback"),
         ));
 
-        let res = client.request(Method::GET, "/static/foo").await;
+        let res = client.get("/static/foo").await;
         assert_eq!(res.status(), StatusCode::TEMPORARY_REDIRECT);
 
-        let res = client.request(Method::GET, "/static/foo/").await;
+        let res = client.get("/static/foo/").await;
         let etag = res.headers()[header::ETAG].clone();
 
         let res = client
-            .request(Method::GET, "/static/foo/")
+            .get("/static/foo/")
             .header(header::IF_NONE_MATCH, etag)
             .await;
         assert_eq!(res.status(), StatusCode::NOT_MODIFIED);

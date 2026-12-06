@@ -365,7 +365,7 @@ mod tests {
     use std::io::Read;
 
     use futures_util::stream;
-    use http::{HeaderMap, Method, StatusCode, header};
+    use http::{HeaderMap, StatusCode, header};
     use http_body_util::BodyExt;
 
     use super::{Compression, Encoding};
@@ -435,7 +435,7 @@ mod tests {
 
     fn send_with(path: &str, request_headers: &[(&str, &str)]) -> Response {
         let client = TestClient::new(router());
-        let mut req = client.request(Method::GET, path);
+        let mut req = client.get(path);
         for (name, value) in request_headers {
             req = req.header(*name, *value);
         }

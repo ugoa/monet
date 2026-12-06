@@ -198,9 +198,8 @@ started through `monet::rt`, such as `tokio::spawn`, are not part of a graceful 
 
 - `Router::new().at(path, route)` adds a route. A route is built from `get`, `post`, `put`, `patch`,
   `delete`, `head`, `options`, `trace` and `connect`, chained as `get(a).post(b)`.
-  `get(a).fallback(b)` handles every other method with `b`; without a fallback, the route answers
-  405 with an `Allow` header that lists its methods. `fallback(handler)` on its own handles every
-  method.
+  `get(a).any(b)` handles every other method with `b`; without `any`, the route answers 405 with
+  an `Allow` header that lists its methods. `any(handler)` on its own handles every method.
 - Paths support named parameters, such as `/users/{id}`, and catch-all wildcards, such as
   `/files/{*rest}`.
 - `nest(prefix, router)` mounts a sub-router, and `merge(router)` combines two routers.
@@ -503,7 +502,6 @@ the app as a server's initializer returns it, and gives handlers the same states
 would, including the `Worker` and the `ShutdownHandle`:
 
 ```rust
-use http::Method;
 use monet::{Request, Router, States, get, test::TestClient};
 
 struct Greeting(&'static str);
@@ -513,16 +511,17 @@ fn the_home_page_greets() {
     let router = Router::new().at("/", get(async |_: Request, greeting: &Greeting| greeting.0));
     let client = TestClient::new((router, States::new().add(Greeting("hello"))));
     monet::block_on(async {
-        let response = client.request(Method::GET, "/").await;
+        let response = client.get("/").await;
         assert_eq!(response.status(), 200);
         assert_eq!(monet::test::text(response).await, "hello");
     });
 }
 ```
 
-- **`client.request(method, uri)` builds a request**, which takes headers and a body before it's
-  awaited: `client.request(Method::POST, "/users").header("content-type", "application/json")
-  .body(json).await`. A body can be text, bytes, or a `Body` that streams.
+- **`client.get(uri)`, `client.post(uri)` and the other methods build a request**, which takes
+  headers and a body before it's awaited: `client.post("/users").header("content-type",
+  "application/json").body(json).await`. `client.request(method, uri)` takes any method. A body can
+  be text, bytes, or a `Body` that streams.
 - **`client.send(req)` takes a request built elsewhere**, such as with `http::Request::builder()`.
 - **A `HEAD` response has no body**, as on a connection, where the server drops it.
 - **Background tasks wait for `client.run_tasks()`**, which runs them, and the tasks that they

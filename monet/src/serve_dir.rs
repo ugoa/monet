@@ -264,7 +264,7 @@ impl Handler for ServeDir {
     fn call<'a>(&'a self, states: &'a States, req: Request) -> ResponseFut<'a> {
         Box::pin(async move {
             if ![Method::GET, Method::HEAD].contains(req.method()) {
-                return method_not_allowed(HeaderValue::from_static("GET, HEAD"));
+                return method_not_allowed("GET, HEAD".to_string());
             }
 
             let requested_path = if self.mounted {

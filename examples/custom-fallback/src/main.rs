@@ -1,5 +1,5 @@
 use http::StatusCode;
-use monet::{Path, Request, Router, get, router::fallback};
+use monet::{Path, Request, Router, get, router::any};
 use serde::Deserialize;
 
 async fn read(_req: Request) -> &'static str {
@@ -38,8 +38,8 @@ async fn proxy(req: Request) -> String {
 fn main() {
     monet::Server::new(move || {
         Router::new()
-            .at("/item", get(read).fallback(warn_invalid_method))
-            .at("/anything", fallback(warn_invalid_method))
+            .at("/item", get(read).any(warn_invalid_method))
+            .at("/anything", any(warn_invalid_method))
             .nest(
                 "/api/{version}",
                 Router::new()

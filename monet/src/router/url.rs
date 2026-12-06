@@ -10,9 +10,11 @@ pub(crate) const NEST_TAIL_PARAM_WILDCARD: &str = "/{*__private__monet_nest_tail
 pub(crate) const FALLBACK_PARAM: &str = "__private__monet_fallback";
 pub(crate) const FALLBACK_PARAM_WILDCARD: &str = "/{*__private__monet_fallback}";
 
+type PairParams = Vec<(Rc<str>, Rc<str>)>;
+
 #[derive(Clone, Debug)]
 pub(crate) enum UrlParams {
-    PairParams(Vec<(Rc<str>, Rc<str>)>),
+    PairParams(PairParams),
     InvalidUtf8Param { key: Rc<str> },
 }
 
@@ -27,10 +29,9 @@ pub(super) fn insert_matched_params(req: &mut Request, params: &Params<'_, '_>) 
         return;
     }
 
-    let pair_params: Result<Vec<(Rc<str>, Rc<str>)>, Rc<str>> = params
+    let pair_params: Result<PairParams, Rc<str>> = params
         .iter()
-        .filter(|(key, _)| !key.starts_with(NEST_TAIL_PARAM))
-        .filter(|(key, _)| !key.starts_with(FALLBACK_PARAM))
+        .filter(|(k, _)| !k.starts_with(NEST_TAIL_PARAM) && !k.starts_with(FALLBACK_PARAM))
         .map(|(k, v)| {
             percent_decode(v)
                 .map(|decoded| (Rc::from(k), decoded))
