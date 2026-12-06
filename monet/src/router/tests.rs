@@ -795,6 +795,83 @@ mod fallbacks {
             .nest("/api", Router::new().fallback(api_fallback))
             .nest("/api", Router::new().fallback(site_fallback));
     }
+
+    // Marks the response, to show that the middleware ran without changing the status.
+    async fn tag(req: Request, next: crate::Next<'_>) -> crate::Response {
+        let mut resp = next.run(req).await;
+        resp.headers_mut()
+            .insert("x-tag", http::HeaderValue::from_static("tagged"));
+        resp
+    }
+
+    fn tagged(client: &TestClient, uri: &str) -> (StatusCode, bool) {
+        let resp = crate::runtime::block_on(client.get(uri));
+        (resp.status(), resp.headers().contains_key("x-tag"))
+    }
+
+    #[test]
+    fn the_routers_fallback_runs_through_the_middleware_that_wraps_it() {
+        let client = TestClient::new(
+            Router::new()
+                .at("/page", get(page))
+                .fallback(site_fallback)
+                .wrap(teapot),
+        );
+        assert_eq!(send(client.get("/nowhere")).0, StatusCode::IM_A_TEAPOT);
+    }
+
+    #[test]
+    fn a_404_without_a_fallback_runs_through_the_middleware() {
+        let client = TestClient::new(Router::new().at("/page", get(page)).wrap(tag));
+        assert_eq!(tagged(&client, "/nowhere"), (StatusCode::NOT_FOUND, true));
+    }
+
+    #[test]
+    fn a_nested_routers_own_middleware_covers_its_fallback() {
+        let api = Router::new()
+            .at("/users", get(page))
+            .fallback(api_fallback)
+            .wrap(teapot);
+        let client = TestClient::new(Router::new().nest("/api", api).fallback(site_fallback));
+        assert_eq!(send(client.get("/api/nope")).0, StatusCode::IM_A_TEAPOT);
+        assert_eq!(body(&client, "/nope"), "site fallback for /nope");
+    }
+
+    #[test]
+    fn a_fallback_added_after_the_middleware_runs_without_it() {
+        let client = TestClient::new(
+            Router::new()
+                .at("/page", get(page))
+                .wrap(teapot)
+                .fallback(site_fallback),
+        );
+        assert_eq!(body(&client, "/nowhere"), "site fallback for /nowhere");
+    }
+
+    #[test]
+    fn merge_keeps_the_fallback_with_its_middleware_in_either_order() {
+        let gated = || {
+            Router::new()
+                .at("/a", get(page))
+                .fallback(site_fallback)
+                .wrap(teapot)
+        };
+        let open = || Router::new().at("/b", get(page));
+        for client in [gated().merge(open()), open().merge(gated())].map(TestClient::new) {
+            assert_eq!(send(client.get("/nowhere")).0, StatusCode::IM_A_TEAPOT);
+            assert_eq!(body(&client, "/b"), "page");
+        }
+    }
+
+    #[test]
+    fn merge_without_fallbacks_keeps_the_404_middleware_in_either_order() {
+        let wrapped = || Router::new().at("/a", get(page)).wrap(tag);
+        let plain = || Router::new().at("/b", get(page));
+        for client in [wrapped().merge(plain()), plain().merge(wrapped())].map(TestClient::new) {
+            assert_eq!(tagged(&client, "/nowhere"), (StatusCode::NOT_FOUND, true));
+            assert_eq!(tagged(&client, "/b"), (StatusCode::OK, false));
+        }
+    }
 }
 
 mod rejections {

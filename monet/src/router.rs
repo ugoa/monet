@@ -32,7 +32,7 @@ pub struct Router {
     matcher: matchit::Router<RouteId>,
     id_to_path: HashMap<RouteId, Rc<str>>,
     routes: Vec<Slot>,
-    fallback: Option<Rc<dyn Handler>>,
+    fallback: Chain,
     // Set when `serve_dir("/", ..)` registered the `/` route, so that `nest` can map it to both
     // `prefix` and `prefix/`.
     serve_dir_at_root: bool,
@@ -66,6 +66,15 @@ pub(crate) struct Chain {
     handler: Rc<dyn Handler>,
 }
 
+impl Default for Chain {
+    fn default() -> Self {
+        Chain {
+            middlewares: vec![],
+            handler: Rc::new(NotFound),
+        }
+    }
+}
+
 impl Chain {
     pub(crate) fn new(handler: Rc<dyn Handler>) -> Self {
         Chain {
@@ -76,6 +85,14 @@ impl Chain {
 
     pub(crate) fn push(&mut self, m: Rc<dyn Middleware>) {
         self.middlewares.push(m.clone());
+    }
+
+    pub fn merge(&mut self, other: &Self) {
+        for mw in &other.middlewares {
+            if !self.middlewares.iter().any(|m| Rc::ptr_eq(m, mw)) {
+                self.middlewares.push(Rc::clone(mw));
+            }
+        }
     }
 }
 
@@ -128,10 +145,7 @@ impl Router {
         let path = req.uri().path().to_string();
 
         let Ok(matched) = self.matcher.at(path.as_str()) else {
-            return match &self.fallback {
-                Some(h) => h.call(states, req),
-                None => Box::pin(ready(StatusCode::NOT_FOUND.into_response())),
-            };
+            return Box::pin(Next::new(&self.fallback, states).run(req));
         };
 
         let route_id: RouteId = *matched.value;
@@ -154,9 +168,9 @@ impl Router {
                 Some(chain) => Next::new(chain, states).run(req),
                 None => {
                     if method == Method::HEAD
-                        && let Some(layers) = route.map.get(&Method::GET)
+                        && let Some(chain) = route.map.get(&Method::GET)
                     {
-                        Next::new(layers, states).run(req)
+                        Next::new(chain, states).run(req)
                     } else {
                         Next::new(&route.any, states).run(req)
                     }
@@ -224,10 +238,11 @@ impl Router {
     }
 
     pub fn merge(mut self, other: Self) -> Self {
-        match (&self.fallback, &other.fallback) {
-            (Some(f), None) | (None, Some(f)) => self.fallback = Some(Rc::clone(f)),
-            (None, None) => (),
-            (Some(_), Some(_)) => {
+        match (self.has_custom_fallback(), other.has_custom_fallback()) {
+            (false, false) => self.fallback.merge(&other.fallback),
+            (false, true) => self.fallback = other.fallback,
+            (true, false) => (),
+            (true, true) => {
                 panic!("Cannot merge two `Router`s that both have a fallback")
             }
         }
@@ -256,7 +271,7 @@ impl Router {
         //
         // /api/{*__private__monet_fallback} -> catches unmatched paths, such as /api/a and /api/a/b
         // /api and /api/                    -> catch the prefix itself, in either form
-        if let Some(handler) = other.fallback {
+        if other.has_custom_fallback() {
             let base = prefix.trim_end_matches('/');
             let paths = [
                 base.to_string(),
@@ -264,7 +279,7 @@ impl Router {
                 format!("{base}{FALLBACK_PARAM_WILDCARD}"),
             ];
             for path in paths {
-                self = self.insert(&path, Slot::NestFallback(Chain::new(Rc::clone(&handler))));
+                self = self.insert(&path, Slot::NestFallback(other.fallback.clone()));
             }
         }
 
@@ -325,18 +340,22 @@ impl Router {
             }
             Slot::NestFallback(chain) => chain.push(Rc::clone(&mw)),
         });
+        self.fallback.push(mw);
 
         self
     }
 
     pub fn fallback<M>(mut self, handler: impl IntoHandler<M>) -> Self {
         assert!(
-            self.fallback.is_none(),
+            !self.has_custom_fallback(),
             "A `Router` can have only one fallback"
         );
-
-        self.fallback = Some(Rc::new(handler.into_handler()));
+        self.fallback = Chain::new(Rc::new(handler.into_handler()));
         self
+    }
+
+    fn has_custom_fallback(&self) -> bool {
+        !(&*self.fallback.handler as &dyn Any).is::<NotFound>()
     }
 
     fn route_id(&self, path: &str) -> Option<RouteId> {
@@ -494,21 +513,12 @@ impl Route {
 
     fn merge_fallback(&mut self, other: &Route) {
         match (self.has_custom_fallback(), other.has_custom_fallback()) {
+            (false, true) => self.any = other.any.clone(),
+            (false, false) => self.any.merge(&other.any),
             (true, true) => {
                 panic!("Cannot merge two Routes on same path that both have a fallback")
             }
             (true, false) => (),
-            (false, true) => self.any = other.any.clone(),
-            (false, false) => {
-                //todo
-                let theirs = other.any.middlewares.clone();
-                let ours = &mut self.any.middlewares;
-                for mw in theirs {
-                    if !ours.iter().any(|m| Rc::ptr_eq(m, &mw)) {
-                        ours.push(mw);
-                    }
-                }
-            }
         }
     }
 }
@@ -532,6 +542,15 @@ struct MethodNotAllowed(String);
 impl Handler for MethodNotAllowed {
     fn call<'a>(&'a self, _states: &'a States, _req: Request) -> ResponseFut<'a> {
         Box::pin(ready(method_not_allowed(self.0.clone())))
+    }
+}
+
+#[derive(Debug)]
+struct NotFound;
+
+impl Handler for NotFound {
+    fn call<'a>(&'a self, _states: &'a States, _req: Request) -> ResponseFut<'a> {
+        Box::pin(ready(StatusCode::NOT_FOUND.into_response()))
     }
 }
 
