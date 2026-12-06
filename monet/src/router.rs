@@ -15,7 +15,7 @@ use matchit::InsertError;
 
 use crate::{
     NEVER_FAIL, ServeDir,
-    handler::{self, Handler, IntoHandler},
+    handler::{Handler, IntoHandler},
     middleware::{IntoMiddleware, Middleware},
     request::Request,
     response::{IntoResponse, Response, ResponseFut},
