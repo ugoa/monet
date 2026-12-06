@@ -206,7 +206,8 @@ impl Router {
                             self.matcher.remove(existing_path);
                             self.matcher
                                 .insert(path, existing_route_id)
-                                // fallback is removed, but /{id} could still conflict with pre-added /{name}
+                                // fallback is removed, but /{id} could still conflict with
+                                // pre-added /{name}
                                 .unwrap_or_else(|err| panic!("Invlid path `{path}`: `{err}`"));
                             self.routes[existing_route_id] = other;
                             self.id_to_path.insert(existing_route_id, path.into());

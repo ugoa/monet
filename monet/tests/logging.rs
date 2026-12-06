@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use monet::{Request, Router, Server, body::Body, get};
+use monet::{Request, Router, Server, body::Body, get, test::TestClient};
 use tracing_subscriber::fmt::MakeWriter;
 
 static LOGS: Mutex<Vec<u8>> = Mutex::new(Vec::new());
@@ -100,4 +100,25 @@ fn a_panic_in_a_response_body_is_logged() {
         logs.contains("a connection panicked, outside a handler: the body broke"),
         "{logs}"
     );
+}
+
+#[test]
+fn a_5xx_rejection_is_logged_as_an_error_while_a_4xx_stays_quiet() {
+    capture_logs();
+    async fn id(req: Request) -> Result<String, monet::PathError> {
+        Ok(req.path::<u32>()?.0.to_string())
+    }
+    let client = TestClient::new(
+        Router::new()
+            .at("/users/{id}", get(id))
+            .at("/none", get(id)),
+    );
+    monet::block_on(async {
+        assert_eq!(client.get("/users/abc").await.status(), 400);
+        assert_eq!(client.get("/none").await.status(), 500);
+    });
+
+    let logs = wait_for_log("status=500");
+    assert!(logs.contains("ERROR monet::rejection"), "{logs}");
+    assert!(!logs.contains("status=400"), "{logs}");
 }

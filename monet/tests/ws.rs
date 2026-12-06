@@ -642,7 +642,8 @@ mod over_http2 {
             let mut socket = TokioIo::new(hyper::upgrade::on(response).await.unwrap());
 
             assert_eq!(server_frame(&mut socket).await, (0x1, b"hello".to_vec()));
-            // The socket is a stream of its own, so the connection serves another request meanwhile.
+            // The socket is a stream of its own, so the connection serves another request
+            // meanwhile.
             assert_eq!(get(&mut send, "/plain").await, "plain");
             socket
                 .write_all(&client_frame(0x1, b"over h2"))

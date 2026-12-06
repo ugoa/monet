@@ -205,8 +205,8 @@ where
     /// does to `127.0.0.1` and `::1`, the server listens on the first one that it can bind.
     ///
     /// Each call adds an address, and the server serves all of them, together with the sockets of
-    /// [`bind_unix`](Self::bind_unix). Bind `127.0.0.1` and `::1` separately, for example, to accept
-    /// clients on both IPv4 and IPv6. The server fails to start if any of them can't be bound.
+    /// [`bind_unix`](Self::bind_unix). Bind `127.0.0.1` and `::1` separately, for example, to accept clients on both IPv4 and IPv6. The server fails to start if any of them can't be
+    /// bound.
     ///
     /// With the `http2` feature, a client that opens the connection with HTTP/2's preface gets
     /// HTTP/2 without TLS (h2c), and any other gets HTTP/1.1. Clients that know that the server
