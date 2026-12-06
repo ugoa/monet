@@ -502,7 +502,7 @@ mod path_errors {
     }
 
     #[test]
-    fn extract_matched_path_from_inner_nested_router() {
+    fn shall_ok_to_extract_matched_path_from_inner_nested_router() {
         let client = TestClient::new(Router::new().nest(
             "/{a}",
             Router::new().at(
@@ -513,6 +513,31 @@ mod path_errors {
 
         let resp = send(client.request(Method::GET, "/foo/bar"));
         assert_eq!(resp.1, "/{a}/{b}");
+    }
+
+    #[test]
+    fn a_nested_fallback_has_no_matched_path() {
+        let client = TestClient::new(Router::new().nest(
+            "/{a}",
+            Router::new().fallback(|req: Request| async move {
+                format!("{:?}", req.ext::<MatchedPath>().map(|m| m.0.to_string()))
+            }),
+        ));
+        for uri in ["/foo", "/foo/", "/foo/bar"] {
+            assert_eq!(send(client.request(Method::GET, uri)).1, "None");
+        }
+    }
+
+    #[test]
+    fn an_any_route_has_its_matched_path() {
+        let client = TestClient::new(Router::new().nest(
+            "/{a}",
+            Router::new().at(
+                "/{b}",
+                any(|req: Request| async move { req.ext::<MatchedPath>().unwrap().0.to_string() }),
+            ),
+        ));
+        assert_eq!(send(client.request(Method::GET, "/foo/bar")).1, "/{a}/{b}");
     }
 }
 
