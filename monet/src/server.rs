@@ -13,7 +13,7 @@ use std::{
 
 use futures_concurrency::future::Race;
 use futures_util::FutureExt;
-use tracing::trace;
+use tracing::{debug, trace};
 
 use crate::{
     Router, acceptor,
@@ -456,8 +456,13 @@ fn spawn_workers<R, F, B>(
                     core_id.map(|core| core.id)
                 );
 
-                if let Some(core_id) = core_id {
-                    core_affinity::set_for_current(core_id);
+                if let Some(core_id) = core_id
+                    && !core_affinity::set_for_current(core_id)
+                {
+                    debug!(
+                        "Cannot pin worker thread to core {}, it will run unpinned on any CPU",
+                        core_id.id
+                    );
                 }
 
                 worker::run(
