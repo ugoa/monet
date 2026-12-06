@@ -1,9 +1,7 @@
 use crate::{Middleware, Next, Request, ResponseFut, state::States};
 
-/// The largest body that the request methods read, unless a [`BodyLimit`] sets another limit.
 pub const DEFAULT_BODY_LIMIT: usize = 2 * 1024 * 1024;
 
-/// Sets the largest body that the routes it wraps will read.
 #[derive(Clone, Copy, Debug)]
 pub struct BodyLimit(pub usize);
 
