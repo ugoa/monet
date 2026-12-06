@@ -256,7 +256,7 @@ macro_rules! __view_vars {
 mod tests {
     use std::sync::atomic::{AtomicU32, Ordering};
 
-    use http::{Method, StatusCode, header};
+    use http::{StatusCode, header};
     use serde::Serialize;
 
     use super::*;
@@ -346,7 +346,7 @@ mod tests {
         let client = TestClient::new((Router::new().at("/", get(list)), states));
 
         block_on(async {
-            let resp = client.request(Method::GET, "/").await;
+            let resp = client.get("/").await;
             assert_eq!(resp.status(), StatusCode::OK);
             assert_eq!(
                 resp.headers()[header::CONTENT_TYPE],
@@ -420,7 +420,7 @@ mod tests {
 
         block_on(async {
             for uri in ["/page", "/missing"] {
-                let resp = client.request(Method::GET, uri).await;
+                let resp = client.get(uri).await;
                 assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
                 assert_eq!(text(resp).await, "Failed to render the page");
             }
@@ -443,7 +443,7 @@ mod tests {
         }
         let client = TestClient::new(Router::new().at("/", get(page)));
         block_on(async {
-            let resp = client.request(Method::GET, "/").await;
+            let resp = client.get("/").await;
             assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
         });
 
@@ -498,7 +498,7 @@ mod tests {
         let client = TestClient::new((Router::new().at("/", post(signup)), states));
 
         block_on(async {
-            client.request(Method::POST, "/").await;
+            client.post("/").await;
             enter(None);
             client.run_tasks().await;
         });

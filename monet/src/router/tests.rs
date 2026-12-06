@@ -65,7 +65,7 @@ mod basic {
 mod states {
     use std::cell::Cell;
 
-    use http::{HeaderValue, Method};
+    use http::HeaderValue;
 
     use crate::{
         Middleware, Next, Request, Response, Router, States, get,
@@ -196,7 +196,7 @@ mod states {
         crate::runtime::block_on(async {
             let mut seen = Vec::new();
             for uri in ["/banner", "/auth/login", "/auth/login", "/auth/who"] {
-                let resp = client.request(Method::GET, uri).await;
+                let resp = client.get(uri).await;
                 let tag = resp
                     .headers()
                     .get("x-tag")
@@ -261,7 +261,7 @@ mod states {
 
         crate::runtime::block_on(async {
             for uri in ["/forward", "/backward"] {
-                let resp = client.request(Method::GET, uri).await;
+                let resp = client.get(uri).await;
                 assert_eq!(resp.headers().get("x-forward").unwrap(), "7:c");
                 assert_eq!(resp.headers().get("x-backward").unwrap(), "7:c");
                 assert_eq!(text(resp).await, "7:c");
@@ -420,7 +420,7 @@ mod states {
         let client = TestClient::new((router, numbered_states()));
 
         crate::runtime::block_on(async {
-            let resp = client.request(Method::GET, "/sum").await;
+            let resp = client.get("/sum").await;
             assert_eq!(resp.headers().get("x-sum").unwrap(), "276");
             assert_eq!(text(resp).await, "276");
         });
@@ -428,7 +428,7 @@ mod states {
 }
 
 mod path_errors {
-    use http::{Method, StatusCode};
+    use http::StatusCode;
     use serde::Deserialize;
 
     use crate::{
@@ -453,7 +453,7 @@ mod path_errors {
     }
 
     fn status(client: &TestClient, uri: &str) -> StatusCode {
-        crate::runtime::block_on(client.request(Method::GET, uri)).status()
+        crate::runtime::block_on(client.get(uri)).status()
     }
 
     #[test]
@@ -497,7 +497,7 @@ mod path_errors {
             get(|req: Request| async move { req.ext::<MatchedPath>().unwrap().0.to_string() }),
         ));
 
-        let resp = send(client.request(Method::GET, "/matchme"));
+        let resp = send(client.get("/matchme"));
         assert_eq!(resp.1, "/{a}");
     }
 
@@ -511,7 +511,7 @@ mod path_errors {
             ),
         ));
 
-        let resp = send(client.request(Method::GET, "/foo/bar"));
+        let resp = send(client.get("/foo/bar"));
         assert_eq!(resp.1, "/{a}/{b}");
     }
 
@@ -524,7 +524,7 @@ mod path_errors {
             }),
         ));
         for uri in ["/foo", "/foo/", "/foo/bar"] {
-            assert_eq!(send(client.request(Method::GET, uri)).1, "None");
+            assert_eq!(send(client.get(uri)).1, "None");
         }
     }
 
@@ -537,12 +537,12 @@ mod path_errors {
                 any(|req: Request| async move { req.ext::<MatchedPath>().unwrap().0.to_string() }),
             ),
         ));
-        assert_eq!(send(client.request(Method::GET, "/foo/bar")).1, "/{a}/{b}");
+        assert_eq!(send(client.get("/foo/bar")).1, "/{a}/{b}");
     }
 }
 
 mod fallbacks {
-    use http::{Method, StatusCode};
+    use http::StatusCode;
 
     use crate::{
         Request, Router, get,
@@ -570,16 +570,10 @@ mod fallbacks {
     #[test]
     fn an_unhandled_method_runs_through_the_routes_middleware() {
         let client = TestClient::new(Router::new().at("/page", get(page)).wrap(teapot));
-        assert_eq!(
-            send(client.request(Method::PUT, "/page")).0,
-            StatusCode::IM_A_TEAPOT
-        );
+        assert_eq!(send(client.put("/page")).0, StatusCode::IM_A_TEAPOT);
 
         let client = TestClient::new(Router::new().at("/any", any(page)).wrap(teapot));
-        assert_eq!(
-            send(client.request(Method::PUT, "/any")).0,
-            StatusCode::IM_A_TEAPOT
-        );
+        assert_eq!(send(client.put("/any")).0, StatusCode::IM_A_TEAPOT);
     }
 
     #[test]
@@ -588,18 +582,9 @@ mod fallbacks {
         let open = || Router::new().at("/page", post(page));
 
         for client in [gated().merge(open()), open().merge(gated())].map(TestClient::new) {
-            assert_eq!(
-                send(client.request(Method::GET, "/page")).0,
-                StatusCode::IM_A_TEAPOT
-            );
-            assert_eq!(
-                send(client.request(Method::POST, "/page")).0,
-                StatusCode::OK
-            );
-            assert_eq!(
-                send(client.request(Method::PUT, "/page")).0,
-                StatusCode::IM_A_TEAPOT
-            );
+            assert_eq!(send(client.get("/page")).0, StatusCode::IM_A_TEAPOT);
+            assert_eq!(send(client.post("/page")).0, StatusCode::OK);
+            assert_eq!(send(client.put("/page")).0, StatusCode::IM_A_TEAPOT);
         }
 
         let client = TestClient::new(
@@ -607,10 +592,7 @@ mod fallbacks {
                 .at("/page", get(page))
                 .merge(Router::new().at("/page", post(page))),
         );
-        assert_eq!(
-            send(client.request(Method::PUT, "/page")).0,
-            StatusCode::METHOD_NOT_ALLOWED
-        );
+        assert_eq!(send(client.put("/page")).0, StatusCode::METHOD_NOT_ALLOWED);
     }
 
     #[test]
@@ -622,16 +604,13 @@ mod fallbacks {
         };
         let open = || Router::new().at("/page", post(page));
         for client in [gated().merge(open()), open().merge(gated())].map(TestClient::new) {
-            assert_eq!(
-                send(client.request(Method::PUT, "/page")).0,
-                StatusCode::IM_A_TEAPOT
-            );
+            assert_eq!(send(client.put("/page")).0, StatusCode::IM_A_TEAPOT);
         }
 
         let gated = || Router::new().at("/page", get(page)).wrap(teapot);
         let open = || Router::new().at("/page", post(page).fallback(api_fallback));
         for client in [gated().merge(open()), open().merge(gated())].map(TestClient::new) {
-            let (status, body) = send(client.request(Method::PUT, "/page"));
+            let (status, body) = send(client.put("/page"));
             assert_eq!(status, StatusCode::OK);
             assert_eq!(body, "api fallback for /page");
         }
@@ -640,27 +619,18 @@ mod fallbacks {
     #[test]
     fn an_unmatched_path_gets_a_404_without_a_fallback() {
         let client = TestClient::new(Router::new().at("/page", get(page)));
-        assert_eq!(
-            send(client.request(Method::GET, "/nowhere")).0,
-            StatusCode::NOT_FOUND
-        );
+        assert_eq!(send(client.get("/nowhere")).0, StatusCode::NOT_FOUND);
     }
 
     #[test]
     fn an_unhandled_method_gets_a_405_without_a_fallback() {
         let client = TestClient::new(Router::new().at("/page", get(page)).at("/form", post(page)));
         assert_eq!(
-            send(client.request(Method::DELETE, "/page")).0,
+            send(client.delete("/page")).0,
             StatusCode::METHOD_NOT_ALLOWED
         );
-        assert_eq!(
-            send(client.request(Method::GET, "/form")).0,
-            StatusCode::METHOD_NOT_ALLOWED
-        );
-        assert_eq!(
-            send(client.request(Method::HEAD, "/page")).0,
-            StatusCode::OK
-        );
+        assert_eq!(send(client.get("/form")).0, StatusCode::METHOD_NOT_ALLOWED);
+        assert_eq!(send(client.head("/page")).0, StatusCode::OK);
     }
 
     fn allow(req: TestRequest<'_>) -> Option<String> {
@@ -679,17 +649,11 @@ mod fallbacks {
                 .at("/both", get(page).head(page)),
         );
         assert_eq!(
-            allow(client.request(Method::PUT, "/page")).as_deref(),
+            allow(client.put("/page")).as_deref(),
             Some("GET, HEAD, POST, DELETE")
         );
-        assert_eq!(
-            allow(client.request(Method::GET, "/form")).as_deref(),
-            Some("POST")
-        );
-        assert_eq!(
-            allow(client.request(Method::PUT, "/both")).as_deref(),
-            Some("GET, HEAD")
-        );
+        assert_eq!(allow(client.get("/form")).as_deref(), Some("POST"));
+        assert_eq!(allow(client.put("/both")).as_deref(), Some("GET, HEAD"));
     }
 
     #[test]
@@ -699,12 +663,12 @@ mod fallbacks {
                 .at("/page", get(page).fallback(api_fallback))
                 .at("/any", any(page)),
         );
-        assert_eq!(send(client.request(Method::PUT, "/page")).0, StatusCode::OK);
-        assert_eq!(send(client.request(Method::PUT, "/any")).1, "page");
+        assert_eq!(send(client.put("/page")).0, StatusCode::OK);
+        assert_eq!(send(client.put("/any")).1, "page");
     }
 
     fn body(client: &TestClient, uri: &str) -> String {
-        send(client.request(Method::GET, uri)).1
+        send(client.get(uri)).1
     }
 
     #[test]
@@ -718,10 +682,7 @@ mod fallbacks {
         assert_eq!(body(&client, "/"), "page");
         assert_eq!(body(&client, "/7"), "page");
         assert_eq!(body(&client, "/7/deep"), "site fallback for /7/deep");
-        assert_eq!(
-            send(client.request(Method::POST, "/")).0,
-            StatusCode::METHOD_NOT_ALLOWED
-        );
+        assert_eq!(send(client.post("/")).0, StatusCode::METHOD_NOT_ALLOWED);
     }
 
     #[test]
@@ -787,10 +748,7 @@ mod fallbacks {
 
         assert_eq!(body(&client, "/api/v1/x"), "site fallback for /api/v1/x");
         assert_eq!(body(&client, "/api/v2/x"), "api fallback for /api/v2/x");
-        assert_eq!(
-            send(client.request(Method::GET, "/other")).0,
-            StatusCode::NOT_FOUND
-        );
+        assert_eq!(send(client.get("/other")).0, StatusCode::NOT_FOUND);
     }
 
     #[test]
@@ -823,10 +781,7 @@ mod fallbacks {
                 .at("/api/", get(page)),
         );
         for uri in ["/api", "/api/nope"] {
-            assert_eq!(
-                send(client.request(Method::GET, uri)).0,
-                StatusCode::IM_A_TEAPOT
-            );
+            assert_eq!(send(client.get(uri)).0, StatusCode::IM_A_TEAPOT);
         }
         // A route added after the middleware replaces the fallback at its path, without the
         // middleware.
@@ -846,7 +801,7 @@ mod rejections {
     use std::convert::Infallible;
 
     use bytes::Bytes;
-    use http::{HeaderValue, Method, StatusCode, header::CONTENT_TYPE};
+    use http::{HeaderValue, StatusCode, header::CONTENT_TYPE};
     use http_body::Frame;
     use http_body_util::StreamBody;
     use serde::Deserialize;
@@ -885,7 +840,7 @@ mod rejections {
         body: impl Into<Body>,
     ) -> TestRequest<'a> {
         client
-            .request(Method::POST, uri)
+            .post(uri)
             .header(CONTENT_TYPE, content_type)
             .body(body)
     }
@@ -933,7 +888,7 @@ mod rejections {
     #[test]
     fn a_form_in_the_query_string_that_fails_to_deserialize_gets_a_400() {
         let client = TestClient::new(Router::new().at("/form", get(form)));
-        let req = client.request(Method::GET, "/form?age=old");
+        let req = client.get("/form?age=old");
         assert_eq!(status(req), StatusCode::BAD_REQUEST);
     }
 
@@ -974,7 +929,7 @@ mod rejections {
         let client = TestClient::new(Router::new().at("/bytes", post(bytes)).wrap(BodyLimit(10)));
         let chunks = (0..3).map(|_| Ok::<_, Infallible>(Frame::data(Bytes::from_static(b"1234"))));
         let body = Body::new(StreamBody::new(futures::stream::iter(chunks)));
-        let req = client.request(Method::POST, "/bytes").body(body);
+        let req = client.post("/bytes").body(body);
         assert_eq!(status(req), StatusCode::PAYLOAD_TOO_LARGE);
     }
 
@@ -1015,7 +970,7 @@ mod rejections {
         }
 
         let client = TestClient::new(Router::new().at("/user", get(user)));
-        let req = client.request(Method::GET, "/user");
+        let req = client.get("/user");
         assert_eq!(status(req), StatusCode::INTERNAL_SERVER_ERROR);
     }
 
