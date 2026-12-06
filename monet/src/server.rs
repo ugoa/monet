@@ -426,9 +426,8 @@ fn worker_cores(
     cores: &[core_affinity::CoreId],
 ) -> Vec<Option<core_affinity::CoreId>> {
     let count = if workers > 0 { workers } else { available };
-    (0..count)
-        .map(|i| (!cores.is_empty()).then(|| cores[i % cores.len()]))
-        .collect()
+    let should_pin: bool = count <= cores.len();
+    (0..count).map(|i| should_pin.then(|| cores[i])).collect()
 }
 
 fn spawn_workers<R, F, B>(
@@ -506,15 +505,18 @@ mod tests {
     }
 
     #[test]
-    fn the_number_of_workers_asked_for_is_kept_even_above_the_cores() {
+    fn the_number_of_workers_asked_for_is_kept() {
         assert_eq!(
             ids(&worker_cores(3, 8, &cores(8))),
             [Some(0), Some(1), Some(2)]
         );
-        assert_eq!(
-            ids(&worker_cores(5, 2, &cores(2))),
-            [Some(0), Some(1), Some(0), Some(1), Some(0)]
-        );
+        assert_eq!(ids(&worker_cores(2, 8, &cores(2))), [Some(0), Some(1)]);
+    }
+
+    #[test]
+    fn more_workers_than_cores_run_unpinned() {
+        assert_eq!(ids(&worker_cores(5, 2, &cores(2))), [None; 5]);
+        assert_eq!(ids(&worker_cores(0, 4, &cores(2))), [None; 4]);
     }
 
     #[test]
