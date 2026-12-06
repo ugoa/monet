@@ -514,20 +514,6 @@ mod path_errors {
         let resp = send(client.request(Method::GET, "/foo/bar"));
         assert_eq!(resp.1, "/{a}/{b}");
     }
-
-    // #[test]
-    // fn nested_fallback_has_no_matched_path() {
-    //     let client = TestClient::new(Router::new().nest(
-    //         "/{a}",
-    //         Router::new().at(
-    //             "/{b}",
-    //             fallback(|req: Request| async move { assert!(req.ext::<MatchedPath>().is_none()) }),
-    //         ),
-    //     ));
-    //
-    //     let resp = send(client.request(Method::GET, "/foo/bar"));
-    //     assert_eq!(resp.0, StatusCode::OK);
-    // }
 }
 
 mod fallbacks {
@@ -617,7 +603,6 @@ mod fallbacks {
             );
         }
 
-        // The other side's middleware doesn't follow a fallback that came without it.
         let gated = || Router::new().at("/page", get(page)).wrap(teapot);
         let open = || Router::new().at("/page", post(page).fallback(api_fallback));
         for client in [gated().merge(open()), open().merge(gated())].map(TestClient::new) {

@@ -9,8 +9,6 @@ use crate::{
     state::States,
 };
 
-/// `Any` to keep Handler's type information by downcast Any, useful to check
-/// if a fallback handler is builtin or user customized
 pub trait Handler: Any {
     fn call<'a>(&'a self, states: &'a States, req: Request) -> ResponseFut<'a>;
 
