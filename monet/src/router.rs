@@ -41,7 +41,6 @@ pub struct Router {
 #[derive(Debug)]
 pub enum Route {
     MethodRoute(MethodRoute),
-    Service(Chain),
     FallBack(Rc<dyn Handler>),
 }
 
@@ -171,7 +170,6 @@ impl Router {
                     }
                 }
             },
-            Route::Service(layers) => Next::new(layers, states).run(req),
             Route::FallBack(h) => return h.call(states, req),
         };
 
@@ -325,10 +323,7 @@ impl Router {
                 mr.map
                     .values_mut()
                     .chain([&mut mr.fallback])
-                    .for_each(|layers| layers.push(Rc::clone(&mw)));
-            }
-            Route::Service(layers) => {
-                layers.push(Rc::clone(&mw));
+                    .for_each(|chain| chain.push(Rc::clone(&mw)));
             }
             Route::FallBack(_) => (),
         });
@@ -479,7 +474,6 @@ impl Route {
                     .collect(),
                 fallback: mr.fallback.clone(),
             }),
-            Route::Service(chain) => Route::Service(chain.clone()),
             Route::FallBack(handler) => Route::FallBack(Rc::clone(handler)),
         }
     }
