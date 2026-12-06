@@ -2,9 +2,9 @@ use bytes::Bytes;
 use http::{HeaderMap, HeaderValue, StatusCode, header};
 use monet::{
     Form, IntoResponse, Json, Request, Router,
+    common::{Html, Redirect},
     cookie::{Cookie, SameSite},
     get,
-    types::{Html, Redirect},
 };
 use serde::Serialize;
 use serde_json::{Value, json};

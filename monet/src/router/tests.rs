@@ -434,10 +434,10 @@ mod path_errors {
     use crate::{
         IntoResponse, Next, Request, Response, Router,
         body::Body,
+        common::Path,
         get,
         router::{any, url::MatchedPath},
         test::{TestClient, send},
-        types::Path,
     };
 
     #[derive(Deserialize)]
@@ -976,7 +976,7 @@ mod rejections {
             tag: Vec<String>,
         }
         async fn tags_from_query(req: Request) -> Result<String> {
-            let crate::types::Query(Tags { tag }) = req.query_params()?;
+            let crate::common::Query(Tags { tag }) = req.query_params()?;
             Ok(tag.join(","))
         }
         async fn tags_from_form(req: Request) -> Result<String> {

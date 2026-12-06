@@ -1,7 +1,7 @@
 use std::{
     any::{Any, TypeId},
     collections::HashMap,
-    hash::{BuildHasherDefault, Hasher},
+    hash::BuildHasherDefault,
     net::SocketAddr,
     rc::Rc,
 };
@@ -14,10 +14,10 @@ use serde_core::de::DeserializeOwned;
 
 use crate::{
     body::Body,
+    common::{Form, IdHasher, Json, Path, Query, has_content_type},
     error::{BodyError, BoxError, BytesError, FormError, JsonError, PathError, QueryError},
     middleware::body_limit::{BodyLimit, DEFAULT_BODY_LIMIT},
     router::url::UrlParams,
-    types::{Form, Json, Path, Query, has_content_type},
 };
 
 pub struct Parts {
@@ -339,24 +339,5 @@ impl Extensions {
     #[inline]
     pub fn len(&self) -> usize {
         self.0.as_ref().map_or(0, |map| map.len())
-    }
-}
-
-#[derive(Default)]
-struct IdHasher(u64);
-
-impl Hasher for IdHasher {
-    fn write(&mut self, _: &[u8]) {
-        unreachable!("TypeId calls write_u64");
-    }
-
-    #[inline]
-    fn write_u64(&mut self, id: u64) {
-        self.0 = id;
-    }
-
-    #[inline]
-    fn finish(&self) -> u64 {
-        self.0
     }
 }

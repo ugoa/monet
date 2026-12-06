@@ -3,6 +3,7 @@ mod macros;
 
 mod acceptor;
 pub mod body;
+pub mod common;
 #[cfg(feature = "cookie")]
 mod cookies;
 pub mod error;
@@ -23,7 +24,6 @@ mod shutdown;
 pub mod sse;
 pub mod state;
 pub mod test;
-pub mod types;
 #[cfg(feature = "view")]
 pub mod view;
 #[cfg(feature = "ws")]
@@ -52,9 +52,8 @@ pub use ::tokio as rt;
 pub use crate::middleware::compression::Compression;
 #[cfg(unix)]
 pub use crate::runtime::signal;
-#[cfg(feature = "view")]
-pub use crate::{error::RenderError, view::View};
 pub use crate::{
+    common::{Form, Json, Path},
     error::{
         BodyError, BoxError, BytesError, FormError, JsonError, PathError, QueryError, Rejection,
         find_rejection,
@@ -69,8 +68,9 @@ pub use crate::{
     server::{Bound, IntoApp, ListenAddr, Server, Unbound},
     shutdown::ShutdownHandle,
     state::States,
-    types::{Form, Json, Path},
     worker::Worker,
 };
+#[cfg(feature = "view")]
+pub use crate::{error::RenderError, view::View};
 
 pub(crate) const NEVER_FAIL: &str = "Shall never fail. File a bug if it does";

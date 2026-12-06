@@ -1,3 +1,5 @@
+use std::hash::Hasher;
+
 use http::{HeaderMap, header};
 
 #[derive(Debug, Clone, Copy, Default, serde::Deserialize)]
@@ -131,5 +133,26 @@ impl Redirect {
             status,
             location: uri.into(),
         }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct IdHasher(u64);
+
+impl Hasher for IdHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        for byte in bytes {
+            self.0 = self.0.rotate_left(8) ^ u64::from(*byte);
+        }
+    }
+
+    #[inline]
+    fn write_u64(&mut self, id: u64) {
+        self.0 = id;
+    }
+
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
     }
 }

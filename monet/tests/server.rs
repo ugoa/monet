@@ -272,13 +272,14 @@ mod stopping {
         time::{Duration, Instant},
     };
 
-    use super::accepting::{connect, get_and_close};
     use monet::{
         Request, Router, Server, ShutdownHandle, Worker, get,
         rt::time::sleep,
         sse::{Event, Sse},
         stream::{self, StreamExt},
     };
+
+    use super::accepting::{connect, get_and_close};
 
     async fn ok(_req: Request) -> &'static str {
         "ok"
@@ -616,8 +617,9 @@ mod job {
         time::{Duration, Instant},
     };
 
-    use super::accepting::{connect, get_and_close};
     use monet::{Request, Router, Server, ShutdownHandle, get, rt::time::sleep};
+
+    use super::accepting::{connect, get_and_close};
 
     async fn ok(_req: Request) -> &'static str {
         "ok"
@@ -928,7 +930,7 @@ mod view {
     use std::{fs, thread};
 
     use monet::{
-        Request, Router, Server, States, View, get, render, response::Result, types::Html,
+        Request, Router, Server, States, View, common::Html, get, render, response::Result,
     };
 
     use super::accepting::{connect, get_and_close};

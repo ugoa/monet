@@ -4,7 +4,7 @@ use anyhow::Context;
 use http::StatusCode;
 use monet::{
     BodyLimit, Form, IntoResponse, Json, JsonError, Path, Rejection, Request, Response, Router,
-    get, post, response::Result, types::Query,
+    common::Query, get, post, response::Result,
 };
 use serde::Deserialize;
 use serde_json::json;

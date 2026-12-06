@@ -10,8 +10,8 @@ use serde::Serialize;
 use crate::{
     BoxError, Form, Json,
     body::Body,
+    common::{Html, Redirect},
     error::reject,
-    types::{Html, Redirect},
 };
 
 pub type Response<T = Body> = HttpResponse<T>;
