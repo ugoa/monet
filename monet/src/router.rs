@@ -47,7 +47,7 @@ pub enum Route {
 #[derive(Debug, Clone)]
 pub struct MethodRoute {
     pub map: HashMap<Method, Chain>,
-    pub(crate) fallback: Chain,
+    pub(crate) any: Chain,
 }
 
 impl Default for MethodRoute {
@@ -55,7 +55,7 @@ impl Default for MethodRoute {
         let default_fallback = MethodNotAllowed("".to_string());
         Self {
             map: HashMap::new(),
-            fallback: Chain::new(Rc::new(default_fallback)),
+            any: Chain::new(Rc::new(default_fallback)),
         }
     }
 }
@@ -115,9 +115,9 @@ pub fn options<M>(handler: impl IntoHandler<M>) -> Route {
     on(handler, Method::OPTIONS)
 }
 
-pub fn fallback<M>(handler: impl IntoHandler<M>) -> Route {
+pub fn any<M>(handler: impl IntoHandler<M>) -> Route {
     let mut mr = MethodRoute::new();
-    mr.fallback(handler);
+    mr.any(handler);
     Route::MethodRoute(mr)
 }
 
@@ -166,7 +166,7 @@ impl Router {
                     {
                         Next::new(layers, states).run(req)
                     } else {
-                        Next::new(&mr.fallback, states).run(req)
+                        Next::new(&mr.any, states).run(req)
                     }
                 }
             },
@@ -322,7 +322,7 @@ impl Router {
             Route::MethodRoute(mr) => {
                 mr.map
                     .values_mut()
-                    .chain([&mut mr.fallback])
+                    .chain([&mut mr.any])
                     .for_each(|chain| chain.push(Rc::clone(&mw)));
             }
             Route::FallBack(chain) => chain.push(Rc::clone(&mw)),
@@ -457,7 +457,7 @@ impl Route {
 
     pub fn fallback<M>(mut self, handler: impl IntoHandler<M>) -> Self {
         if let Route::MethodRoute(ref mut mr) = self {
-            mr.fallback(handler);
+            mr.any(handler);
         }
         self
     }
@@ -498,17 +498,17 @@ impl MethodRoute {
     }
 
     /// Replaces the default `405` with `handler`, for the methods that the route doesn't handle.
-    pub fn fallback<M>(&mut self, handler: impl IntoHandler<M>) {
-        self.fallback = Chain::new(Rc::new(handler.into_handler()));
+    pub fn any<M>(&mut self, handler: impl IntoHandler<M>) {
+        self.any = Chain::new(Rc::new(handler.into_handler()));
     }
 
     fn has_custom_fallback(&self) -> bool {
-        !(&*self.fallback.handler as &dyn Any).is::<MethodNotAllowed>()
+        !(&*self.any.handler as &dyn Any).is::<MethodNotAllowed>()
     }
 
     fn update_allow_header(&mut self) {
         if !self.has_custom_fallback() {
-            self.fallback.handler = Rc::new(MethodNotAllowed(self.allow()));
+            self.any.handler = Rc::new(MethodNotAllowed(self.allow()));
         }
     }
 
@@ -518,11 +518,11 @@ impl MethodRoute {
                 panic!("Cannot merge two Routes on same path that both have a fallback")
             }
             (true, false) => (),
-            (false, true) => self.fallback = other.fallback.clone(),
+            (false, true) => self.any = other.any.clone(),
             (false, false) => {
                 //todo
-                let theirs = other.fallback.middlewares.clone();
-                let ours = &mut self.fallback.middlewares;
+                let theirs = other.any.middlewares.clone();
+                let ours = &mut self.any.middlewares;
                 for mw in theirs {
                     if !ours.iter().any(|m| Rc::ptr_eq(m, &mw)) {
                         ours.push(mw);

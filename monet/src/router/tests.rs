@@ -435,7 +435,7 @@ mod path_errors {
         IntoResponse, Next, Request, Response, Router,
         body::Body,
         get,
-        router::{fallback, url::MatchedPath},
+        router::{any, url::MatchedPath},
         test::{TestClient, send},
         types::Path,
     };
@@ -535,7 +535,7 @@ mod fallbacks {
 
     use crate::{
         Request, Router, get,
-        router::{fallback, post},
+        router::{any, post},
         test::{TestClient, TestRequest, send},
     };
 
@@ -564,7 +564,7 @@ mod fallbacks {
             StatusCode::IM_A_TEAPOT
         );
 
-        let client = TestClient::new(Router::new().at("/any", fallback(page)).wrap(teapot));
+        let client = TestClient::new(Router::new().at("/any", any(page)).wrap(teapot));
         assert_eq!(
             send(client.request(Method::PUT, "/any")).0,
             StatusCode::IM_A_TEAPOT
@@ -687,7 +687,7 @@ mod fallbacks {
         let client = TestClient::new(
             Router::new()
                 .at("/page", get(page).fallback(api_fallback))
-                .at("/any", fallback(page)),
+                .at("/any", any(page)),
         );
         assert_eq!(send(client.request(Method::PUT, "/page")).0, StatusCode::OK);
         assert_eq!(send(client.request(Method::PUT, "/any")).1, "page");

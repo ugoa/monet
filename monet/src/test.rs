@@ -292,7 +292,7 @@ mod tests {
             let body = req.into_bytes().await.unwrap();
             format!("{method} {tag:?} {body:?}")
         }
-        let client = TestClient::new(Router::new().at("/any", crate::router::fallback(describe)));
+        let client = TestClient::new(Router::new().at("/any", crate::router::any(describe)));
         crate::runtime::block_on(async {
             for method in [Method::GET, Method::POST, Method::DELETE, Method::TRACE] {
                 let req = client.request(method.clone(), "/any");

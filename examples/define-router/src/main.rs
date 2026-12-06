@@ -2,7 +2,7 @@ use http::StatusCode;
 use monet::{
     Path, Request, Router, get, post,
     response::Result,
-    router::{fallback, patch},
+    router::{any, patch},
 };
 use serde::Deserialize;
 
@@ -90,7 +90,7 @@ fn main() {
                     .fallback(method_not_allowed),
             )
             .at("/item", patch(update))
-            .at("/anything", fallback(anything))
+            .at("/anything", any(anything))
             .nest("/public", Router::new().at("/hello", get(hello)))
             .nest(
                 "/users/{user_id}",
