@@ -15,7 +15,7 @@ use matchit::InsertError;
 
 use crate::{
     NEVER_FAIL, ServeDir,
-    handler::{Handler, IntoHandler},
+    handler::{self, Handler, IntoHandler},
     middleware::{IntoMiddleware, Middleware},
     request::Request,
     response::{IntoResponse, Response, ResponseFut},
@@ -38,13 +38,13 @@ pub struct Router {
     serve_dir_at_root: bool,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum Route {
     MethodRoute(MethodRoute),
     FallBack(Chain),
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct MethodRoute {
     pub map: HashMap<Method, Chain>,
     pub(crate) fallback: Chain,
@@ -55,7 +55,7 @@ impl Default for MethodRoute {
         let default_fallback = MethodNotAllowed("".to_string());
         Self {
             map: HashMap::new(),
-            fallback: Chain::new(default_fallback),
+            fallback: Chain::new(Rc::new(default_fallback)),
         }
     }
 }
@@ -67,10 +67,10 @@ pub struct Chain {
 }
 
 impl Chain {
-    pub(crate) fn new(handler: impl Handler) -> Self {
+    pub(crate) fn new(handler: Rc<dyn Handler>) -> Self {
         Chain {
             middlewares: vec![],
-            handler: Rc::new(handler),
+            handler: Rc::clone(&handler),
         }
     }
 
@@ -267,11 +267,7 @@ impl Router {
                 format!("{base}{FALLBACK_PARAM_WILDCARD}"),
             ];
             for path in paths {
-                let chain = Chain {
-                    middlewares: vec![],
-                    handler: Rc::clone(&handler),
-                };
-                self = self.at(&path, Route::FallBack(chain));
+                self = self.at(&path, Route::FallBack(Chain::new(Rc::clone(&handler))));
             }
         }
 
@@ -282,7 +278,7 @@ impl Router {
             // ServeDir redirects the first to the second and serves the index at the second.
             if other.serve_dir_at_root && &**inner_path == "/" {
                 let prefix = prefix.trim_end_matches('/');
-                self = self.at(&format!("{prefix}/"), route.deep_clone());
+                self = self.at(&format!("{prefix}/"), route.clone());
                 self = self.at(prefix, route);
                 continue;
             }
@@ -465,22 +461,6 @@ impl Route {
         }
         self
     }
-
-    // Copies the layers instead of sharing them, so that a later `wrap` adds its middleware to
-    // each copy once.
-    fn deep_clone(&self) -> Self {
-        match self {
-            Route::MethodRoute(mr) => Route::MethodRoute(MethodRoute {
-                map: mr
-                    .map
-                    .iter()
-                    .map(|(method, chain)| (method.clone(), chain.clone()))
-                    .collect(),
-                fallback: mr.fallback.clone(),
-            }),
-            Route::FallBack(chain) => Route::FallBack(chain.clone()),
-        }
-    }
 }
 
 impl MethodRoute {
@@ -519,7 +499,7 @@ impl MethodRoute {
 
     /// Replaces the default `405` with `handler`, for the methods that the route doesn't handle.
     pub fn fallback<M>(&mut self, handler: impl IntoHandler<M>) {
-        self.fallback = Chain::new(handler.into_handler());
+        self.fallback = Chain::new(Rc::new(handler.into_handler()));
     }
 
     fn has_custom_fallback(&self) -> bool {
@@ -554,7 +534,7 @@ impl MethodRoute {
 
     fn register(&mut self, handler: impl Handler, method: Method) {
         match self.map.entry(method.clone()) {
-            Entry::Vacant(e) => e.insert(Chain::new(handler)),
+            Entry::Vacant(e) => e.insert(Chain::new(Rc::new(handler))),
             Entry::Occupied(_) => {
                 panic!(
                     "Overlapping method route. Cannot add two methods that both handle `{method}`"
