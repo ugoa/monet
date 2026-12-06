@@ -76,14 +76,14 @@ impl Default for Chain {
 }
 
 impl Chain {
-    pub(crate) fn new(handler: Rc<dyn Handler>) -> Self {
+    fn new(handler: Rc<dyn Handler>) -> Self {
         Chain {
             middlewares: vec![],
             handler: Rc::clone(&handler),
         }
     }
 
-    pub(crate) fn push(&mut self, m: Rc<dyn Middleware>) {
+    fn push(&mut self, m: Rc<dyn Middleware>) {
         self.middlewares.push(m.clone());
     }
 
