@@ -59,12 +59,11 @@ pinned() { local cpus=$1; shift; if [[ -n "$cpus" ]]; then taskset -c "$cpus" "$
 results="results/$(date +%Y%m%d-%H%M%S)-$(hostname -s)"
 mkdir -p "$results/raw"
 
-commit_of() { git -C "$1" rev-parse --short HEAD 2>/dev/null || echo unknown; }
 {
     echo "date:         $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-    echo "monet:        $(commit_of ..)$(git -C .. diff --quiet 2>/dev/null || echo ' (with uncommitted changes)')"
-    echo "axum:         $(commit_of ../temp/axum)"
-    echo "actix-web:    $(commit_of ../temp/actix-web)"
+    echo "monet:        0.3.3"
+    echo "axum:         0.8.9"
+    echo "actix-web:    4.21.0"
     echo "rustc:        $(rustc -V)"
     echo "profile:      release, lto = fat, codegen-units = 1"
     echo "os:           $(uname -srm)"
