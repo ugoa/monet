@@ -14,8 +14,8 @@ mod basic {
     #[test]
     #[should_panic(expected = "Cannot merge two Routes on same path that both have a fallback")]
     fn merge_test2() {
-        let app3 = Router::new().at("/hello", get(hello).fallback(no_support));
-        let app4 = Router::new().at("/hello", post(hi).fallback(no_support));
+        let app3 = Router::new().at("/hello", get(hello).any(no_support));
+        let app4 = Router::new().at("/hello", post(hi).any(no_support));
         app3.merge(app4);
     }
 
@@ -599,7 +599,7 @@ mod fallbacks {
     fn a_method_fallback_keeps_its_own_middleware_through_a_merge() {
         let gated = || {
             Router::new()
-                .at("/page", get(page).fallback(api_fallback))
+                .at("/page", get(page).any(api_fallback))
                 .wrap(teapot)
         };
         let open = || Router::new().at("/page", post(page));
@@ -608,7 +608,7 @@ mod fallbacks {
         }
 
         let gated = || Router::new().at("/page", get(page)).wrap(teapot);
-        let open = || Router::new().at("/page", post(page).fallback(api_fallback));
+        let open = || Router::new().at("/page", post(page).any(api_fallback));
         for client in [gated().merge(open()), open().merge(gated())].map(TestClient::new) {
             let (status, body) = send(client.put("/page"));
             assert_eq!(status, StatusCode::OK);
@@ -660,7 +660,7 @@ mod fallbacks {
     fn a_route_fallback_handles_every_method_that_the_route_does_not() {
         let client = TestClient::new(
             Router::new()
-                .at("/page", get(page).fallback(api_fallback))
+                .at("/page", get(page).any(api_fallback))
                 .at("/any", any(page)),
         );
         assert_eq!(send(client.put("/page")).0, StatusCode::OK);

@@ -87,7 +87,7 @@ fn main() {
                 get(read)
                     .post(create)
                     .delete(remove)
-                    .fallback(method_not_allowed),
+                    .any(method_not_allowed),
             )
             .at("/item", patch(update))
             .at("/anything", any(anything))

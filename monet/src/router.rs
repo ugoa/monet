@@ -31,7 +31,7 @@ type RouteId = usize;
 pub struct Router {
     matcher: matchit::Router<RouteId>,
     id_to_path: HashMap<RouteId, Rc<str>>,
-    routes: Vec<Route>,
+    routes: Vec<Slot>,
     fallback: Option<Rc<dyn Handler>>,
     // Set when `serve_dir("/", ..)` registered the `/` route, so that `nest` can map it to both
     // `prefix` and `prefix/`.
@@ -39,18 +39,18 @@ pub struct Router {
 }
 
 #[derive(Debug, Clone)]
-pub enum Route {
-    MethodRoute(MethodRoute),
+enum Slot {
+    Route(Route),
     NestFallback(Chain),
 }
 
 #[derive(Debug, Clone)]
-pub struct MethodRoute {
+pub struct Route {
     map: HashMap<Method, Chain>,
     any: Chain,
 }
 
-impl Default for MethodRoute {
+impl Default for Route {
     fn default() -> Self {
         let default_fallback = MethodNotAllowed("".to_string());
         Self {
@@ -61,9 +61,9 @@ impl Default for MethodRoute {
 }
 
 #[derive(Debug, Clone)]
-pub struct Chain {
-    pub middlewares: Vec<Rc<dyn Middleware>>,
-    pub handler: Rc<dyn Handler>,
+pub(crate) struct Chain {
+    middlewares: Vec<Rc<dyn Middleware>>,
+    handler: Rc<dyn Handler>,
 }
 
 impl Chain {
@@ -80,52 +80,43 @@ impl Chain {
 }
 
 pub fn get<M>(handler: impl IntoHandler<M>) -> Route {
-    on(handler, Method::GET)
+    Route::default().get(handler)
 }
 
 pub fn post<M>(handler: impl IntoHandler<M>) -> Route {
-    on(handler, Method::POST)
+    Route::default().post(handler)
 }
 
 pub fn connect<M>(handler: impl IntoHandler<M>) -> Route {
-    on(handler, Method::CONNECT)
+    Route::default().connect(handler)
 }
 
 pub fn head<M>(handler: impl IntoHandler<M>) -> Route {
-    on(handler, Method::HEAD)
+    Route::default().head(handler)
 }
 
 pub fn put<M>(handler: impl IntoHandler<M>) -> Route {
-    on(handler, Method::PUT)
+    Route::default().put(handler)
 }
 
 pub fn patch<M>(handler: impl IntoHandler<M>) -> Route {
-    on(handler, Method::PATCH)
+    Route::default().patch(handler)
 }
 
 pub fn delete<M>(handler: impl IntoHandler<M>) -> Route {
-    on(handler, Method::DELETE)
+    Route::default().delete(handler)
 }
 
 pub fn trace<M>(handler: impl IntoHandler<M>) -> Route {
-    on(handler, Method::TRACE)
+    Route::default().trace(handler)
 }
 
 pub fn options<M>(handler: impl IntoHandler<M>) -> Route {
-    on(handler, Method::OPTIONS)
+    Route::default().options(handler)
 }
 
 pub fn any<M>(handler: impl IntoHandler<M>) -> Route {
-    let mut mr = MethodRoute::new();
-    mr.any(handler);
-    Route::MethodRoute(mr)
-}
-
-fn on<M>(handler: impl IntoHandler<M>, method: Method) -> Route {
-    let mut mr = MethodRoute::new();
-    mr.register(handler.into_handler(), method);
-
-    Route::MethodRoute(mr)
+    Route::default().any(handler)
 }
 
 impl Router {
@@ -145,10 +136,10 @@ impl Router {
 
         let route_id: RouteId = *matched.value;
         let matched_path = &self.id_to_path[&route_id];
-        let route = self.routes.get(route_id).expect(NEVER_FAIL);
+        let slot = self.routes.get(route_id).expect(NEVER_FAIL);
 
         // TODO: check serve_dir later
-        if !matches!(route, Route::NestFallback(_))
+        if !matches!(slot, Slot::NestFallback(_))
             && !matched_path.contains(NEST_TAIL_PARAM_WILDCARD)
         {
             req.insert_ext(MatchedPath(Rc::clone(matched_path)));
@@ -158,26 +149,30 @@ impl Router {
 
         let method = req.method();
 
-        let resp_fut = match route {
-            Route::MethodRoute(mr) => match mr.map.get(method) {
+        let resp_fut = match slot {
+            Slot::Route(route) => match route.map.get(method) {
                 Some(chain) => Next::new(chain, states).run(req),
                 None => {
                     if method == Method::HEAD
-                        && let Some(layers) = mr.map.get(&Method::GET)
+                        && let Some(layers) = route.map.get(&Method::GET)
                     {
                         Next::new(layers, states).run(req)
                     } else {
-                        Next::new(&mr.any, states).run(req)
+                        Next::new(&route.any, states).run(req)
                     }
                 }
             },
-            Route::NestFallback(chain) => Next::new(chain, states).run(req),
+            Slot::NestFallback(chain) => Next::new(chain, states).run(req),
         };
 
         Box::pin(resp_fut)
     }
 
-    pub fn at(mut self, path: &str, other: Route) -> Self {
+    pub fn at(self, path: &str, route: Route) -> Self {
+        self.insert(path, Slot::Route(route))
+    }
+
+    fn insert(mut self, path: &str, other: Slot) -> Self {
         if let Some(route_id) = self.route_id(path) {
             self.routes
                 .get_mut(route_id)
@@ -204,10 +199,10 @@ impl Router {
                     match (&self.routes[existing_route_id], &other) {
                         // (/{id}, /{*fallback_wildcard} )
                         //      -> do nothing, fallback shouldn't replace real route
-                        (_, Route::NestFallback(_)) => (),
+                        (_, Slot::NestFallback(_)) => (),
                         // (/{*fallback_wildcard}, /{id})
                         //      -> real route replace fallback
-                        (Route::NestFallback(_), _) => {
+                        (Slot::NestFallback(_), _) => {
                             self.matcher.remove(existing_path);
                             self.matcher
                                 .insert(path, existing_route_id)
@@ -237,10 +232,10 @@ impl Router {
         }
         self.serve_dir_at_root |= other.serve_dir_at_root;
 
-        for (id, route) in other.routes.into_iter().enumerate() {
+        for (id, slot) in other.routes.into_iter().enumerate() {
             let path = other.id_to_path.get(&id).expect(NEVER_FAIL);
 
-            self = self.at(path, route);
+            self = self.insert(path, slot);
         }
         self
     }
@@ -268,24 +263,24 @@ impl Router {
                 format!("{base}{FALLBACK_PARAM_WILDCARD}"),
             ];
             for path in paths {
-                self = self.at(&path, Route::NestFallback(Chain::new(Rc::clone(&handler))));
+                self = self.insert(&path, Slot::NestFallback(Chain::new(Rc::clone(&handler))));
             }
         }
 
-        for (id, route) in other.routes.into_iter().enumerate() {
+        for (id, slot) in other.routes.into_iter().enumerate() {
             let inner_path = other.id_to_path.get(&id).expect(NEVER_FAIL);
 
             // A directory mounted at the inner root must answer at both `/app` and `/app/`:
             // ServeDir redirects the first to the second and serves the index at the second.
             if other.serve_dir_at_root && &**inner_path == "/" {
                 let prefix = prefix.trim_end_matches('/');
-                self = self.at(&format!("{prefix}/"), route.clone());
-                self = self.at(prefix, route);
+                self = self.insert(&format!("{prefix}/"), slot.clone());
+                self = self.insert(prefix, slot);
                 continue;
             }
 
             let new_path = concat_path(prefix, inner_path);
-            self = self.at(&new_path, route);
+            self = self.insert(&new_path, slot);
         }
 
         self
@@ -319,14 +314,15 @@ impl Router {
     pub fn wrap<M>(mut self, mw: impl IntoMiddleware<M>) -> Self {
         let mw: Rc<dyn Middleware> = Rc::new(mw.into_middleware());
 
-        self.routes.iter_mut().for_each(|route| match route {
-            Route::MethodRoute(mr) => {
-                mr.map
+        self.routes.iter_mut().for_each(|slot| match slot {
+            Slot::Route(route) => {
+                route
+                    .map
                     .values_mut()
-                    .chain([&mut mr.any])
+                    .chain([&mut route.any])
                     .for_each(|chain| chain.push(Rc::clone(&mw)));
             }
-            Route::NestFallback(chain) => chain.push(Rc::clone(&mw)),
+            Slot::NestFallback(chain) => chain.push(Rc::clone(&mw)),
         });
 
         self
@@ -424,49 +420,36 @@ impl Route {
         self.register(handler, Method::TRACE)
     }
 
-    pub fn merge(&mut self, other: Route) {
-        match (&self, &other) {
-            (Route::NestFallback(_), Route::NestFallback(_)) => {
-                panic!("Cannot merge two Routers that both have fallbacks")
-            }
-            (Route::NestFallback(_), _) => *self = other,
-            _ => {
-                if let &mut Route::MethodRoute(ref mut this) = self
-                    && let Route::MethodRoute(ref other) = other
-                {
-                    this.merge_fallback(other);
-                    other.map.iter().for_each(|(method, chain)| {
-                        match this.map.entry(method.clone()) {
-                            Entry::Vacant(e) => e.insert(chain.clone()),
-                            Entry::Occupied(_) => {
-                                panic!("Cannot add two handlers that both handle `{method}`")
-                            }
-                        };
-                    });
-                    this.update_allow_header();
-                }
-            }
-        }
-    }
-
     pub fn register<M>(mut self, handler: impl IntoHandler<M>, method: Method) -> Self {
-        if let Route::MethodRoute(ref mut mr) = self {
-            mr.register(handler.into_handler(), method);
-        }
+        match self.map.entry(method.clone()) {
+            Entry::Vacant(e) => e.insert(Chain::new(Rc::new(handler.into_handler()))),
+            Entry::Occupied(_) => {
+                panic!(
+                    "Overlapping method route. Cannot add two methods that both handle `{method}`"
+                )
+            }
+        };
+        self.update_allow_header();
         self
     }
 
-    pub fn fallback<M>(mut self, handler: impl IntoHandler<M>) -> Self {
-        if let Route::MethodRoute(ref mut mr) = self {
-            mr.any(handler);
-        }
+    /// Replaces the default `405` with `handler`, for the methods that the route doesn't handle.
+    pub fn any<M>(mut self, handler: impl IntoHandler<M>) -> Self {
+        self.any = Chain::new(Rc::new(handler.into_handler()));
         self
     }
-}
 
-impl MethodRoute {
-    pub fn new() -> Self {
-        Default::default()
+    fn merge(&mut self, other: Route) {
+        self.merge_fallback(&other);
+        other.map.iter().for_each(|(method, chain)| {
+            match self.map.entry(method.clone()) {
+                Entry::Vacant(e) => e.insert(chain.clone()),
+                Entry::Occupied(_) => {
+                    panic!("Cannot add two handlers that both handle `{method}`")
+                }
+            };
+        });
+        self.update_allow_header();
     }
 
     fn allow(&self) -> String {
@@ -498,11 +481,6 @@ impl MethodRoute {
         methods.join(", ")
     }
 
-    /// Replaces the default `405` with `handler`, for the methods that the route doesn't handle.
-    pub fn any<M>(&mut self, handler: impl IntoHandler<M>) {
-        self.any = Chain::new(Rc::new(handler.into_handler()));
-    }
-
     fn has_custom_fallback(&self) -> bool {
         !(&*self.any.handler as &dyn Any).is::<MethodNotAllowed>()
     }
@@ -513,7 +491,7 @@ impl MethodRoute {
         }
     }
 
-    fn merge_fallback(&mut self, other: &MethodRoute) {
+    fn merge_fallback(&mut self, other: &Route) {
         match (self.has_custom_fallback(), other.has_custom_fallback()) {
             (true, true) => {
                 panic!("Cannot merge two Routes on same path that both have a fallback")
@@ -532,17 +510,18 @@ impl MethodRoute {
             }
         }
     }
+}
 
-    fn register(&mut self, handler: impl Handler, method: Method) {
-        match self.map.entry(method.clone()) {
-            Entry::Vacant(e) => e.insert(Chain::new(Rc::new(handler))),
-            Entry::Occupied(_) => {
-                panic!(
-                    "Overlapping method route. Cannot add two methods that both handle `{method}`"
-                )
+impl Slot {
+    fn merge(&mut self, other: Slot) {
+        match (self, other) {
+            (Slot::Route(this), Slot::Route(other)) => this.merge(other),
+            (Slot::Route(_), Slot::NestFallback(_)) => (),
+            (this @ Slot::NestFallback(_), route @ Slot::Route(_)) => *this = route,
+            (Slot::NestFallback(_), Slot::NestFallback(_)) => {
+                panic!("Cannot merge two Routers that both have fallbacks")
             }
-        };
-        self.update_allow_header();
+        }
     }
 }
 

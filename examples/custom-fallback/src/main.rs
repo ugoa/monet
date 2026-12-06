@@ -38,7 +38,7 @@ async fn proxy(req: Request) -> String {
 fn main() {
     monet::Server::new(move || {
         Router::new()
-            .at("/item", get(read).fallback(warn_invalid_method))
+            .at("/item", get(read).any(warn_invalid_method))
             .at("/anything", any(warn_invalid_method))
             .nest(
                 "/api/{version}",

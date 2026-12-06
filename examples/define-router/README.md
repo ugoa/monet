@@ -18,7 +18,7 @@ curl 127.0.0.1:9527/item
 curl -X POST 127.0.0.1:9527/item
 curl -X DELETE 127.0.0.1:9527/item
 curl -X PATCH 127.0.0.1:9527/item     # added by a second `.at("/item", ..)`
-curl -X PUT 127.0.0.1:9527/item       # 405, from the route's `.fallback(..)`
+curl -X PUT 127.0.0.1:9527/item       # 405, from the route's `.any(..)`
 curl -X POST 127.0.0.1:9527/anything
 
 curl 127.0.0.1:9527/public/hello

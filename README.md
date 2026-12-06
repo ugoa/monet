@@ -198,9 +198,8 @@ started through `monet::rt`, such as `tokio::spawn`, are not part of a graceful 
 
 - `Router::new().at(path, route)` adds a route. A route is built from `get`, `post`, `put`, `patch`,
   `delete`, `head`, `options`, `trace` and `connect`, chained as `get(a).post(b)`.
-  `get(a).fallback(b)` handles every other method with `b`; without a fallback, the route answers
-  405 with an `Allow` header that lists its methods. `fallback(handler)` on its own handles every
-  method.
+  `get(a).any(b)` handles every other method with `b`; without `any`, the route answers 405 with
+  an `Allow` header that lists its methods. `any(handler)` on its own handles every method.
 - Paths support named parameters, such as `/users/{id}`, and catch-all wildcards, such as
   `/files/{*rest}`.
 - `nest(prefix, router)` mounts a sub-router, and `merge(router)` combines two routers.
