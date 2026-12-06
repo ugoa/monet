@@ -4,6 +4,7 @@ use std::{
     future::Future,
     marker::PhantomData,
     net::{SocketAddr, ToSocketAddrs},
+    num::NonZeroUsize,
     pin::Pin,
     sync::{Arc, mpsc},
     thread,
@@ -374,10 +375,9 @@ where
     where
         A: IsBound,
     {
-        let mut core_ids = core_affinity::get_core_ids().expect("no reason to fail");
-        if self.workers > 0 && self.workers < core_ids.len() {
-            core_ids.truncate(self.workers);
-        }
+        let available = thread::available_parallelism().map_or(1, NonZeroUsize::get);
+        let cores = core_affinity::get_core_ids().unwrap_or_default();
+        let core_ids = worker_cores(self.workers, available, &cores);
 
         let factory = self.factory;
         let app_factory = async move || factory.build().await;
@@ -420,8 +420,19 @@ where
     }
 }
 
+fn worker_cores(
+    workers: usize,
+    available: usize,
+    cores: &[core_affinity::CoreId],
+) -> Vec<Option<core_affinity::CoreId>> {
+    let count = if workers > 0 { workers } else { available };
+    (0..count)
+        .map(|i| (!cores.is_empty()).then(|| cores[i % cores.len()]))
+        .collect()
+}
+
 fn spawn_workers<R, F, B>(
-    core_ids: Vec<core_affinity::CoreId>,
+    core_ids: Vec<Option<core_affinity::CoreId>>,
     listeners: Vec<acceptor::Listener>,
     factory: &Arc<F>,
     jobs: B,
@@ -441,9 +452,14 @@ fn spawn_workers<R, F, B>(
             let ready = ready_tx.clone();
 
             scope.spawn(move || {
-                trace!("Starting Worker thread {:?} ", core_id.id);
+                trace!(
+                    "Starting Worker thread on core {:?}",
+                    core_id.map(|core| core.id)
+                );
 
-                core_affinity::set_for_current(core_id);
+                if let Some(core_id) = core_id {
+                    core_affinity::set_for_current(core_id);
+                }
 
                 worker::run(
                     async move { factory().await },
@@ -466,4 +482,44 @@ fn spawn_workers<R, F, B>(
             .join()
             .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use core_affinity::CoreId;
+
+    use super::worker_cores;
+
+    fn ids(cores: &[Option<CoreId>]) -> Vec<Option<usize>> {
+        cores.iter().map(|core| core.map(|core| core.id)).collect()
+    }
+
+    fn cores(n: usize) -> Vec<CoreId> {
+        (0..n).map(|id| CoreId { id }).collect()
+    }
+
+    #[test]
+    fn by_default_one_worker_runs_per_available_cpu_not_per_core() {
+        // A container limited to 2 CPUs on an 8-core machine.
+        assert_eq!(ids(&worker_cores(0, 2, &cores(8))), [Some(0), Some(1)]);
+        assert_eq!(ids(&worker_cores(0, 8, &cores(8))).len(), 8);
+    }
+
+    #[test]
+    fn the_number_of_workers_asked_for_is_kept_even_above_the_cores() {
+        assert_eq!(
+            ids(&worker_cores(3, 8, &cores(8))),
+            [Some(0), Some(1), Some(2)]
+        );
+        assert_eq!(
+            ids(&worker_cores(5, 2, &cores(2))),
+            [Some(0), Some(1), Some(0), Some(1), Some(0)]
+        );
+    }
+
+    #[test]
+    fn without_a_core_list_workers_run_unpinned() {
+        assert_eq!(ids(&worker_cores(0, 3, &[])), [None, None, None]);
+        assert_eq!(ids(&worker_cores(2, 3, &[])), [None, None]);
+    }
 }
