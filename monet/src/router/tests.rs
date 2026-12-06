@@ -970,6 +970,30 @@ mod rejections {
     }
 
     #[test]
+    fn the_query_and_a_form_on_get_read_a_repeated_key_the_same_way() {
+        #[derive(Deserialize)]
+        struct Tags {
+            tag: Vec<String>,
+        }
+        async fn tags_from_query(req: Request) -> Result<String> {
+            let crate::types::Query(Tags { tag }) = req.query_params()?;
+            Ok(tag.join(","))
+        }
+        async fn tags_from_form(req: Request) -> Result<String> {
+            let Form(Tags { tag }) = req.into_form().await?;
+            Ok(tag.join(","))
+        }
+        let client = TestClient::new(
+            Router::new()
+                .at("/query", get(tags_from_query))
+                .at("/form", get(tags_from_form)),
+        );
+        for uri in ["/query?tag=a&tag=b", "/form?tag=a&tag=b"] {
+            assert_eq!(send(client.get(uri)).2, "a,b", "{uri}");
+        }
+    }
+
+    #[test]
     fn a_rejection_is_plain_text() {
         let client = TestClient::new(Router::new().at("/json", post(json)));
         let req = post_body(&client, "/json", "text/plain", "{}");

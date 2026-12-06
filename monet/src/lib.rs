@@ -10,7 +10,6 @@ pub mod handler;
 #[cfg(feature = "http2")]
 mod http2;
 mod job;
-// pub mod logging;
 pub mod middleware;
 #[cfg(feature = "multipart")]
 pub mod multipart;

@@ -145,7 +145,7 @@ impl Request {
                 let encoded_querystring = serializer.finish();
 
                 let parser = form_urlencoded::parse(encoded_querystring.as_bytes());
-                let deserializer = serde_urlencoded::Deserializer::new(parser);
+                let deserializer = serde_html_form::Deserializer::new(parser);
                 serde_path_to_error::deserialize(deserializer)
                     .map(Path)
                     .map_err(PathError::Data)
@@ -163,7 +163,7 @@ impl Request {
     {
         let query = self.uri().query().unwrap_or_default();
         let parser = form_urlencoded::parse(query.as_bytes());
-        let deserializer = serde_urlencoded::Deserializer::new(parser);
+        let deserializer = serde_html_form::Deserializer::new(parser);
         serde_path_to_error::deserialize(deserializer)
             .map(Query)
             .map_err(QueryError::Data)

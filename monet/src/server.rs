@@ -426,7 +426,7 @@ fn worker_cores(
     cores: &[core_affinity::CoreId],
 ) -> Vec<Option<core_affinity::CoreId>> {
     let count = if workers > 0 { workers } else { available };
-    let should_pin: bool = count <= cores.len();
+    let should_pin = count <= cores.len() && available >= cores.len();
     (0..count).map(|i| should_pin.then(|| cores[i])).collect()
 }
 
@@ -505,8 +505,18 @@ mod tests {
     #[test]
     fn by_default_one_worker_runs_per_available_cpu_not_per_core() {
         // A container limited to 2 CPUs on an 8-core machine.
-        assert_eq!(ids(&worker_cores(0, 2, &cores(8))), [Some(0), Some(1)]);
-        assert_eq!(ids(&worker_cores(0, 8, &cores(8))).len(), 8);
+        assert_eq!(ids(&worker_cores(0, 2, &cores(8))).len(), 2);
+        assert_eq!(
+            ids(&worker_cores(0, 8, &cores(8))),
+            (0..8).map(Some).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn under_a_cpu_quota_workers_run_unpinned() {
+        // Pods on one node share its core list, so pins would put them all on the first cores.
+        assert_eq!(ids(&worker_cores(0, 2, &cores(8))), [None, None]);
+        assert_eq!(ids(&worker_cores(3, 2, &cores(8))), [None; 3]);
     }
 
     #[test]
