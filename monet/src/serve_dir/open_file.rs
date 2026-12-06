@@ -1,6 +1,7 @@
 use std::{
     ffi::OsStr,
     io::{self, ErrorKind},
+    num::NonZeroUsize,
     ops::RangeInclusive,
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
@@ -61,7 +62,7 @@ pub(super) struct OpenFileRequest<'a, B> {
     pub(super) req: &'a Request,
     pub(super) negotiated_encodings: Vec<(Encoding, QValue)>,
     pub(super) range_header: Option<String>,
-    pub(super) buf_chunk_size: usize,
+    pub(super) buf_chunk_size: NonZeroUsize,
     pub(super) ignore_multi_range_requests: bool,
     pub(super) precompression_configured: bool,
     pub(super) backend: B,

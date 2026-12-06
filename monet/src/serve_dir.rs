@@ -9,6 +9,7 @@ mod tests;
 use std::{
     future::Future,
     io,
+    num::NonZeroUsize,
     path::{Component, Path, PathBuf},
     pin::Pin,
     rc::Rc,
@@ -36,14 +37,14 @@ use crate::{
     state::States,
 };
 
-const DEFAULT_CAPACITY: usize = 256 * 1024;
+const DEFAULT_CAPACITY: NonZeroUsize = NonZeroUsize::new(256 * 1024).unwrap();
 
 #[derive(Clone, Debug)]
 pub struct ServeDir<B = FsBackend> {
     base: PathBuf,
     mounted: bool,
     fallback: Option<Rc<dyn Handler>>,
-    buf_chunk_size: usize,
+    buf_chunk_size: NonZeroUsize,
     ignore_multi_range_requests: bool,
     precompressed_variants: Option<PrecompressedVariants>,
     // This is used to specialize implementation for single files
@@ -254,7 +255,7 @@ impl ServeDir {
     /// Sets how many bytes of a file are read and sent at a time.
     ///
     /// The default is 256 KiB.
-    pub fn with_buf_chunk_size(mut self, chunk_size: usize) -> Self {
+    pub fn with_buf_chunk_size(mut self, chunk_size: NonZeroUsize) -> Self {
         self.buf_chunk_size = chunk_size;
         self
     }
@@ -486,12 +487,12 @@ pub(super) struct FileBody<F> {
     file: Rc<F>,
     pos: u64,
     remaining: u64,
-    chunk_size: usize,
+    chunk_size: NonZeroUsize,
     read: Option<ReadAt>,
 }
 
 impl<F: File> FileBody<F> {
-    pub(super) fn new(file: F, pos: u64, len: u64, chunk_size: usize) -> Self {
+    pub(super) fn new(file: F, pos: u64, len: u64, chunk_size: NonZeroUsize) -> Self {
         Self {
             file: Rc::new(file),
             pos,
@@ -517,7 +518,7 @@ impl<F: File> http_body::Body for FileBody<F> {
 
         let read = this.read.get_or_insert_with(|| {
             let file = Rc::clone(&this.file);
-            let (pos, len) = (this.pos, this.remaining.min(this.chunk_size as u64));
+            let (pos, len) = (this.pos, this.remaining.min(this.chunk_size.get() as u64));
             Box::pin(async move { file.read_at(Vec::with_capacity(len as usize), pos).await })
         });
         let (result, mut buf) = ready!(read.as_mut().poll(cx));
