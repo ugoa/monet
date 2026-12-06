@@ -41,7 +41,7 @@ pub struct Router {
 #[derive(Debug)]
 pub enum Route {
     MethodRoute(MethodRoute),
-    FallBack(Rc<dyn Handler>),
+    FallBack(Chain),
 }
 
 #[derive(Debug)]
@@ -159,7 +159,7 @@ impl Router {
 
         let resp_fut = match route {
             Route::MethodRoute(mr) => match mr.map.get(method) {
-                Some(layers) => Next::new(layers, states).run(req),
+                Some(chain) => Next::new(chain, states).run(req),
                 None => {
                     if method == Method::HEAD
                         && let Some(layers) = mr.map.get(&Method::GET)
@@ -170,7 +170,7 @@ impl Router {
                     }
                 }
             },
-            Route::FallBack(h) => return h.call(states, req),
+            Route::FallBack(chain) => Next::new(chain, states).run(req),
         };
 
         Box::pin(resp_fut)
@@ -267,7 +267,11 @@ impl Router {
                 format!("{base}{FALLBACK_PARAM_WILDCARD}"),
             ];
             for path in paths {
-                self = self.at(&path, Route::FallBack(Rc::clone(&handler)));
+                let chain = Chain {
+                    middlewares: vec![],
+                    handler: Rc::clone(&handler),
+                };
+                self = self.at(&path, Route::FallBack(chain));
             }
         }
 
@@ -325,7 +329,7 @@ impl Router {
                     .chain([&mut mr.fallback])
                     .for_each(|chain| chain.push(Rc::clone(&mw)));
             }
-            Route::FallBack(_) => (),
+            Route::FallBack(chain) => chain.push(Rc::clone(&mw)),
         });
 
         self
@@ -474,7 +478,7 @@ impl Route {
                     .collect(),
                 fallback: mr.fallback.clone(),
             }),
-            Route::FallBack(handler) => Route::FallBack(Rc::clone(handler)),
+            Route::FallBack(chain) => Route::FallBack(chain.clone()),
         }
     }
 }
@@ -515,10 +519,7 @@ impl MethodRoute {
 
     /// Replaces the default `405` with `handler`, for the methods that the route doesn't handle.
     pub fn fallback<M>(&mut self, handler: impl IntoHandler<M>) {
-        self.fallback = Chain {
-            middlewares: vec![],
-            handler: Rc::new(handler.into_handler()),
-        };
+        self.fallback = Chain::new(handler.into_handler());
     }
 
     fn has_custom_fallback(&self) -> bool {

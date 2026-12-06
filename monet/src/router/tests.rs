@@ -805,6 +805,25 @@ mod fallbacks {
     }
 
     #[test]
+    fn a_nested_fallback_runs_through_the_middleware_that_wraps_it() {
+        let client = TestClient::new(
+            Router::new()
+                .nest("/api", Router::new().fallback(api_fallback))
+                .wrap(teapot)
+                .at("/api/", get(page)),
+        );
+        for uri in ["/api", "/api/nope"] {
+            assert_eq!(
+                send(client.request(Method::GET, uri)).0,
+                StatusCode::IM_A_TEAPOT
+            );
+        }
+        // A route added after the middleware replaces the fallback at its path, without the
+        // middleware.
+        assert_eq!(body(&client, "/api/"), "page");
+    }
+
+    #[test]
     #[should_panic(expected = "Cannot merge two Routers that both have fallbacks")]
     fn two_nested_fallbacks_at_one_prefix_panic() {
         Router::new()
