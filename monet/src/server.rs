@@ -26,7 +26,7 @@ use crate::{
 
 const DEFAULT_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(30);
 const DEFAULT_HEADER_READ_TIMEOUT: Duration = Duration::from_secs(30);
-/// hyper's default too, which hyper doesn't promise to keep.
+
 #[cfg(feature = "http2")]
 const DEFAULT_HTTP2_MAX_CONCURRENT_STREAMS: u32 = 200;
 

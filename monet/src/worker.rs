@@ -315,10 +315,6 @@ pub fn run<R>(
     runtime::block_on(app);
 }
 
-/// Waits for the next event of the worker loop. When several are ready at once, the earlier ones
-/// win: a stop, so that a forced stop never waits; then the open connections and the tasks; and new
-/// connections last, so that a burst of them can't hold up the work in progress. Each loop starts
-/// a new race, which polls its futures in order, so the order of the arguments is the priority.
 async fn next_event(
     stop: impl Future<Output = Event>,
     connections: impl Future<Output = Event>,
@@ -414,7 +410,6 @@ async fn serve(
             builder
                 .timer(runtime::timer())
                 .max_concurrent_streams(config.http2_max_concurrent_streams);
-            // Tells clients that they may open WebSockets on the connection's streams.
             #[cfg(feature = "ws")]
             builder.enable_connect_protocol();
             let conn = builder.serve_connection(io, service);
