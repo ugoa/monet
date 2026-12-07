@@ -7,7 +7,6 @@ use std::{
 };
 
 use http::{HeaderValue, Method, StatusCode, header};
-use matchit::InsertError;
 
 use crate::{
     NEVER_FAIL, ServeDir,
@@ -29,9 +28,245 @@ pub struct Router {
     id_to_path: HashMap<RouteId, Rc<str>>,
     routes: Vec<Endpoint>,
     fallback: Chain,
-    // Set when `serve_dir("/", ..)` registered the `/` route, so that `nest` can map it to both
-    // `prefix` and `prefix/`.
     serve_dir_at_root: bool,
+}
+
+impl Router {
+    pub fn new() -> Self {
+        Default::default()
+    }
+
+    pub fn dispatch<'a>(&'a self, states: &'a States, mut req: Request) -> ResponseFut<'a> {
+        let uri = req.uri().clone();
+        let Ok(matched) = self.matcher.at(uri.path()) else {
+            return Box::pin(Next::new(&self.fallback, states).run(req));
+        };
+
+        let route_id: RouteId = *matched.value;
+        let matched_path = &self.id_to_path[&route_id];
+        let endpoint = self.routes.get(route_id).expect(NEVER_FAIL);
+
+        if !matches!(endpoint, Endpoint::NestFallback(_))
+            && !matched_path.contains(NEST_TAIL_PARAM_WILDCARD)
+        {
+            req.insert_ext(MatchedPath(Rc::clone(matched_path)));
+        }
+
+        insert_matched_params(&mut req, &matched.params);
+
+        let method = req.method();
+
+        let chain = match endpoint {
+            Endpoint::Route(route) => match route.map.get(method) {
+                Some(chain) => chain,
+                None => {
+                    if method == Method::HEAD
+                        && let Some(chain) = route.map.get(&Method::GET)
+                    {
+                        chain
+                    } else {
+                        &route.any
+                    }
+                }
+            },
+            Endpoint::NestFallback(chain) => chain,
+        };
+        Box::pin(Next::new(chain, states).run(req))
+    }
+
+    pub fn at(self, path: &str, route: Route) -> Self {
+        self.insert(path, Endpoint::Route(route))
+    }
+
+    fn insert(mut self, path: &str, other: Endpoint) -> Self {
+        if let Some(route_id) = self.route_id(path) {
+            self.routes
+                .get_mut(route_id)
+                .expect(NEVER_FAIL)
+                .merge(other)
+        } else {
+            let new_route_id = self.routes.len();
+
+            match self.matcher.insert(path, new_route_id) {
+                Ok(()) => {
+                    self.routes.push(other);
+                    self.id_to_path.insert(new_route_id, path.into());
+                }
+                Err(matchit::InsertError::Conflict {
+                    with: existing_path,
+                }) => {
+                    let existing_route_id = self.route_id(&existing_path).expect(NEVER_FAIL);
+                    match (&self.routes[existing_route_id], &other) {
+                        (_, Endpoint::NestFallback(_)) => (),
+                        (Endpoint::NestFallback(_), _) => {
+                            self.matcher.remove(existing_path);
+                            self.matcher
+                                .insert(path, existing_route_id)
+                                .unwrap_or_else(|err| panic!("Invalid path `{path}`: `{err}`"));
+                            self.routes[existing_route_id] = other;
+                            self.id_to_path.insert(existing_route_id, path.into());
+                        }
+                        _ => panic!("Invalid path `{path}`: conflicts with `{existing_path}`"),
+                    }
+                }
+                Err(err) => panic!("Invalid path `{path}`: {err}"),
+            }
+        }
+        self
+    }
+
+    pub fn merge(mut self, other: Self) -> Self {
+        match (self.has_custom_fallback(), other.has_custom_fallback()) {
+            (false, false) => self.fallback.merge(&other.fallback),
+            (false, true) => self.fallback = other.fallback,
+            (true, false) => (),
+            (true, true) => {
+                panic!("Cannot merge two `Router`s that both have a fallback")
+            }
+        }
+        self.serve_dir_at_root |= other.serve_dir_at_root;
+
+        for (id, endpoint) in other.routes.into_iter().enumerate() {
+            let path = other.id_to_path.get(&id).expect(NEVER_FAIL);
+
+            self = self.insert(path, endpoint);
+        }
+        self
+    }
+
+    pub fn nest(mut self, prefix: &str, other: Self) -> Self {
+        assert!(prefix.starts_with('/'));
+        assert!(prefix.len() > 1);
+
+        if prefix
+            .split('/')
+            .any(|seg| seg.starts_with("{*") && seg.ends_with('}') && !seg.ends_with("}}"))
+        {
+            panic!("Invalid route: nested routes cannot contain wildcards (*)");
+        }
+
+        if other.has_custom_fallback() {
+            let base = prefix.trim_end_matches('/');
+            let paths = [
+                base.to_string(),
+                format!("{base}/"),
+                format!("{base}{FALLBACK_PARAM_WILDCARD}"),
+            ];
+            for path in paths {
+                self = self.insert(&path, Endpoint::NestFallback(other.fallback.clone()));
+            }
+        }
+
+        for (id, endpoint) in other.routes.into_iter().enumerate() {
+            let inner_path = other.id_to_path.get(&id).expect(NEVER_FAIL);
+
+            if other.serve_dir_at_root && &**inner_path == "/" {
+                let prefix = prefix.trim_end_matches('/');
+                self = self.insert(&format!("{prefix}/"), endpoint.clone());
+                self = self.insert(prefix, endpoint);
+                continue;
+            }
+
+            let new_path = concat_path(prefix, inner_path);
+            self = self.insert(&new_path, endpoint);
+        }
+
+        self
+    }
+
+    pub fn serve_dir(mut self, prefix: &str, serve_dir: ServeDir) -> Self {
+        assert!(prefix.starts_with('/'));
+
+        let serve_dir = serve_dir.mounted();
+
+        let paths = if prefix == "/" {
+            self.serve_dir_at_root = true;
+            vec!["/".to_string(), NEST_TAIL_PARAM_WILDCARD.to_string()]
+        } else {
+            let prefix = prefix.trim_end_matches('/');
+            vec![
+                prefix.to_string(),
+                format!("{prefix}/"),
+                format!("{prefix}{NEST_TAIL_PARAM_WILDCARD}"),
+            ]
+        };
+        for path in paths {
+            self = self.at(&path, get(serve_dir.clone()));
+        }
+        self
+    }
+
+    pub fn wrap<M>(mut self, mw: impl IntoMiddleware<M>) -> Self {
+        let mw: Rc<dyn Middleware> = Rc::new(mw.into_middleware());
+
+        self.routes.iter_mut().for_each(|endpoint| match endpoint {
+            Endpoint::Route(route) => {
+                route
+                    .map
+                    .values_mut()
+                    .chain([&mut route.any])
+                    .for_each(|chain| chain.push(Rc::clone(&mw)));
+            }
+            Endpoint::NestFallback(chain) => chain.push(Rc::clone(&mw)),
+        });
+        self.fallback.push(mw);
+
+        self
+    }
+
+    pub fn fallback<M>(mut self, handler: impl IntoHandler<M>) -> Self {
+        assert!(
+            !self.has_custom_fallback(),
+            "A `Router` can have only one fallback"
+        );
+        self.fallback = Chain::new(Rc::new(handler.into_handler()));
+        self
+    }
+
+    fn has_custom_fallback(&self) -> bool {
+        !(&*self.fallback.handler as &dyn Any).is::<NotFound>()
+    }
+
+    fn route_id(&self, path: &str) -> Option<RouteId> {
+        self.id_to_path
+            .iter()
+            .find(|&(_, v)| **v == *path)
+            .map(|(id, _)| *id)
+    }
+}
+
+pub struct Next<'a> {
+    chain: &'a Chain,
+    cursor: usize,
+    states: &'a States,
+}
+
+impl std::fmt::Debug for Next<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Next")
+            .field("cursor", &self.cursor)
+            .finish()
+    }
+}
+
+impl<'a> Next<'a> {
+    pub(crate) fn new(chain: &'a Chain, states: &'a States) -> Self {
+        Self {
+            chain,
+            states,
+            cursor: chain.middlewares.len(),
+        }
+    }
+
+    pub async fn run(mut self, req: Request) -> Response {
+        if self.cursor > 0 {
+            self.cursor -= 1;
+            let mw = &self.chain.middlewares[self.cursor];
+            mw.transform(self.states, req, self).await
+        } else {
+            self.chain.handler.call(self.states, req).await
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -132,268 +367,6 @@ pub fn any<M>(handler: impl IntoHandler<M>) -> Route {
     Route::default().any(handler)
 }
 
-impl Router {
-    pub fn new() -> Self {
-        Default::default()
-    }
-
-    pub fn dispatch<'a>(&'a self, states: &'a States, mut req: Request) -> ResponseFut<'a> {
-        let uri = req.uri().clone();
-        let Ok(matched) = self.matcher.at(uri.path()) else {
-            return Box::pin(Next::new(&self.fallback, states).run(req));
-        };
-
-        let route_id: RouteId = *matched.value;
-        let matched_path = &self.id_to_path[&route_id];
-        let endpoint = self.routes.get(route_id).expect(NEVER_FAIL);
-
-        // TODO: check serve_dir later
-        if !matches!(endpoint, Endpoint::NestFallback(_))
-            && !matched_path.contains(NEST_TAIL_PARAM_WILDCARD)
-        {
-            req.insert_ext(MatchedPath(Rc::clone(matched_path)));
-        }
-
-        insert_matched_params(&mut req, &matched.params);
-
-        let method = req.method();
-
-        let chain = match endpoint {
-            Endpoint::Route(route) => match route.map.get(method) {
-                Some(chain) => chain,
-                None => {
-                    if method == Method::HEAD
-                        && let Some(chain) = route.map.get(&Method::GET)
-                    {
-                        chain
-                    } else {
-                        &route.any
-                    }
-                }
-            },
-            Endpoint::NestFallback(chain) => chain,
-        };
-        Box::pin(Next::new(chain, states).run(req))
-    }
-
-    pub fn at(self, path: &str, route: Route) -> Self {
-        self.insert(path, Endpoint::Route(route))
-    }
-
-    fn insert(mut self, path: &str, other: Endpoint) -> Self {
-        if let Some(route_id) = self.route_id(path) {
-            self.routes
-                .get_mut(route_id)
-                .expect(NEVER_FAIL)
-                .merge(other)
-        } else {
-            let new_route_id = self.routes.len();
-
-            // When 2 paths are different but they can be mapped to the same uri,
-            // conflict happens.
-            //
-            // For example, /users/{id} and /users/{uuid} are 2 different paths,
-            // but they both can map to /users/18. matchit can't decide which is expected,
-            // so it throws error.
-            match self.matcher.insert(path, new_route_id) {
-                Ok(()) => {
-                    self.routes.push(other);
-                    self.id_to_path.insert(new_route_id, path.into());
-                }
-                Err(InsertError::Conflict {
-                    with: existing_path,
-                }) => {
-                    let existing_route_id = self.route_id(&existing_path).expect(NEVER_FAIL);
-                    match (&self.routes[existing_route_id], &other) {
-                        // (/{id}, /{*fallback_wildcard} )
-                        //      -> do nothing, fallback shouldn't replace real route
-                        (_, Endpoint::NestFallback(_)) => (),
-                        // (/{*fallback_wildcard}, /{id})
-                        //      -> real route replace fallback
-                        (Endpoint::NestFallback(_), _) => {
-                            self.matcher.remove(existing_path);
-                            self.matcher
-                                .insert(path, existing_route_id)
-                                // fallback is removed, but /{id} could still conflict with
-                                // pre-added /{name}
-                                .unwrap_or_else(|err| panic!("Invlid path `{path}`: `{err}`"));
-                            self.routes[existing_route_id] = other;
-                            self.id_to_path.insert(existing_route_id, path.into());
-                        }
-                        // (/{name}, /{id}) -> both are real routes, can't decide
-                        _ => panic!("Invalid path `{path}`: conflicts with `{existing_path}`"),
-                    }
-                }
-                // panic when other InsertError variants happens.
-                Err(err) => panic!("Invalid path `{path}`: {err}"),
-            }
-        }
-        self
-    }
-
-    pub fn merge(mut self, other: Self) -> Self {
-        match (self.has_custom_fallback(), other.has_custom_fallback()) {
-            (false, false) => self.fallback.merge(&other.fallback),
-            (false, true) => self.fallback = other.fallback,
-            (true, false) => (),
-            (true, true) => {
-                panic!("Cannot merge two `Router`s that both have a fallback")
-            }
-        }
-        self.serve_dir_at_root |= other.serve_dir_at_root;
-
-        for (id, endpoint) in other.routes.into_iter().enumerate() {
-            let path = other.id_to_path.get(&id).expect(NEVER_FAIL);
-
-            self = self.insert(path, endpoint);
-        }
-        self
-    }
-
-    pub fn nest(mut self, prefix: &str, other: Self) -> Self {
-        assert!(prefix.starts_with('/'));
-        assert!(prefix.len() > 1);
-
-        if prefix
-            .split('/')
-            .any(|seg| seg.starts_with("{*") && seg.ends_with('}') && !seg.ends_with("}}"))
-        {
-            panic!("Invalid route: nested routes cannot contain wildcards (*)");
-        }
-
-        // Register the inner fallback at these paths, for a prefix of `/api` or `/api/`:
-        //
-        // /api/{*__private__monet_fallback} -> catches unmatched paths, such as /api/a and /api/a/b
-        // /api and /api/                    -> catch the prefix itself, in either form
-        if other.has_custom_fallback() {
-            let base = prefix.trim_end_matches('/');
-            let paths = [
-                base.to_string(),
-                format!("{base}/"),
-                format!("{base}{FALLBACK_PARAM_WILDCARD}"),
-            ];
-            for path in paths {
-                self = self.insert(&path, Endpoint::NestFallback(other.fallback.clone()));
-            }
-        }
-
-        for (id, endpoint) in other.routes.into_iter().enumerate() {
-            let inner_path = other.id_to_path.get(&id).expect(NEVER_FAIL);
-
-            // A directory mounted at the inner root must answer at both `/app` and `/app/`:
-            // ServeDir redirects the first to the second and serves the index at the second.
-            if other.serve_dir_at_root && &**inner_path == "/" {
-                let prefix = prefix.trim_end_matches('/');
-                self = self.insert(&format!("{prefix}/"), endpoint.clone());
-                self = self.insert(prefix, endpoint);
-                continue;
-            }
-
-            let new_path = concat_path(prefix, inner_path);
-            self = self.insert(&new_path, endpoint);
-        }
-
-        self
-    }
-
-    pub fn serve_dir(mut self, prefix: &str, serve_dir: ServeDir) -> Self {
-        assert!(prefix.starts_with('/'));
-
-        let serve_dir = serve_dir.mounted();
-
-        // When serve_dir is registered at `/`, and nested under another /scope,
-        // both `/scope` and `/scope/` will be be handled by inner ServeDir service.
-        // serve_dir_at_root is to inform the .nest() for special handling.
-        let paths = if prefix == "/" {
-            self.serve_dir_at_root = true;
-            vec!["/".to_string(), NEST_TAIL_PARAM_WILDCARD.to_string()]
-        } else {
-            let prefix = prefix.trim_end_matches('/');
-            vec![
-                prefix.to_string(),
-                format!("{prefix}/"),
-                format!("{prefix}{NEST_TAIL_PARAM_WILDCARD}"),
-            ]
-        };
-        for path in paths {
-            self = self.at(&path, get(serve_dir.clone()));
-        }
-        self
-    }
-
-    pub fn wrap<M>(mut self, mw: impl IntoMiddleware<M>) -> Self {
-        let mw: Rc<dyn Middleware> = Rc::new(mw.into_middleware());
-
-        self.routes.iter_mut().for_each(|endpoint| match endpoint {
-            Endpoint::Route(route) => {
-                route
-                    .map
-                    .values_mut()
-                    .chain([&mut route.any])
-                    .for_each(|chain| chain.push(Rc::clone(&mw)));
-            }
-            Endpoint::NestFallback(chain) => chain.push(Rc::clone(&mw)),
-        });
-        self.fallback.push(mw);
-
-        self
-    }
-
-    pub fn fallback<M>(mut self, handler: impl IntoHandler<M>) -> Self {
-        assert!(
-            !self.has_custom_fallback(),
-            "A `Router` can have only one fallback"
-        );
-        self.fallback = Chain::new(Rc::new(handler.into_handler()));
-        self
-    }
-
-    fn has_custom_fallback(&self) -> bool {
-        !(&*self.fallback.handler as &dyn Any).is::<NotFound>()
-    }
-
-    fn route_id(&self, path: &str) -> Option<RouteId> {
-        self.id_to_path
-            .iter()
-            .find(|&(_, v)| **v == *path)
-            .map(|(id, _)| *id)
-    }
-}
-
-pub struct Next<'a> {
-    chain: &'a Chain,
-    cursor: usize,
-    states: &'a States,
-}
-
-impl std::fmt::Debug for Next<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Next")
-            .field("cursor", &self.cursor)
-            .finish()
-    }
-}
-
-impl<'a> Next<'a> {
-    pub(crate) fn new(chain: &'a Chain, states: &'a States) -> Self {
-        Self {
-            chain,
-            states,
-            cursor: chain.middlewares.len(),
-        }
-    }
-
-    pub async fn run(mut self, req: Request) -> Response {
-        if self.cursor > 0 {
-            self.cursor -= 1;
-            let mw = &self.chain.middlewares[self.cursor];
-            mw.transform(self.states, req, self).await
-        } else {
-            self.chain.handler.call(self.states, req).await
-        }
-    }
-}
-
 impl Route {
     pub fn head<M>(self, handler: impl IntoHandler<M>) -> Self {
         self.register(handler, Method::HEAD)
@@ -444,7 +417,6 @@ impl Route {
         self
     }
 
-    /// Replaces the default `405` with `handler`, for the methods that the route doesn't handle.
     pub fn any<M>(mut self, handler: impl IntoHandler<M>) -> Self {
         self.any = Chain::new(Rc::new(handler.into_handler()));
         self
@@ -685,6 +657,20 @@ mod tests {
             let app1 = Router::new().at("/hello", get(hello)).fallback(notfound);
             let app2 = Router::new().at("/hi", get(hi)).fallback(notfound);
             app1.merge(app2);
+        }
+
+        #[test]
+        #[should_panic(expected = "Invalid path `/users/{uuid}`: conflicts with `/users/{id}`")]
+        fn two_paths_that_match_the_same_uri_panic() {
+            Router::new()
+                .at("/users/{id}", get(hello))
+                .at("/users/{uuid}", get(hi));
+        }
+
+        #[test]
+        #[should_panic(expected = "Invalid path `/{*rest}/edit`: Catch-all parameters are only")]
+        fn a_path_with_invalid_syntax_panics() {
+            Router::new().at("/{*rest}/edit", get(hello));
         }
 
         async fn hello(_req: Request) -> &'static str {
@@ -1106,7 +1092,7 @@ mod tests {
         use serde::Deserialize;
 
         use crate::{
-            IntoResponse, Next, Path, Request, Response, Router,
+            IntoResponse, Next, Path, Request, Response, Router, ServeDir,
             body::Body,
             get,
             router::{any, url::MatchedPath},
@@ -1148,7 +1134,6 @@ mod tests {
             let resp = crate::runtime::block_on(user(req.into()));
             assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
         }
-        /// A middleware that replaces the body, as one that decompresses it would.
         async fn replace_body(req: Request, next: Next<'_>) -> Response {
             let (parts, _body) = req.into_parts();
             next.run(Request::from_parts(parts, Body::empty())).await
@@ -1206,6 +1191,19 @@ mod tests {
         }
 
         #[test]
+        fn a_file_from_serve_dir_has_no_matched_path() {
+            async fn matched_path(req: Request, _next: Next<'_>) -> String {
+                format!("{:?}", req.ext::<MatchedPath>().map(|m| m.0.to_string()))
+            }
+            let client = TestClient::new(
+                Router::new()
+                    .serve_dir("/static", ServeDir::new("test-files"))
+                    .wrap(matched_path),
+            );
+            assert_eq!(send(client.get("/static/index.html")).1, "None");
+        }
+
+        #[test]
         fn an_any_route_has_its_matched_path() {
             let client =
                 TestClient::new(Router::new().nest(
@@ -1243,7 +1241,6 @@ mod tests {
             format!("api fallback for {}", req.uri().path())
         }
 
-        // A gate that answers every request itself, to show which requests a middleware sees.
         async fn teapot(_req: Request, _next: crate::Next<'_>) -> StatusCode {
             StatusCode::IM_A_TEAPOT
         }
@@ -1449,6 +1446,34 @@ mod tests {
         }
 
         #[test]
+        fn a_nested_fallback_does_not_replace_an_earlier_param_route() {
+            let client = TestClient::new(
+                Router::new()
+                    .at("/users/{id}", get(page))
+                    .nest("/users", Router::new().fallback(api_fallback))
+                    .fallback(site_fallback),
+            );
+
+            assert_eq!(body(&client, "/users/7"), "page");
+            assert_eq!(body(&client, "/users"), "api fallback for /users");
+            assert_eq!(
+                body(&client, "/users/7/deep"),
+                "site fallback for /users/7/deep"
+            );
+        }
+
+        #[test]
+        #[should_panic(
+            expected = "Invalid path `/api/{id}.json`: `Insertion failed due to conflict"
+        )]
+        fn a_route_that_replaces_a_nested_fallback_can_still_conflict_with_another_route() {
+            Router::new()
+                .at("/api/x{name}", get(page))
+                .nest("/api", Router::new().fallback(api_fallback))
+                .at("/api/{id}.json", get(page));
+        }
+
+        #[test]
         fn merge_keeps_nested_fallbacks() {
             let module = Router::new().nest("/api", Router::new().fallback(api_fallback));
             let client = TestClient::new(Router::new().at("/", get(page)).merge(module));
@@ -1466,8 +1491,6 @@ mod tests {
             for uri in ["/api", "/api/nope"] {
                 assert_eq!(send(client.get(uri)).0, StatusCode::IM_A_TEAPOT);
             }
-            // A route added after the middleware replaces the fallback at its path, without the
-            // middleware.
             assert_eq!(body(&client, "/api/"), "page");
         }
 
@@ -1479,7 +1502,6 @@ mod tests {
                 .nest("/api", Router::new().fallback(site_fallback));
         }
 
-        // Marks the response, to show that the middleware ran without changing the status.
         async fn tag(req: Request, next: crate::Next<'_>) -> crate::Response {
             let mut resp = next.run(req).await;
             resp.headers_mut()
