@@ -373,6 +373,20 @@ async fn not_found_when_not_a_directory() {
     assert!(body.is_empty());
 }
 
+#[cfg(unix)]
+#[async_test]
+async fn not_found_when_a_name_is_too_long() {
+    let svc = ServeDir::new(TEST_FILES_DIR);
+
+    let req = Request::builder()
+        .uri(format!("/{}", "a".repeat(300)))
+        .body(Body::empty())
+        .unwrap();
+    let res = svc.oneshot(req).await.unwrap();
+
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+}
+
 #[async_test]
 async fn not_found_precompressed() {
     let svc = ServeDir::new(TEST_FILES_DIR).precompressed_gzip();

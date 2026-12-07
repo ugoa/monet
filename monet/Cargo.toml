@@ -66,9 +66,6 @@ rustls = { version = "0.23.27", default-features = false, features = ["std", "tl
 tokio-rustls = { version = "0.26.4", default-features = false, features = ["tls12"], optional = true }
 minijinja = { version = "3.1.0", features = ["serde"], optional = true }
 
-[target.'cfg(unix)'.dependencies]
-libc = "0.2"
-
 [dev-dependencies]
 futures-lite = "2.6.1"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
@@ -84,6 +81,8 @@ rustls = { version = "0.23.27", default-features = false, features = ["std", "tl
 tokio = { version = "1.54.1", features = ["rt", "net", "time", "macros", "io-util"] }
 tokio-rustls = { version = "0.26.4", default-features = false, features = ["tls12"] }
 
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2"
 
 [lints]
 workspace = true
