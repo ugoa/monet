@@ -30,23 +30,13 @@ pub struct Parts {
 
     pub headers: HeaderMap<HeaderValue>,
 
-    /// Data that lives for one request, such as path parameters or the authenticated user. Values
-    /// needn't be `Clone`, `Send` or `Sync`.
     pub extensions: Extensions,
 
-    /// The extensions that hyper attached to the request, such as its upgrade handle. Values here
-    /// are `Clone + Send + Sync`; monet's own [`Extensions`] take any value.
     pub hyper_extensions: http::Extensions,
 
-    /// The address of the client's end of the connection, or `None` for a request that the
-    /// server didn't receive, such as one built in a test. Behind a reverse proxy, this is the
-    /// proxy's address; the client's own is usually in a header that the proxy sets, such as
-    /// `X-Forwarded-For`.
+    /// The client address of the connection if any.
     pub peer_addr: Option<SocketAddr>,
 
-    /// Whether the request came over TLS, on a listener of `Server::bind_tls`. Behind a reverse
-    /// proxy that ends TLS itself, this is `false`, and the proxy usually says how the client
-    /// connected in a header that it sets, such as `X-Forwarded-Proto`.
     pub tls: bool,
 }
 
@@ -106,7 +96,6 @@ impl Request {
         &mut self.parts.headers
     }
 
-    /// The extensions that hyper attached to the request. See [`Parts::hyper_extensions`].
     #[inline]
     pub fn hyper_extensions(&self) -> &http::Extensions {
         &self.parts.hyper_extensions
@@ -117,13 +106,11 @@ impl Request {
         &mut self.parts.hyper_extensions
     }
 
-    /// The address of the client's end of the connection. See [`Parts::peer_addr`].
     #[inline]
     pub fn peer_addr(&self) -> Option<SocketAddr> {
         self.parts.peer_addr
     }
 
-    /// Whether the request came over TLS. See [`Parts::tls`].
     #[inline]
     pub fn is_tls(&self) -> bool {
         self.parts.tls
@@ -202,8 +189,6 @@ impl Request {
         deserialize(&bytes).map_err(FormError::Body)
     }
 
-    /// Reads the whole body, up to the limit that [`BodyLimit`] sets, 2 MiB by default. A body
-    /// whose `Content-Length` is over the limit is rejected before any of it is read.
     pub async fn into_bytes(self) -> Result<Bytes, BytesError> {
         let limit = self
             .ext::<BodyLimit>()
@@ -260,8 +245,6 @@ impl Request {
     }
 }
 
-/// Turns an `http` request with any body into monet's, such as hyper's request, or one that a test
-/// builds with `http::Request::builder()`. It has no peer address and didn't come over TLS.
 impl<B> From<http::Request<B>> for Request
 where
     B: http_body::Body<Data = Bytes> + 'static,
