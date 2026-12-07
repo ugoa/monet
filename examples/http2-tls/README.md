@@ -1,14 +1,19 @@
-# HTTP/2
+# HTTP/2, with and without TLS
 
-Many requests at once on one connection. The same app listens twice: with TLS, where browsers use
-HTTP/2, and without, where they use HTTP/1.1.
+Many requests at once on one connection. The same app listens twice, and both ports serve HTTP/2 and
+HTTP/1.1:
+
+| Port | TLS | Who gets HTTP/2 |
+| --- | --- | --- |
+| 9443, from `bind_tls` | yes | Clients that offer it during the TLS handshake, as browsers do |
+| 9527, from `bind` | no | Clients that start with it, as gRPC clients and some proxies do |
 
 ## Usage
 
 ```sh
-cargo run -p http2
+cargo run -p http2-tls
 # or on compio
-cargo run -p http2 --features compio
+cargo run -p http2-tls --features compio
 ```
 
 The server listens on `127.0.0.1:9443` for HTTPS and on `127.0.0.1:9527` for plain HTTP.
@@ -39,17 +44,32 @@ curl -skZ 'https://localhost:9443/slow/[1-24]' | sort | uniq -c
 
 # HTTP/1.1 on 6 connections, as a browser does: 4 requests on each
 curl -skZ --http1.1 --parallel-max 6 'https://localhost:9443/slow/[1-24]' | sort | uniq -c
+```
 
-# HTTP/2 without TLS (h2c): 24 requests on 1 connection
+## HTTP/2 without TLS
+
+This is also called h2c. It's for clients that you control, such as your other services, or a proxy
+that handles TLS in front of the app:
+
+```text
+browser ── HTTP/2 with TLS ──> proxy ── HTTP/2 without TLS ──> app
+```
+
+Nothing is encrypted, so use it only on a network that you trust. An app that needs only this has no
+certificate: turn on monet's `http2` feature instead of `tls`, and call only `bind`.
+
+There is no handshake to agree on a version, so the client must know that the server speaks HTTP/2:
+
+```sh
+# HTTP/2 from the first byte: 24 requests on 1 connection
 curl -sZ --http2-prior-knowledge 'http://localhost:9527/slow/[1-24]' | sort | uniq -c
 
 # HTTP/1.1, since curl doesn't know that the server speaks HTTP/2
 curl http://localhost:9527/slow/1
-```
 
-Without TLS, a client gets HTTP/2 only if it starts with it, as gRPC clients and some proxies do. The
-server doesn't switch from HTTP/1.1 to HTTP/2 with an `Upgrade` header, which is what `curl --http2`
-asks for.
+# HTTP/1.1 too: this asks to switch with an `Upgrade` header, which monet ignores
+curl --http2 http://localhost:9527/slow/1
+```
 
 ## Limit the requests of a connection
 
