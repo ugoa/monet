@@ -15,7 +15,6 @@ use std::{
 use futures::{
     channel::oneshot,
     future::{Either, Shared, pending, poll_fn, select},
-    stream::StreamExt,
 };
 use futures_concurrency::future::{FutureGroup, Race};
 use futures_util::{FutureExt, Stream};
@@ -27,6 +26,7 @@ use crate::{
     server::IntoApp,
     shutdown::{Shutdown, ShutdownHandle},
     state::{StateMetadata, States},
+    stream::StreamExt,
 };
 
 pub(crate) type TaskFut<'a> = Pin<Box<dyn Future<Output = ()> + 'a>>;

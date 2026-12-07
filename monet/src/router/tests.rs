@@ -1096,7 +1096,7 @@ mod rejections {
     fn a_body_without_a_length_is_cut_off_at_the_limit() {
         let client = TestClient::new(Router::new().at("/bytes", post(bytes)).wrap(BodyLimit(10)));
         let chunks = (0..3).map(|_| Ok::<_, Infallible>(Frame::data(Bytes::from_static(b"1234"))));
-        let body = Body::new(StreamBody::new(futures::stream::iter(chunks)));
+        let body = Body::new(StreamBody::new(crate::stream::iter(chunks)));
         let req = client.post("/bytes").body(body);
         assert_eq!(status(req), StatusCode::PAYLOAD_TOO_LARGE);
     }

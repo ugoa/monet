@@ -10,8 +10,6 @@ use http_body_util::{BodyExt, StreamBody};
 
 use crate::error::{BodyError, BoxError};
 
-// Bodies don't need to be `Send`: each connection is served on the worker thread that accepted
-// it, so a body never moves to another thread.
 type BoxBody = Pin<Box<dyn http_body::Body<Data = Bytes, Error = BodyError>>>;
 
 #[must_use]
@@ -36,12 +34,6 @@ impl Body {
         Self::new(http_body_util::Empty::new())
     }
 
-    /// A body that sends each chunk of `stream` as it comes, such as the lines of a long report or
-    /// the bytes of a file. The stream needn't be `Send`. An error ends the response early, and
-    /// the client sees the connection close before the body is complete.
-    ///
-    /// A response that streams for long keeps a graceful stop waiting until the shutdown timeout,
-    /// like any other unfinished response.
     pub fn from_stream<S>(stream: S) -> Self
     where
         S: TryStream + 'static,
@@ -54,7 +46,6 @@ impl Body {
     }
 }
 
-/// A body of these bytes, sent whole.
 impl From<Bytes> for Body {
     fn from(bytes: Bytes) -> Self {
         Self::new(http_body_util::Full::new(bytes))
@@ -93,7 +84,7 @@ where
     try_downcast(body).unwrap_or_else(|body| Box::pin(body.map_err(BodyError::new)))
 }
 
-pub(crate) fn try_downcast<T, K>(k: K) -> Result<T, K>
+fn try_downcast<T, K>(k: K) -> Result<T, K>
 where
     T: 'static,
     K: 'static,
@@ -134,11 +125,10 @@ mod tests {
     use std::io;
 
     use bytes::Bytes;
-    use futures_util::stream;
     use http_body_util::BodyExt;
 
     use super::Body;
-    use crate::runtime;
+    use crate::{runtime, stream};
 
     #[test]
     fn a_stream_body_sends_each_chunk_and_ends_early_on_an_error() {

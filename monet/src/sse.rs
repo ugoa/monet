@@ -266,12 +266,11 @@ fn lines(text: &str) -> impl Iterator<Item = &str> {
 mod tests {
     use std::time::Duration;
 
-    use futures_util::stream;
     use http_body_util::BodyExt;
     use serde_json::json;
 
     use super::{Event, Sse};
-    use crate::{IntoResponse, runtime};
+    use crate::{IntoResponse, runtime, stream};
 
     fn text(event: Event) -> String {
         String::from_utf8(event.into_bytes().to_vec()).unwrap()

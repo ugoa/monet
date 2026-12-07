@@ -364,13 +364,12 @@ impl http_body::Body for CompressBody {
 mod tests {
     use std::io::Read;
 
-    use futures_util::stream;
     use http::{HeaderMap, StatusCode, header};
     use http_body_util::BodyExt;
 
     use super::{Compression, Encoding};
     use crate::{
-        Request, Response, Router, body::Body, get, response::IntoResponse, runtime,
+        Request, Response, Router, body::Body, get, response::IntoResponse, runtime, stream,
         test::TestClient,
     };
 

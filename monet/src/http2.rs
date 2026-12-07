@@ -24,10 +24,9 @@ use std::{
 
 use bytes::Bytes;
 
-use futures::stream::StreamExt;
 use futures_concurrency::future::FutureGroup;
 
-use crate::runtime::Protocol;
+use crate::{runtime::Protocol, stream::StreamExt};
 
 type Task<'a> = Pin<Box<dyn Future<Output = ()> + 'a>>;
 

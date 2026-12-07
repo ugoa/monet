@@ -74,7 +74,7 @@ fn connect(port: u16) -> TcpStream {
 fn a_panic_in_a_response_body_is_logged() {
     capture_logs();
     async fn panicking_body(_req: Request) -> Body {
-        let stream = futures_util::stream::poll_fn(
+        let stream = monet::stream::poll_fn(
             |_| -> std::task::Poll<Option<Result<&'static str, std::io::Error>>> {
                 panic!("the body broke")
             },
