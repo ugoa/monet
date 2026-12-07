@@ -22,7 +22,11 @@ curl -i 127.0.0.1:9527/json
 curl -i 127.0.0.1:9527/form
 curl -i 127.0.0.1:9527/bytes
 curl -i 127.0.0.1:9527/headers
+curl -i 127.0.0.1:9527/header-array
 curl -i 127.0.0.1:9527/headers-and-body
+curl -i 127.0.0.1:9527/repeated-headers
+curl -i 127.0.0.1:9527/dynamic-header/notes
+curl -i 127.0.0.1:9527/dynamic-header/a%0Ab   # 500, since the name has a line break
 curl -i 127.0.0.1:9527/created
 curl -i 127.0.0.1:9527/accepted
 curl -i 127.0.0.1:9527/cookies/set

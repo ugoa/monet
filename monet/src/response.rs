@@ -73,11 +73,7 @@ impl<R: IntoResponse> IntoResponse for (StatusCode, R) {
     }
 }
 
-/// Headers that a handler adds to its response, in a tuple: `(headers, body)` or
-/// `(status, headers, body)`. They replace the body's headers of the same name, such as its
-/// `Content-Type`; a name that appears more than once, such as `Set-Cookie`, keeps every value.
 pub trait IntoHeaders {
-    /// The headers, or why one of them isn't a valid header.
     fn into_headers(self) -> Result<HeaderMap, String>;
 }
 
@@ -87,8 +83,6 @@ impl IntoHeaders for HeaderMap {
     }
 }
 
-/// Pairs of a name and a value, such as `[(header::CACHE_CONTROL, "no-store")]`. A name or a
-/// value that isn't valid makes the response a `500`.
 impl<K, V, const N: usize> IntoHeaders for [(K, V); N]
 where
     K: TryInto<HeaderName>,
@@ -111,8 +105,6 @@ where
     }
 }
 
-/// Headers alone are a response with an empty body, so a status can go in front of them:
-/// `(StatusCode::CREATED, [(header::LOCATION, "/items/7")])`.
 impl<K, V, const N: usize> IntoResponse for [(K, V); N]
 where
     K: TryInto<HeaderName>,
@@ -125,7 +117,6 @@ where
     }
 }
 
-/// Adds `headers` to `resp`, replacing its values for the same names.
 pub(crate) fn with_headers(mut resp: Response, headers: impl IntoHeaders) -> Response {
     match headers.into_headers() {
         Ok(headers) => {
@@ -232,9 +223,6 @@ impl IntoResponse for HeaderMap {
     }
 }
 
-/// The error of a handler that can fail in several ways: anything that implements
-/// [`IntoResponse`] converts into it with `?`, so one handler can mix monet's errors, a
-/// `StatusCode` and the app's own errors.
 #[derive(Debug)]
 pub struct ErrorResponse(Response);
 
@@ -244,7 +232,6 @@ impl<E: IntoResponse> From<E> for ErrorResponse {
     }
 }
 
-/// `Result<T>` for handlers, with [`ErrorResponse`] as the default error.
 pub type Result<T, E = ErrorResponse> = std::result::Result<T, E>;
 
 impl<T: IntoResponse> IntoResponse for std::result::Result<T, ErrorResponse> {
@@ -320,7 +307,6 @@ where
 }
 
 impl IntoResponse for Redirect {
-    /// A location that isn't a valid header value makes the response a `500`.
     fn into_response(self) -> Response {
         (self.status, [(LOCATION, self.location)]).into_response()
     }

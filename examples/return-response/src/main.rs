@@ -1,11 +1,12 @@
 use bytes::Bytes;
 use http::{HeaderMap, HeaderValue, StatusCode, header};
 use monet::{
-    Form, Html, IntoResponse, Json, Redirect, Request, Router,
+    Form, Html, IntoResponse, Json, Path, Redirect, Request, Router,
     cookie::{Cookie, SameSite},
     get,
+    response::Result,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 async fn str(_req: Request) -> &'static str {
@@ -52,6 +53,11 @@ async fn headers(_req: Request) -> HeaderMap {
     headers
 }
 
+/// An array of names and values is shorter than a `HeaderMap`, and is a response by itself too.
+async fn header_array(_req: Request) -> impl IntoResponse {
+    [("x-powered-by", "monet"), ("x-frame-options", "DENY")]
+}
+
 /// Headers in front of any body replace the body's own, here its `Content-Type`.
 async fn headers_and_body(_req: Request) -> impl IntoResponse {
     (
@@ -63,6 +69,33 @@ async fn headers_and_body(_req: Request) -> impl IntoResponse {
     )
 }
 
+/// A name that appears twice is sent twice.
+async fn repeated_headers(_req: Request) -> impl IntoResponse {
+    (
+        [
+            (header::LINK, "</style.css>; rel=preload; as=style"),
+            (header::LINK, "</app.js>; rel=preload; as=script"),
+        ],
+        Html("<!doctype html><h1>Two Link headers</h1>"),
+    )
+}
+
+#[derive(Deserialize)]
+struct File {
+    name: String,
+}
+
+/// A value can be a `String`. One that isn't valid in a header, such as a name with a line break,
+/// makes the response a `500`, whatever the status in front.
+async fn dynamic_header(req: Request) -> Result<impl IntoResponse> {
+    let Path(File { name }) = req.path()?;
+    Ok((
+        StatusCode::CREATED,
+        [("x-saved-as", format!("{name}.txt"))],
+        "saved",
+    ))
+}
+
 /// A status, headers and a body together: the usual answer to a request that created something.
 async fn created(_req: Request) -> impl IntoResponse {
     (
@@ -72,10 +105,13 @@ async fn created(_req: Request) -> impl IntoResponse {
     )
 }
 
-/// A status and headers without a body: the job was accepted, and `Location` says where to check on
-/// it.
+/// A status and headers without a body: the job was accepted, `Location` says where to check on it,
+/// and `Retry-After` how many seconds to wait first.
 async fn accepted(_req: Request) -> impl IntoResponse {
-    (StatusCode::ACCEPTED, [(header::LOCATION, "/jobs/7")])
+    (
+        StatusCode::ACCEPTED,
+        [(header::LOCATION, "/jobs/7"), (header::RETRY_AFTER, "5")],
+    )
 }
 
 /// Cookies go where headers go, and each one becomes its own `Set-Cookie` header. The
@@ -126,7 +162,10 @@ fn main() {
             .at("/form", get(form))
             .at("/bytes", get(bytes))
             .at("/headers", get(headers))
+            .at("/header-array", get(header_array))
             .at("/headers-and-body", get(headers_and_body))
+            .at("/repeated-headers", get(repeated_headers))
+            .at("/dynamic-header/{name}", get(dynamic_header))
             .at("/created", get(created))
             .at("/accepted", get(accepted))
             .at("/cookies/set", get(set_cookies))
