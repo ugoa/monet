@@ -27,7 +27,7 @@ type RouteId = usize;
 pub struct Router {
     matcher: matchit::Router<RouteId>,
     id_to_path: HashMap<RouteId, Rc<str>>,
-    routes: Vec<Slot>,
+    routes: Vec<Endpoint>,
     fallback: Chain,
     // Set when `serve_dir("/", ..)` registered the `/` route, so that `nest` can map it to both
     // `prefix` and `prefix/`.
@@ -35,7 +35,7 @@ pub struct Router {
 }
 
 #[derive(Debug, Clone)]
-enum Slot {
+enum Endpoint {
     Route(Route),
     NestFallback(Chain),
 }
@@ -145,10 +145,10 @@ impl Router {
 
         let route_id: RouteId = *matched.value;
         let matched_path = &self.id_to_path[&route_id];
-        let slot = self.routes.get(route_id).expect(NEVER_FAIL);
+        let endpoint = self.routes.get(route_id).expect(NEVER_FAIL);
 
         // TODO: check serve_dir later
-        if !matches!(slot, Slot::NestFallback(_))
+        if !matches!(endpoint, Endpoint::NestFallback(_))
             && !matched_path.contains(NEST_TAIL_PARAM_WILDCARD)
         {
             req.insert_ext(MatchedPath(Rc::clone(matched_path)));
@@ -158,8 +158,8 @@ impl Router {
 
         let method = req.method();
 
-        let chain = match slot {
-            Slot::Route(route) => match route.map.get(method) {
+        let chain = match endpoint {
+            Endpoint::Route(route) => match route.map.get(method) {
                 Some(chain) => chain,
                 None => {
                     if method == Method::HEAD
@@ -171,16 +171,16 @@ impl Router {
                     }
                 }
             },
-            Slot::NestFallback(chain) => chain,
+            Endpoint::NestFallback(chain) => chain,
         };
         Box::pin(Next::new(chain, states).run(req))
     }
 
     pub fn at(self, path: &str, route: Route) -> Self {
-        self.insert(path, Slot::Route(route))
+        self.insert(path, Endpoint::Route(route))
     }
 
-    fn insert(mut self, path: &str, other: Slot) -> Self {
+    fn insert(mut self, path: &str, other: Endpoint) -> Self {
         if let Some(route_id) = self.route_id(path) {
             self.routes
                 .get_mut(route_id)
@@ -207,10 +207,10 @@ impl Router {
                     match (&self.routes[existing_route_id], &other) {
                         // (/{id}, /{*fallback_wildcard} )
                         //      -> do nothing, fallback shouldn't replace real route
-                        (_, Slot::NestFallback(_)) => (),
+                        (_, Endpoint::NestFallback(_)) => (),
                         // (/{*fallback_wildcard}, /{id})
                         //      -> real route replace fallback
-                        (Slot::NestFallback(_), _) => {
+                        (Endpoint::NestFallback(_), _) => {
                             self.matcher.remove(existing_path);
                             self.matcher
                                 .insert(path, existing_route_id)
@@ -242,10 +242,10 @@ impl Router {
         }
         self.serve_dir_at_root |= other.serve_dir_at_root;
 
-        for (id, slot) in other.routes.into_iter().enumerate() {
+        for (id, endpoint) in other.routes.into_iter().enumerate() {
             let path = other.id_to_path.get(&id).expect(NEVER_FAIL);
 
-            self = self.insert(path, slot);
+            self = self.insert(path, endpoint);
         }
         self
     }
@@ -273,24 +273,24 @@ impl Router {
                 format!("{base}{FALLBACK_PARAM_WILDCARD}"),
             ];
             for path in paths {
-                self = self.insert(&path, Slot::NestFallback(other.fallback.clone()));
+                self = self.insert(&path, Endpoint::NestFallback(other.fallback.clone()));
             }
         }
 
-        for (id, slot) in other.routes.into_iter().enumerate() {
+        for (id, endpoint) in other.routes.into_iter().enumerate() {
             let inner_path = other.id_to_path.get(&id).expect(NEVER_FAIL);
 
             // A directory mounted at the inner root must answer at both `/app` and `/app/`:
             // ServeDir redirects the first to the second and serves the index at the second.
             if other.serve_dir_at_root && &**inner_path == "/" {
                 let prefix = prefix.trim_end_matches('/');
-                self = self.insert(&format!("{prefix}/"), slot.clone());
-                self = self.insert(prefix, slot);
+                self = self.insert(&format!("{prefix}/"), endpoint.clone());
+                self = self.insert(prefix, endpoint);
                 continue;
             }
 
             let new_path = concat_path(prefix, inner_path);
-            self = self.insert(&new_path, slot);
+            self = self.insert(&new_path, endpoint);
         }
 
         self
@@ -324,15 +324,15 @@ impl Router {
     pub fn wrap<M>(mut self, mw: impl IntoMiddleware<M>) -> Self {
         let mw: Rc<dyn Middleware> = Rc::new(mw.into_middleware());
 
-        self.routes.iter_mut().for_each(|slot| match slot {
-            Slot::Route(route) => {
+        self.routes.iter_mut().for_each(|endpoint| match endpoint {
+            Endpoint::Route(route) => {
                 route
                     .map
                     .values_mut()
                     .chain([&mut route.any])
                     .for_each(|chain| chain.push(Rc::clone(&mw)));
             }
-            Slot::NestFallback(chain) => chain.push(Rc::clone(&mw)),
+            Endpoint::NestFallback(chain) => chain.push(Rc::clone(&mw)),
         });
         self.fallback.push(mw);
 
@@ -514,13 +514,13 @@ impl Route {
     }
 }
 
-impl Slot {
-    fn merge(&mut self, other: Slot) {
+impl Endpoint {
+    fn merge(&mut self, other: Endpoint) {
         match (self, other) {
-            (Slot::Route(this), Slot::Route(other)) => this.merge(other),
-            (Slot::Route(_), Slot::NestFallback(_)) => (),
-            (this @ Slot::NestFallback(_), route @ Slot::Route(_)) => *this = route,
-            (Slot::NestFallback(_), Slot::NestFallback(_)) => {
+            (Endpoint::Route(this), Endpoint::Route(other)) => this.merge(other),
+            (Endpoint::Route(_), Endpoint::NestFallback(_)) => (),
+            (this @ Endpoint::NestFallback(_), route @ Endpoint::Route(_)) => *this = route,
+            (Endpoint::NestFallback(_), Endpoint::NestFallback(_)) => {
                 panic!("Cannot merge two Routers that both have fallbacks")
             }
         }
