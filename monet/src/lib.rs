@@ -4,16 +4,10 @@ mod macros;
 mod acceptor;
 pub mod body;
 pub mod common;
-#[cfg(feature = "cookie")]
-mod cookies;
 pub mod error;
 pub mod handler;
-#[cfg(feature = "http2")]
-mod http2;
 mod job;
 pub mod middleware;
-#[cfg(feature = "multipart")]
-pub mod multipart;
 pub mod request;
 pub mod response;
 pub mod router;
@@ -24,29 +18,33 @@ mod shutdown;
 pub mod sse;
 pub mod state;
 pub mod test;
-#[cfg(feature = "view")]
-pub mod view;
-#[cfg(feature = "ws")]
-pub mod websocket;
 mod worker;
 
-#[cfg(feature = "compio-rt")]
-pub use ::compio as rt;
-/// The `cookie` crate, for building the cookies that a response sets, such as
-/// `Cookie::build(("session", id)).http_only(true)`. A handler reads the request's cookies with
-/// [`Request::cookie`] and [`Request::cookies`].
 #[cfg(feature = "cookie")]
-pub use ::cookie;
-pub use ::futures_concurrency as fc;
-/// Streams and their combinators, re-exported from `futures-util`: the `Stream` and `StreamExt`
-/// traits, and ways to make a stream, such as `iter` and `unfold`. [`Sse`](crate::sse::Sse) and
-/// [`Body::from_stream`](crate::body::Body::from_stream) take streams, and a WebSocket is one.
-pub use ::futures_util::stream;
-/// The `rustls` that [`Server::bind_tls`] takes a configuration of.
-#[cfg(feature = "tls")]
-pub use ::rustls;
+mod cookies;
+
+#[cfg(feature = "http2")]
+mod http2;
+
+#[cfg(feature = "view")]
+pub mod view;
+
+#[cfg(feature = "multipart")]
+pub mod multipart;
+
+#[cfg(feature = "ws")]
+pub mod websocket;
+
 #[cfg(all(feature = "tokio-rt", not(feature = "compio-rt")))]
 pub use ::tokio as rt;
+#[cfg(feature = "compio-rt")]
+pub use ::compio as rt;
+#[cfg(feature = "cookie")]
+pub use ::cookie;
+#[cfg(feature = "tls")]
+pub use ::rustls;
+pub use ::futures_concurrency as fc;
+pub use ::futures_util::stream;
 
 #[cfg(feature = "compression")]
 pub use crate::middleware::compression::Compression;
