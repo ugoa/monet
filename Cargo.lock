@@ -592,6 +592,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "cookies"
+version = "0.0.0"
+dependencies = [
+ "getrandom 0.4.3",
+ "http",
+ "monet",
+ "serde",
+]
+
+[[package]]
 name = "core_affinity"
 version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"

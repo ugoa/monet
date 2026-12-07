@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en" style="color-scheme: {{ theme }}">
+  <head>
+    <meta charset="utf-8">
+    <title>Cookies</title>
+  </head>
+  <body>
+    <h1>Cookies</h1>
+    {% if user %}
+    <p>Hello, {{ user }}!</p>
+    <form method="post" action="/logout"><button>Log out</button></form>
+    {% else %}
+    <form method="post" action="/login">
+      <input name="user" placeholder="Name" aria-label="Name" required>
+      <button>Log in</button>
+    </form>
+    {% endif %}
+    <form method="post" action="/theme">
+      <button name="theme" value="light">Light</button>
+      <button name="theme" value="dark">Dark</button>
+    </form>
+  </body>
+</html>
