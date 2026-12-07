@@ -27,7 +27,7 @@ hyper-util = { version = "0.1.21", features = ["tokio"], optional = true }
 http-body = "1.1.0"
 http = "1.5.0"
 socket2 = "0.6.5"
-polling = "3.11.0"
+mio = { version = "1.2.4", default-features = false, features = ["os-poll", "net"] }
 ctrlc = { version = "3.5.3", features = ["termination"] }
 bytes = "1.12.2"
 matchit = "0.9.2"

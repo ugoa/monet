@@ -13,7 +13,6 @@ use futures::{
     channel::oneshot,
     future::{Map, Shared},
 };
-use polling::Poller;
 use tracing::{info, warn};
 
 pub struct Shutdown {
@@ -65,7 +64,7 @@ pub(crate) struct Control {
     pub(crate) ready: Signal,
     pub(crate) draining: Signal,
     pub(crate) forced: Signal,
-    pub(crate) poller: OnceLock<Poller>,
+    pub(crate) waker: OnceLock<mio::Waker>,
 }
 
 impl Control {
@@ -74,13 +73,13 @@ impl Control {
             ready: Signal::new(),
             draining: Signal::new(),
             forced: Signal::new(),
-            poller: OnceLock::new(),
+            waker: OnceLock::new(),
         })
     }
 
     fn wake_acceptor(&self) {
-        if let Some(poller) = self.poller.get() {
-            let _ = poller.notify();
+        if let Some(waker) = self.waker.get() {
+            let _ = waker.wake();
         }
     }
 }
