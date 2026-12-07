@@ -1829,7 +1829,7 @@ checksum = "21909324aa58f5c284d91cac514c6d081210901dc372d7c8ea6a9d7e0406097a"
 
 [[package]]
 name = "monet"
-version = "0.3.3"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "async-tungstenite 0.35.0",

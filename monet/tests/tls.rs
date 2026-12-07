@@ -27,7 +27,7 @@ static CERT: LazyLock<(CertificateDer<'static>, Vec<u8>)> = LazyLock::new(|| {
     let certified = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
     (
         certified.cert.der().clone(),
-        certified.key_pair.serialize_der(),
+        certified.signing_key.serialize_der(),
     )
 });
 
