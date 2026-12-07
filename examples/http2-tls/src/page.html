@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>HTTP/2</title>
+  </head>
+  <body>
+    <h1>24 requests at once, 200 ms each</h1>
+    <button>Run again</button>
+    <p id="result" role="status"></p>
+    <p>
+      Compare <a href="https://localhost:9443">HTTPS</a>, where browsers use HTTP/2, with
+      <a href="http://localhost:9527">plain HTTP</a>, where they use HTTP/1.1.
+    </p>
+    <script>
+      const result = document.querySelector("#result");
+
+      async function run() {
+        result.textContent = "Running…";
+        const start = performance.now();
+        const requests = Array.from({ length: 24 }, async (_, n) => {
+          const response = await fetch(`/slow/${n}`, { cache: "no-store" });
+          return response.text();
+        });
+        const replies = await Promise.all(requests);
+        const ms = Math.round(performance.now() - start);
+        const version = replies[0].split(" ")[0];
+        const connections = new Set(replies).size;
+        result.textContent = `${version}: ${connections} connection(s), ${ms} ms`;
+      }
+
+      document.querySelector("button").onclick = run;
+      run();
+    </script>
+  </body>
+</html>
