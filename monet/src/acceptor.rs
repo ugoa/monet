@@ -13,11 +13,7 @@ use std::{
 };
 
 use futures::channel::mpsc as futures_mpsc;
-use mio::{
-    Events, Interest, Poll, Token, Waker,
-    event::Source,
-    net::TcpListener,
-};
+use mio::{Events, Interest, Poll, Token, Waker, event::Source, net::TcpListener};
 #[cfg(unix)]
 use mio::net::UnixListener;
 use socket2::{Domain, Protocol, SockRef, Socket, Type};
@@ -249,30 +245,29 @@ impl Acceptor {
                 let Some(listener) = listeners.get(key) else {
                     continue;
                 };
-                match self.accept_ready(listener) {
-                    Accepted::Empty => (),
-                    Accepted::Failed => failed.push(key),
-                    Accepted::NoWorkers => return Ok(()),
-                }
-            }
-        }
-    }
 
-    /// Accepts until the listener's queue is empty.
-    fn accept_ready(&mut self, listener: &Listener) -> Accepted {
-        loop {
-            match listener.accept() {
-                Ok(stream) => {
-                    if !self.dispatch(stream) {
-                        return Accepted::NoWorkers;
+                loop {
+                    match listener.accept() {
+                        Ok(stream) => {
+                            if !self.dispatch(stream) {
+                                return Ok(());
+                            }
+                        }
+                        Err(e)
+                            if matches!(
+                                e.kind(),
+                                io::ErrorKind::ConnectionAborted
+                                    | io::ErrorKind::ConnectionReset
+                                    | io::ErrorKind::Interrupted
+                            ) => {}
+                        Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                        Err(e) => {
+                            error!("accept error: {e}");
+                            thread::sleep(Duration::from_millis(500));
+                            failed.push(key);
+                            break;
+                        }
                     }
-                }
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Accepted::Empty,
-                Err(e) if is_transient(&e) => (),
-                Err(e) => {
-                    error!("accept error: {e}");
-                    thread::sleep(Duration::from_millis(500));
-                    return Accepted::Failed;
                 }
             }
         }
@@ -298,21 +293,6 @@ impl Acceptor {
     }
 }
 
-enum Accepted {
-    Empty,
-    Failed,
-    NoWorkers,
-}
-
-fn is_transient(e: &io::Error) -> bool {
-    matches!(
-        e.kind(),
-        io::ErrorKind::ConnectionAborted
-            | io::ErrorKind::ConnectionReset
-            | io::ErrorKind::Interrupted
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
@@ -323,55 +303,43 @@ mod tests {
         pub(super) static FAIL_NEXT_ACCEPT: Cell<bool> = const { Cell::new(false) };
     }
 
+    /// Runs the accept loop on `listener` until a stream reaches the worker, or 5 seconds pass.
+    fn accept_one(listener: Listener) -> Option<Stream> {
+        let control = Control::new();
+        let (mut acceptor, mut inboxes) = channels(1);
+        let mut inbox = inboxes.remove(0);
+        let stopper = thread::spawn({
+            let control = Arc::clone(&control);
+            move || {
+                let stream = (0..500).find_map(|_| {
+                    thread::sleep(Duration::from_millis(10));
+                    inbox.try_recv().ok()
+                });
+                ShutdownHandle(control).start();
+                stream
+            }
+        });
+        acceptor.accept(&mut [listener], &control).unwrap();
+        stopper.join().unwrap()
+    }
+
     #[test]
     fn a_listener_whose_accept_failed_is_retried_without_a_new_event() {
         let listener = bind("127.0.0.1:0".parse().unwrap()).unwrap();
         let _client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-        let mut listeners = vec![Listener::Tcp(listener)];
-        let control = Control::new();
-        let (mut acceptor, mut inboxes) = channels(1);
-        let mut inbox = inboxes.remove(0);
-
-        // Stops the loop once the connection arrives, or after 5 seconds if it never does.
-        let stopper = thread::spawn({
-            let control = Arc::clone(&control);
-            move || {
-                let accepted = (0..500).any(|_| {
-                    thread::sleep(Duration::from_millis(10));
-                    inbox.try_recv().is_ok()
-                });
-                ShutdownHandle(control).start();
-                accepted
-            }
-        });
 
         // The failed accept uses up the only readiness event, so only the retry can accept.
         FAIL_NEXT_ACCEPT.set(true);
-        acceptor.accept(&mut listeners, &control).unwrap();
-        assert!(stopper.join().unwrap());
+        assert!(accept_one(Listener::Tcp(listener)).is_some());
     }
 
     #[test]
     fn accepted_connections_have_tcp_nodelay_set() {
         let listener = bind("127.0.0.1:0".parse().unwrap()).unwrap();
         let _client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-        let listener = Listener::Tcp(listener);
 
-        let (mut acceptor, mut inboxes) = channels(1);
-        // `connect` can return before the connection reaches the accept queue.
-        let start = std::time::Instant::now();
-        let stream = loop {
-            assert!(matches!(acceptor.accept_ready(&listener), Accepted::Empty));
-            if let Ok(stream) = inboxes[0].try_recv() {
-                break stream;
-            }
-            assert!(start.elapsed() < Duration::from_secs(5), "no connection accepted");
-            thread::sleep(Duration::from_millis(1));
-        };
-
-        #[allow(irrefutable_let_patterns)]
-        let Stream::Tcp(stream) = stream else {
-            panic!("not a TCP connection");
+        let Some(Stream::Tcp(stream)) = accept_one(Listener::Tcp(listener)) else {
+            panic!("no TCP connection");
         };
         assert!(stream.nodelay().unwrap());
     }
@@ -380,7 +348,7 @@ mod tests {
     mod unix {
         use std::{fs, path::PathBuf};
 
-        use super::super::*;
+        use super::{super::*, accept_one};
 
         /// A path for a socket in the temporary directory, free of any old file.
         fn socket_path(name: &str) -> PathBuf {
@@ -396,9 +364,7 @@ mod tests {
             let listener = Listener::Unix(bind_unix(&path), path.clone());
             let _client = UnixStream::connect(&path).unwrap();
 
-            let (mut acceptor, mut inboxes) = channels(1);
-            assert!(matches!(acceptor.accept_ready(&listener), Accepted::Empty));
-            let stream = inboxes[0].try_recv().unwrap();
+            let stream = accept_one(listener).unwrap();
             assert!(matches!(stream, Stream::Unix(_)));
             assert_eq!(stream.peer_addr(), None);
             fs::remove_file(path).unwrap();
