@@ -43,7 +43,7 @@ use std::{
 };
 
 use futures_concurrency::future::FutureGroup;
-use http::{HeaderName, HeaderValue, Method, StatusCode};
+use http::{HeaderName, HeaderValue, Method};
 use http_body_util::BodyExt;
 
 use crate::{
@@ -175,14 +175,6 @@ pub struct TestRequest<'a> {
     client: &'a TestClient,
     builder: http::request::Builder,
     body: Body,
-}
-
-#[cfg(test)]
-pub(crate) fn send(req: TestRequest<'_>) -> (StatusCode, String) {
-    crate::runtime::block_on(async {
-        let resp = req.await;
-        (resp.status(), text(resp).await)
-    })
 }
 
 impl TestRequest<'_> {

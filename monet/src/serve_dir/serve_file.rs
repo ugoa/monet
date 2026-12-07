@@ -67,7 +67,7 @@ mod tests {
         body::Body,
         serve_dir::{
             ServeFile,
-            tests::{Oneshot, async_test},
+            tests::{Oneshot, TempFile, alphabet, async_test},
         },
     };
 
@@ -76,40 +76,37 @@ mod tests {
 
     /// Directory containing test fixture files.
     const TEST_FILES_DIR: &str = "./test-files";
-    /// Path to the repository README, used as a large test fixture.
-    const README_PATH: &str = "../README.md";
 
     #[async_test]
     async fn basic() {
-        let svc = ServeFile::new(README_PATH);
+        let file = TempFile::new("basic.md", &alphabet(2048));
+        let svc = ServeFile::new(&file.path);
 
         let res = svc.oneshot(Request::new(Body::empty())).await.unwrap();
 
         assert_eq!(res.headers()["content-type"], "text/markdown");
 
         let body = res.into_body().collect().await.unwrap().to_bytes();
-        let body = String::from_utf8(body.to_vec()).unwrap();
-
-        assert!(body.starts_with("# monet"));
+        assert_eq!(body.as_ref(), alphabet(2048));
     }
 
     #[async_test]
     async fn basic_with_mime() {
-        let svc = ServeFile::new_with_mime(README_PATH, &Mime::from_str("image/jpg").unwrap());
+        let file = TempFile::new("basic-with-mime.md", &alphabet(2048));
+        let svc = ServeFile::new_with_mime(&file.path, &Mime::from_str("image/jpg").unwrap());
 
         let res = svc.oneshot(Request::new(Body::empty())).await.unwrap();
 
         assert_eq!(res.headers()["content-type"], "image/jpg");
 
         let body = res.into_body().collect().await.unwrap().to_bytes();
-        let body = String::from_utf8(body.to_vec()).unwrap();
-
-        assert!(body.starts_with("# monet"));
+        assert_eq!(body.as_ref(), alphabet(2048));
     }
 
     #[async_test]
     async fn multipart_range_can_be_ignored() {
-        let svc = ServeFile::new(README_PATH).ignore_multi_range_requests(true);
+        let file = TempFile::new("multipart-range-ignored.md", &alphabet(2048));
+        let svc = ServeFile::new(&file.path).ignore_multi_range_requests(true);
         let request = Request::builder()
             .header(header::RANGE, "bytes=0-0,2-2")
             .body(Body::empty())
@@ -120,7 +117,7 @@ mod tests {
         assert!(res.headers().get(header::CONTENT_RANGE).is_none());
 
         let body = res.into_body().collect().await.unwrap().to_bytes();
-        assert_eq!(body.as_ref(), std::fs::read(README_PATH).unwrap());
+        assert_eq!(body.as_ref(), alphabet(2048));
     }
 
     #[async_test]
@@ -428,7 +425,9 @@ mod tests {
 
     #[async_test]
     async fn last_modified() {
-        let svc = ServeFile::new(README_PATH);
+        let contents = alphabet(2048);
+        let file = TempFile::new("last-modified.md", &contents);
+        let svc = ServeFile::new(&file.path);
 
         let req = Request::builder().body(Body::empty()).unwrap();
         let res = svc.oneshot(req).await.unwrap();
@@ -442,7 +441,7 @@ mod tests {
 
         // -- If-Modified-Since
 
-        let svc = ServeFile::new(README_PATH);
+        let svc = ServeFile::new(&file.path);
         let req = Request::builder()
             .header(header::IF_MODIFIED_SINCE, last_modified)
             .body(Body::empty())
@@ -452,7 +451,7 @@ mod tests {
         assert_eq!(res.status(), StatusCode::NOT_MODIFIED);
         assert!(res.into_body().frame().await.is_none());
 
-        let svc = ServeFile::new(README_PATH);
+        let svc = ServeFile::new(&file.path);
         let req = Request::builder()
             .header(header::IF_MODIFIED_SINCE, "Fri, 09 Aug 1996 14:21:40 GMT")
             .body(Body::empty())
@@ -460,13 +459,12 @@ mod tests {
 
         let res = svc.oneshot(req).await.unwrap();
         assert_eq!(res.status(), StatusCode::OK);
-        let readme_bytes = include_bytes!("../../../README.md");
         let body = res.into_body().collect().await.unwrap().to_bytes();
-        assert_eq!(body.as_ref(), readme_bytes);
+        assert_eq!(body.as_ref(), contents);
 
         // -- If-Unmodified-Since
 
-        let svc = ServeFile::new(README_PATH);
+        let svc = ServeFile::new(&file.path);
         let req = Request::builder()
             .header(header::IF_UNMODIFIED_SINCE, last_modified)
             .body(Body::empty())
@@ -475,9 +473,9 @@ mod tests {
         let res = svc.oneshot(req).await.unwrap();
         assert_eq!(res.status(), StatusCode::OK);
         let body = res.into_body().collect().await.unwrap().to_bytes();
-        assert_eq!(body.as_ref(), readme_bytes);
+        assert_eq!(body.as_ref(), contents);
 
-        let svc = ServeFile::new(README_PATH);
+        let svc = ServeFile::new(&file.path);
         let req = Request::builder()
             .header(header::IF_UNMODIFIED_SINCE, "Fri, 09 Aug 1996 14:21:40 GMT")
             .body(Body::empty())

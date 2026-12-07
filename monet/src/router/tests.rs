@@ -1,3 +1,14 @@
+use http::StatusCode;
+
+use crate::test::{TestRequest, text};
+
+fn send(req: TestRequest<'_>) -> (StatusCode, String) {
+    crate::runtime::block_on(async {
+        let resp = req.await;
+        (resp.status(), text(resp).await)
+    })
+}
+
 mod basic {
     use http::{HeaderValue, StatusCode};
 
@@ -437,8 +448,10 @@ mod path_errors {
         common::Path,
         get,
         router::{any, url::MatchedPath},
-        test::{TestClient, send},
+        test::TestClient,
     };
+
+    use super::send;
 
     #[derive(Deserialize)]
     struct User {
@@ -547,8 +560,10 @@ mod fallbacks {
     use crate::{
         Request, Router, get,
         router::{any, post},
-        test::{TestClient, TestRequest, send},
+        test::{TestClient, TestRequest},
     };
+
+    use super::send;
 
     async fn page(_req: Request) -> &'static str {
         "page"

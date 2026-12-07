@@ -1,4 +1,4 @@
-use std::{convert::Infallible, fs, io::Read};
+use std::{convert::Infallible, fs, io::Read, num::NonZeroUsize};
 
 use brotli::BrotliDecompress;
 use bytes::Bytes;
@@ -582,17 +582,19 @@ async fn monet_a_suffix_range_on_an_empty_file_is_ignored() {
     assert!(to_bytes(res.into_body()).await.unwrap().is_empty());
 }
 
-struct TempFile {
-    dir: std::path::PathBuf,
+pub(super) struct TempFile {
+    pub(super) dir: std::path::PathBuf,
+    pub(super) path: std::path::PathBuf,
 }
 
 impl TempFile {
-    fn new(name: &str, contents: &[u8]) -> Self {
+    pub(super) fn new(name: &str, contents: &[u8]) -> Self {
         let dir =
             std::env::temp_dir().join(format!("monet-serve-dir-{}-{name}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join(name), contents).unwrap();
-        Self { dir }
+        let path = dir.join(name);
+        fs::write(&path, contents).unwrap();
+        Self { dir, path }
     }
 }
 
@@ -603,7 +605,7 @@ impl Drop for TempFile {
 }
 
 /// `a` to `z` repeated, so that bytes taken from the wrong offset don't match.
-fn alphabet(len: u32) -> Vec<u8> {
+pub(super) fn alphabet(len: u32) -> Vec<u8> {
     (0..len).map(|i| b'a' + (i % 26) as u8).collect()
 }
 
@@ -660,7 +662,7 @@ async fn data_frames(mut body: Body) -> Vec<Bytes> {
 async fn a_file_is_streamed_one_chunk_at_a_time() {
     let contents = alphabet(4096);
     let file = TempFile::new("streamed.md", &contents);
-    let svc = ServeDir::new(&file.dir).with_buf_chunk_size(1024);
+    let svc = ServeDir::new(&file.dir).with_buf_chunk_size(NonZeroUsize::new(1024).unwrap());
 
     let req = Request::builder()
         .uri("/streamed.md")
@@ -679,7 +681,7 @@ async fn a_file_is_streamed_one_chunk_at_a_time() {
 async fn a_range_is_streamed_one_chunk_at_a_time_and_stops_at_its_end() {
     let contents = alphabet(2048);
     let file = TempFile::new("streamed-range.md", &contents);
-    let svc = ServeDir::new(&file.dir).with_buf_chunk_size(100);
+    let svc = ServeDir::new(&file.dir).with_buf_chunk_size(NonZeroUsize::new(100).unwrap());
 
     let req = Request::builder()
         .uri("/streamed-range.md")
