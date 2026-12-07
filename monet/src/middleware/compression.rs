@@ -407,19 +407,6 @@ mod tests {
             .into_response()
     }
 
-    fn router() -> Router {
-        Router::new()
-            .at("/long", get(long_text))
-            .at("/short", get(short_text))
-            .at("/png", get(png))
-            .at("/tagged", get(tagged))
-            .at("/no-transform", get(no_transform))
-            .at("/streamed", get(streamed))
-            .at("/varied", get(varied))
-            .at("/not-modified", get(not_modified))
-            .wrap(Compression::new())
-    }
-
     async fn varied(_req: Request) -> Response {
         ([(header::VARY, "Accept-Encoding")], text()).into_response()
     }
@@ -434,7 +421,18 @@ mod tests {
     }
 
     fn send_with(path: &str, request_headers: &[(&str, &str)]) -> Response {
-        let client = TestClient::new(router());
+        let client = TestClient::new(
+            Router::new()
+                .at("/long", get(long_text))
+                .at("/short", get(short_text))
+                .at("/png", get(png))
+                .at("/tagged", get(tagged))
+                .at("/no-transform", get(no_transform))
+                .at("/streamed", get(streamed))
+                .at("/varied", get(varied))
+                .at("/not-modified", get(not_modified))
+                .wrap(Compression::new()),
+        );
         let mut req = client.get(path);
         for (name, value) in request_headers {
             req = req.header(*name, *value);
