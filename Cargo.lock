@@ -1852,7 +1852,6 @@ dependencies = [
  "httpdate",
  "hyper",
  "hyper-util",
- "libc",
  "matchit",
  "mime",
  "mime_guess",
