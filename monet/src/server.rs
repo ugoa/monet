@@ -448,7 +448,7 @@ fn spawn_workers<R, F, B>(
     let _signals = thread::scope(|scope| {
         for (core_id, inbox) in core_ids.into_iter().zip(inboxes) {
             let factory = Arc::clone(factory);
-            let ready = ready_tx.clone();
+            let ready_tx = ready_tx.clone();
 
             scope.spawn(move || {
                 trace!(
@@ -468,7 +468,7 @@ fn spawn_workers<R, F, B>(
                 worker::run(
                     async move { factory().await },
                     inbox,
-                    ready,
+                    ready_tx,
                     shutdown,
                     connections,
                 );

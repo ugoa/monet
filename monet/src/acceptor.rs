@@ -189,12 +189,12 @@ impl Acceptor {
     pub(super) fn run(
         mut self,
         mut listeners: Vec<Listener>,
-        ready: mpsc::Receiver<()>,
+        ready_rx: mpsc::Receiver<()>,
         control: &Arc<Control>,
         signals: bool,
     ) -> Option<SignalGuard> {
         let n = self.workers.len();
-        let started = ready.iter().take(n).count();
+        let started = ready_rx.iter().take(n).count();
         if started < n {
             error!(
                 "{} of {n} workers failed to start; shutting down",
@@ -253,6 +253,7 @@ impl Acceptor {
                                 return Ok(());
                             }
                         }
+                        Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
                         Err(e)
                             if matches!(
                                 e.kind(),
@@ -260,7 +261,6 @@ impl Acceptor {
                                     | io::ErrorKind::ConnectionReset
                                     | io::ErrorKind::Interrupted
                             ) => {}
-                        Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
                         Err(e) => {
                             error!("accept error: {e}");
                             thread::sleep(Duration::from_millis(500));

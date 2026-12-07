@@ -198,7 +198,7 @@ all_states!(impl_task);
 pub fn run<R>(
     init: impl Future<Output = R>,
     mut inbox: acceptor::Inbox,
-    ready: std::sync::mpsc::Sender<()>,
+    ready_tx: std::sync::mpsc::Sender<()>,
     shutdown: &Shutdown,
     config: ConnectionConfig,
 ) where
@@ -226,8 +226,8 @@ pub fn run<R>(
         let mut deadline: Option<Pin<Box<dyn Future<Output = ()>>>> = None;
         let mut forced = pin!(shutdown.control.forced.wait());
 
-        let _ = ready.send(());
-        drop(ready);
+        let _ = ready_tx.send(());
+        drop(ready_tx);
 
         loop {
             let draining = deadline.is_some();
