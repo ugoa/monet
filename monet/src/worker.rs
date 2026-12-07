@@ -373,7 +373,7 @@ async fn serve(
         async move {
             let (method, uri) = (req.method().clone(), req.uri().clone());
             #[cfg(feature = "ws")]
-            let (mut req, slot) = crate::websocket::Slot::attach(req, states);
+            let (mut req, slot) = crate::websocket::SocketSlot::attach(req, states);
             #[cfg(not(feature = "ws"))]
             let mut req = crate::Request::from(req);
             req.parts.peer_addr = peer_addr;

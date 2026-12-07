@@ -155,7 +155,7 @@ impl Request {
         let offered = headers.get(header::SEC_WEBSOCKET_PROTOCOL).cloned();
         let origin = headers.get(header::ORIGIN).cloned();
         let on_upgrade = self.hyper_extensions_mut().remove::<OnUpgrade>();
-        let (Some(on_upgrade), Some(slot)) = (on_upgrade, self.remove_ext::<Slot>()) else {
+        let (Some(on_upgrade), Some(slot)) = (on_upgrade, self.remove_ext::<SocketSlot>()) else {
             return Err(UpgradeError::NotUpgradable);
         };
         Ok(WebSocketUpgrade {
@@ -217,7 +217,7 @@ pub struct WebSocketUpgrade {
     max_message_size: usize,
     keepalive: Option<Duration>,
     on_upgrade: OnUpgrade,
-    slot: Slot,
+    slot: SocketSlot,
 }
 
 impl WebSocketUpgrade {
@@ -559,13 +559,13 @@ type Callback = Box<dyn for<'a> FnOnce(WebSocket, &'a States) -> SocketFut<'a>>;
 /// that the connection can run it: an HTTP/1.1 connection once hyper hands the connection over,
 /// and an HTTP/2 connection beside its other requests, since each socket is a stream of its own.
 #[derive(Clone)]
-pub(crate) struct Slot {
+pub(crate) struct SocketSlot {
     task: Rc<Cell<Option<SocketTask>>>,
     /// The worker's queue, which knows the worker's states.
     queue: Rc<Queue>,
 }
 
-impl Slot {
+impl SocketSlot {
     /// Turns hyper's request into monet's. hyper puts its upgrade handle in the extensions of a
     /// request that asks for an upgrade, and only such a request gets a slot, in monet's own
     /// extensions, because the slot isn't `Send`. The slot comes back too, to take the task from
