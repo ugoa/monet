@@ -7,17 +7,18 @@ use std::{
 };
 
 use bytes::Bytes;
-use http::{HeaderMap, HeaderValue, Method, Uri, Version};
+use http::{HeaderMap, HeaderValue, Method, Uri, Version, header};
 use http_body::Body as _;
 use http_body_util::BodyExt;
 use serde_core::de::DeserializeOwned;
 
 use crate::{
     body::Body,
-    common::{Form, IdHasher, Json, Path, Query, has_content_type},
     error::{BodyError, BoxError, BytesError, FormError, JsonError, PathError, QueryError},
     middleware::body_limit::{BodyLimit, DEFAULT_BODY_LIMIT},
     router::url::UrlParams,
+    state::IdHasher,
+    wrappers::{Form, Json, Path, Query},
 };
 
 pub struct Parts {
@@ -283,6 +284,18 @@ where
             },
         }
     }
+}
+
+fn has_content_type(headers: &HeaderMap, expected: &mime::Mime) -> bool {
+    headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<mime::Mime>().ok())
+        .is_some_and(|mime| {
+            mime.type_() == expected.type_()
+                && (mime.subtype() == expected.subtype()
+                    || mime.suffix() == Some(expected.subtype()))
+        })
 }
 
 type AnyMap = HashMap<TypeId, Box<dyn Any>, BuildHasherDefault<IdHasher>>;

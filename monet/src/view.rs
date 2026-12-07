@@ -7,7 +7,7 @@
 //!
 //! ```no_run
 //! use monet::{Request, Router, Server, States, View, get, render};
-//! use monet::{response::Result, common::Html};
+//! use monet::{Html, response::Result};
 //!
 //! async fn hello(req: Request) -> Result<Html> {
 //!     let name = req.uri().query().unwrap_or("world");
@@ -39,8 +39,7 @@ use minijinja::{
 use serde::Serialize;
 
 use crate::{
-    ResponseFut,
-    common::Html,
+    Html, ResponseFut,
     error::{RenderError, RenderErrorKind},
 };
 
@@ -195,7 +194,7 @@ pub fn render(name: &str, ctx: Context) -> Result<Html, RenderError> {
 /// Each value can be anything that implements `Serialize`:
 ///
 /// ```no_run
-/// use monet::{Request, render, response::Result, common::Html};
+/// use monet::{Html, Request, render, response::Result};
 ///
 /// #[derive(serde::Serialize)]
 /// struct Todo {

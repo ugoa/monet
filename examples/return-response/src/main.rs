@@ -1,8 +1,7 @@
 use bytes::Bytes;
 use http::{HeaderMap, HeaderValue, StatusCode, header};
 use monet::{
-    Form, IntoResponse, Json, Request, Router,
-    common::{Html, Redirect},
+    Form, Html, IntoResponse, Json, Redirect, Request, Router,
     cookie::{Cookie, SameSite},
     get,
 };

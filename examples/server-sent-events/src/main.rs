@@ -4,9 +4,8 @@ use std::{
 };
 
 use monet::{
-    Request, Response, Router,
+    Html, Request, Response, Router,
     body::Body,
-    common::Html,
     get,
     rt::time::sleep,
     sse::{Event, Sse},

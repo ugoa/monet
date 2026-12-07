@@ -443,9 +443,8 @@ mod path_errors {
     use serde::Deserialize;
 
     use crate::{
-        IntoResponse, Next, Request, Response, Router,
+        IntoResponse, Next, Path, Request, Response, Router,
         body::Body,
-        common::Path,
         get,
         router::{any, url::MatchedPath},
         test::TestClient,
@@ -991,7 +990,7 @@ mod rejections {
             tag: Vec<String>,
         }
         async fn tags_from_query(req: Request) -> Result<String> {
-            let crate::common::Query(Tags { tag }) = req.query_params()?;
+            let crate::Query(Tags { tag }) = req.query_params()?;
             Ok(tag.join(","))
         }
         async fn tags_from_form(req: Request) -> Result<String> {

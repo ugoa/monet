@@ -3,7 +3,6 @@ mod macros;
 
 mod acceptor;
 pub mod body;
-pub mod common;
 pub mod error;
 pub mod handler;
 mod job;
@@ -19,6 +18,7 @@ pub mod sse;
 pub mod state;
 pub mod test;
 mod worker;
+mod wrappers;
 
 #[cfg(feature = "cookie")]
 mod cookies;
@@ -51,7 +51,6 @@ pub use crate::middleware::compression::Compression;
 #[cfg(unix)]
 pub use crate::runtime::signal;
 pub use crate::{
-    common::{Form, Json, Path},
     error::{
         BodyError, BoxError, BytesError, FormError, JsonError, PathError, QueryError, Rejection,
         find_rejection,
@@ -67,6 +66,7 @@ pub use crate::{
     shutdown::ShutdownHandle,
     state::States,
     worker::Worker,
+    wrappers::{Form, Html, Json, Path, Query, Redirect},
 };
 #[cfg(feature = "view")]
 pub use crate::{error::RenderError, view::View};

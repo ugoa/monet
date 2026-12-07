@@ -929,9 +929,7 @@ mod unix_socket {
 mod view {
     use std::{fs, thread};
 
-    use monet::{
-        Request, Router, Server, States, View, common::Html, get, render, response::Result,
-    };
+    use monet::{Html, Request, Router, Server, States, View, get, render, response::Result};
 
     use super::accepting::{connect, get_and_close};
 

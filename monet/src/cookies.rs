@@ -1,6 +1,3 @@
-//! Reading the request's cookies, and setting cookies on the response through the header tuples
-//! of [`IntoResponse`](crate::IntoResponse).
-
 use cookie::{Cookie, CookieBuilder};
 use http::{HeaderMap, HeaderValue, header};
 
@@ -10,8 +7,6 @@ use crate::{
 };
 
 impl Request {
-    /// The cookies that the client sent, in its `Cookie` headers. A cookie that can't be parsed is
-    /// skipped.
     pub fn cookies(&self) -> impl Iterator<Item = Cookie<'_>> {
         self.headers()
             .get_all(header::COOKIE)
@@ -21,7 +16,6 @@ impl Request {
             .filter_map(Result::ok)
     }
 
-    /// The cookie named `name`, or the first one if the client sent several with that name.
     pub fn cookie(&self, name: &str) -> Option<Cookie<'_>> {
         self.cookies().find(|cookie| cookie.name() == name)
     }

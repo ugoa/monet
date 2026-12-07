@@ -1,7 +1,3 @@
-use std::hash::Hasher;
-
-use http::{HeaderMap, header};
-
 #[derive(Debug, Clone, Copy, Default, serde::Deserialize)]
 pub struct Form<T>(pub T);
 
@@ -57,18 +53,6 @@ impl<T> std::ops::DerefMut for Query<T> {
 #[derive(Clone, Copy, Debug)]
 #[must_use]
 pub struct Html<T = String>(pub T);
-
-pub(super) fn has_content_type(headers: &HeaderMap, expected: &mime::Mime) -> bool {
-    headers
-        .get(header::CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.parse::<mime::Mime>().ok())
-        .is_some_and(|mime| {
-            mime.type_() == expected.type_()
-                && (mime.subtype() == expected.subtype()
-                    || mime.suffix() == Some(expected.subtype()))
-        })
-}
 
 impl<T> std::ops::Deref for Html<T> {
     type Target = T;
@@ -133,26 +117,5 @@ impl Redirect {
             status,
             location: uri.into(),
         }
-    }
-}
-
-#[derive(Default)]
-pub(crate) struct IdHasher(u64);
-
-impl Hasher for IdHasher {
-    fn write(&mut self, bytes: &[u8]) {
-        for byte in bytes {
-            self.0 = self.0.rotate_left(8) ^ u64::from(*byte);
-        }
-    }
-
-    #[inline]
-    fn write_u64(&mut self, id: u64) {
-        self.0 = id;
-    }
-
-    #[inline]
-    fn finish(&self) -> u64 {
-        self.0
     }
 }
