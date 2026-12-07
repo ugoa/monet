@@ -80,7 +80,7 @@ zstd = "0.14"
 tungstenite = "0.30.0"
 hyper = { version = "1.13.0", features = ["client", "http1", "http2"] }
 hyper-util = { version = "0.1.21", features = ["tokio"] }
-rcgen = "0.13.2"
+rcgen = "0.14.11"
 rustls = { version = "0.23.27", default-features = false, features = ["std", "tls12", "ring"] }
 tokio = { version = "1.54.1", features = ["rt", "net", "time", "macros", "io-util"] }
 tokio-rustls = { version = "0.26.4", default-features = false, features = ["tls12"] }
