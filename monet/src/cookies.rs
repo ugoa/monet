@@ -28,9 +28,6 @@ fn set_cookie(headers: &mut HeaderMap, cookie: &Cookie<'_>) -> Result<(), String
     Ok(())
 }
 
-/// A cookie for the client to store, as a `Set-Cookie` header: `(cookie, body)`. To delete a
-/// cookie, send one with the same name and path, made with
-/// [`CookieBuilder::removal`].
 impl IntoHeaders for Cookie<'_> {
     fn into_headers(self) -> Result<HeaderMap, String> {
         let mut headers = HeaderMap::new();
@@ -45,7 +42,6 @@ impl IntoHeaders for CookieBuilder<'_> {
     }
 }
 
-/// Several cookies, each as its own `Set-Cookie` header.
 impl<const N: usize> IntoHeaders for [Cookie<'_>; N] {
     fn into_headers(self) -> Result<HeaderMap, String> {
         let mut headers = HeaderMap::with_capacity(N);
@@ -56,8 +52,6 @@ impl<const N: usize> IntoHeaders for [Cookie<'_>; N] {
     }
 }
 
-/// Cookies alone are a response with an empty body, so a status can go in front of them:
-/// `(StatusCode::NO_CONTENT, cookie)`.
 impl IntoResponse for Cookie<'_> {
     fn into_response(self) -> Response {
         with_headers(().into_response(), self)
