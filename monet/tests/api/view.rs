@@ -157,6 +157,9 @@ fn the_name_decides_the_content_type_and_the_escaping() {
         ("login.j2", HTML, true),
         ("users.jinja2", HTML, true),
         ("admin.jinja", HTML, true),
+        ("about.html.tera", HTML, true),
+        ("page.unknown", HTML, true),
+        ("user.card.tmpl", HTML, true),
         ("v1.2/plain", HTML, true),
         ("sitemap.xml", "text/xml; charset=utf-8", true),
         ("feed.rss.j2", "application/rss+xml", true),
@@ -164,9 +167,9 @@ fn the_name_decides_the_content_type_and_the_escaping() {
         ("page.xhtml", "application/xhtml+xml", true),
         ("mail.txt", PLAIN, false),
         ("mail2.txt.j2", PLAIN, false),
+        ("mail3.txt.tmpl", PLAIN, false),
         ("users.csv", "text/csv; charset=utf-8", false),
         ("data.json", "application/json", false),
-        ("page.unknown", PLAIN, false),
     ];
     let dir = Views::new(&cases.map(|(name, ..)| (name, "{{ v }}")));
     async fn page(req: Request) -> Page {

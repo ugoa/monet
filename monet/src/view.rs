@@ -82,15 +82,15 @@ impl IntoResponse for Rendered {
 /// `index.html` or `partials/nav.html`; those are the names that `render!`, `{% extends %}` and
 /// `{% include %}` take.
 ///
-/// The name also decides the content type, and whether values are escaped. A `.j2`, `.jinja` or
-/// `.jinja2` at its end doesn't count, so `home.html.j2` is the same as `home.html`:
+/// The name also decides the content type, and whether values are escaped. The last extension with
+/// a known type counts, so `home.html.j2` is the same as `home.html`, and a name without one is
+/// HTML:
 ///
 /// | Name | Content type | Values |
 /// |---|---|---|
-/// | `login.html`, or no extension, such as `login.j2` | `text/html` | escaped |
+/// | `login.html`, `login.j2`, `login` | `text/html` | escaped |
 /// | `sitemap.xml`, `feed.rss`, `logo.svg` | the XML type of the extension | escaped |
 /// | `robots.txt`, `users.csv` | the type of the extension | as they are |
-/// | an unknown extension | `text/plain` | as they are |
 ///
 /// Escaping makes text from users safe to show; the `safe` filter marks a value that is already
 /// HTML. An included template is escaped by its own name, not by that of the page.
@@ -144,19 +144,15 @@ impl View {
     }
 }
 
-/// The content type that a template's name stands for. Escaping depends on it too, so that a
-/// template sent as HTML always escapes its own values.
+/// The type of the last extension in a template's name that has a known one, or else HTML.
+/// Escaping depends on it too, so that a template sent as HTML always escapes its own values.
 fn content_type(name: &str) -> Mime {
-    let name = [".j2", ".jinja", ".jinja2"]
-        .iter()
-        .find_map(|extension| name.strip_suffix(extension))
-        .unwrap_or(name);
-    if Path::new(name).extension().is_none() {
-        return mime::TEXT_HTML;
-    }
-    mime_guess::from_path(name)
-        .first()
-        .unwrap_or(mime::TEXT_PLAIN)
+    let file_name = name.rsplit('/').next().unwrap_or(name);
+    let (_, extensions) = file_name.split_once('.').unwrap_or_default();
+    extensions
+        .rsplit('.')
+        .find_map(|extension| mime_guess::from_ext(extension).first())
+        .unwrap_or(mime::TEXT_HTML)
 }
 
 /// Whether a browser reads this type as HTML or XML, where an unescaped value could add a script.
