@@ -16,7 +16,8 @@ pub mod server;
 mod shutdown;
 pub mod sse;
 pub mod state;
-pub mod test;
+#[doc(hidden)]
+pub mod test_util;
 mod worker;
 mod wrappers;
 

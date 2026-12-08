@@ -380,26 +380,5 @@ mod tests {
             assert!(UnixStream::connect(&path).is_ok());
             fs::remove_file(path).unwrap();
         }
-
-        #[test]
-        fn the_socket_of_a_running_server_is_kept() {
-            let path = socket_path("live");
-            let _running = std::os::unix::net::UnixListener::bind(&path).unwrap();
-
-            let err = bind_unix_socket(&path).unwrap_err();
-            assert_eq!(err.kind(), io::ErrorKind::AddrInUse);
-            assert!(UnixStream::connect(&path).is_ok());
-            fs::remove_file(path).unwrap();
-        }
-
-        #[test]
-        fn a_file_that_is_not_a_socket_is_kept() {
-            let path = socket_path("file");
-            fs::write(&path, "keep me").unwrap();
-
-            assert!(bind_unix_socket(&path).is_err());
-            assert_eq!(fs::read_to_string(&path).unwrap(), "keep me");
-            fs::remove_file(path).unwrap();
-        }
     }
 }

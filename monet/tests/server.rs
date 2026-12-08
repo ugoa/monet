@@ -808,8 +808,10 @@ mod job {
 #[cfg(unix)]
 mod unix_socket {
     use std::{
+        fs,
         io::{Read, Write},
         os::unix::net::{UnixListener, UnixStream},
+        panic::{AssertUnwindSafe, catch_unwind},
         path::{Path, PathBuf},
         sync::mpsc,
         thread,
@@ -921,6 +923,40 @@ mod unix_socket {
         let response = get_root(&path);
         assert!(response.starts_with("HTTP/1.1 200"), "{response}");
         stop(&shutdown, &stopped);
+    }
+    /// The panic of a server that can't listen on `path`. One that can stops at once.
+    fn start_error(path: &Path) -> String {
+        let server = Server::new(|| Router::new().at("/", get(peer)))
+            .bind_unix(path)
+            .workers(1)
+            .disable_signals();
+        server.shutdown_handle().start();
+        let panic = catch_unwind(AssertUnwindSafe(|| server.run())).unwrap_err();
+        panic.downcast_ref::<String>().cloned().unwrap_or_default()
+    }
+
+    #[test]
+    fn the_socket_of_a_running_server_is_kept() {
+        let path = socket_path("live");
+        let _ = fs::remove_file(&path);
+        let _running = UnixListener::bind(&path).unwrap();
+
+        let message = start_error(&path);
+        assert!(message.contains("cannot listen on"), "{message}");
+        assert!(message.contains("Address already in use"), "{message}");
+        assert!(UnixStream::connect(&path).is_ok());
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn a_file_that_is_not_a_socket_is_kept() {
+        let path = socket_path("file");
+        fs::write(&path, "keep me").unwrap();
+
+        let message = start_error(&path);
+        assert!(message.contains("cannot listen on"), "{message}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "keep me");
+        fs::remove_file(path).unwrap();
     }
 }
 

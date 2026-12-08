@@ -11,8 +11,7 @@ use http_body::Body as HttpBody;
 use http_body_util::BodyExt;
 #[cfg(not(feature = "compio-rt"))]
 pub(super) use tokio::test as async_test;
-
-use crate::{
+use monet::{
     Handler, IntoResponse, Response,
     body::Body,
     serve_dir::{ServeDir, ServeFile},
@@ -1079,7 +1078,7 @@ async fn last_modified() {
 
 #[async_test]
 async fn with_fallback_svc() {
-    async fn fallback(req: crate::Request) -> String {
+    async fn fallback(req: monet::Request) -> String {
         format!("from fallback {}", req.uri().path())
     }
 
@@ -1133,7 +1132,7 @@ async fn method_not_allowed() {
 
 #[async_test]
 async fn method_not_allowed_does_not_call_the_fallback() {
-    async fn fallback(_: crate::Request) -> &'static str {
+    async fn fallback(_: monet::Request) -> &'static str {
         "from fallback"
     }
 
@@ -1152,7 +1151,7 @@ async fn method_not_allowed_does_not_call_the_fallback() {
 
 #[async_test]
 async fn with_fallback_svc_and_not_append_index_html_on_directories() {
-    async fn fallback(req: crate::Request) -> String {
+    async fn fallback(req: monet::Request) -> String {
         format!("from fallback {}", req.uri().path())
     }
 
@@ -1172,7 +1171,7 @@ async fn with_fallback_svc_and_not_append_index_html_on_directories() {
 // https://github.com/tower-rs/tower-http/issues/308
 #[async_test]
 async fn calls_fallback_on_invalid_paths() {
-    async fn fallback(_: crate::Request) -> Response {
+    async fn fallback(_: monet::Request) -> Response {
         let mut res = ().into_response();
         res.headers_mut()
             .insert("from-fallback", "1".parse().unwrap());
@@ -1194,7 +1193,7 @@ async fn calls_fallback_on_invalid_paths() {
 // https://github.com/tower-rs/tower-http/issues/573
 #[async_test]
 async fn calls_fallback_on_invalid_filenames() {
-    async fn fallback(_: crate::Request) -> Response {
+    async fn fallback(_: monet::Request) -> Response {
         let mut res = ().into_response();
         res.headers_mut()
             .insert("from-fallback", "1".parse().unwrap());
@@ -1215,7 +1214,7 @@ async fn calls_fallback_on_invalid_filenames() {
 
 #[async_test]
 async fn calls_fallback_on_null() {
-    async fn fallback(_: crate::Request) -> Response {
+    async fn fallback(_: monet::Request) -> Response {
         let mut res = ().into_response();
         res.headers_mut()
             .insert("from-fallback", "1".parse().unwrap());
@@ -1253,7 +1252,7 @@ async fn not_found_when_file_requested_with_trailing_slash() {
 
 #[async_test]
 async fn file_requested_with_trailing_slash_with_fallback() {
-    async fn fallback(req: crate::Request) -> String {
+    async fn fallback(req: monet::Request) -> String {
         format!("from fallback {}", req.uri().path())
     }
 
@@ -1887,13 +1886,13 @@ async fn if_modified_since_304_includes_etag() {
 
 mod mounted {
     use http::{HeaderMap, StatusCode, header};
-
-    use super::{TEST_FILES_DIR, async_test, body_into_text};
-    use crate::{
+    use monet::{
         Response, Router, States, get,
         serve_dir::{ServeDir, ServeFile},
-        test::TestClient,
+        test_util::TestClient,
     };
+
+    use super::{TEST_FILES_DIR, async_test, body_into_text};
 
     const INDEX: &str = "<b>HTML!</b>\n";
 
@@ -2008,7 +2007,7 @@ mod mounted {
 
     #[async_test]
     async fn a_plain_root_route_in_a_nested_router_keeps_one_url() {
-        let admin = Router::new().at("/", get(async |_req: crate::Request| "dashboard"));
+        let admin = Router::new().at("/", get(async |_req: monet::Request| "dashboard"));
         let client = TestClient::new(Router::new().nest("/admin", admin));
 
         assert_eq!(get_text(&client, "/admin").await.0, StatusCode::OK);
@@ -2019,11 +2018,11 @@ mod mounted {
     async fn middleware_runs_once_on_both_forms_of_a_nested_root_mount() {
         use std::cell::Cell;
 
-        use crate::router::Next;
+        use monet::router::Next;
 
         struct Calls(Cell<u32>);
 
-        async fn count(req: crate::Request, next: Next<'_>, calls: &Calls) -> Response {
+        async fn count(req: monet::Request, next: Next<'_>, calls: &Calls) -> Response {
             calls.0.set(calls.0.get() + 1);
             next.run(req).await
         }
@@ -2046,7 +2045,7 @@ mod mounted {
     async fn the_root_can_be_served_next_to_real_routes() {
         let client = TestClient::new(
             Router::new()
-                .at("/api", get(async |_req: crate::Request| "api"))
+                .at("/api", get(async |_req: monet::Request| "api"))
                 .serve_dir("/", ServeDir::new(TEST_FILES_DIR)),
         );
 
@@ -2091,7 +2090,7 @@ mod mounted {
         let client = TestClient::new(
             Router::new()
                 .serve_dir("/static", ServeDir::new(TEST_FILES_DIR))
-                .fallback(async |_req: crate::Request| "router fallback"),
+                .fallback(async |_req: monet::Request| "router fallback"),
         );
 
         assert_eq!(
@@ -2122,7 +2121,7 @@ mod mounted {
     async fn a_fallback_can_borrow_states() {
         struct Greeting(&'static str);
 
-        async fn fallback(req: crate::Request, greeting: &Greeting) -> String {
+        async fn fallback(req: monet::Request, greeting: &Greeting) -> String {
             format!("{} {}", greeting.0, req.uri().path())
         }
 
@@ -2142,7 +2141,7 @@ mod mounted {
     async fn redirects_and_conditional_responses_do_not_call_the_fallback() {
         let client = TestClient::new(Router::new().serve_dir(
             "/static",
-            ServeDir::new(TEST_FILES_DIR).fallback(async |_req: crate::Request| "fallback"),
+            ServeDir::new(TEST_FILES_DIR).fallback(async |_req: monet::Request| "fallback"),
         ));
 
         let res = client.get("/static/foo").await;

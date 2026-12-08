@@ -3,8 +3,6 @@ pub(crate) mod content_encoding;
 pub(crate) mod headers;
 pub(crate) mod open_file;
 mod serve_file;
-#[cfg(test)]
-mod tests;
 
 use std::{
     future::Future,
