@@ -20,7 +20,7 @@ use crate::{
     job::{self, Job, ServerJob, ServerJobs},
     runtime,
     shutdown::{Control, Shutdown, ShutdownHandle},
-    state::States,
+    state::State,
     worker,
 };
 
@@ -31,29 +31,29 @@ const DEFAULT_HEADER_READ_TIMEOUT: Duration = Duration::from_secs(30);
 const DEFAULT_HTTP2_MAX_CONCURRENT_STREAMS: u32 = 200;
 
 #[diagnostic::on_unimplemented(
-    message = "a server factory must return `Router`, `(Router, States)` or `(States, Router)`",
-    note = "build the states with `States::new().add(a).add(b)` and return `(router, states)`"
+    message = "a server factory must return `Router`, `(Router, State)` or `(State, Router)`",
+    note = "build the state with `State::new().add(a).add(b)` and return `(router, state)`"
 )]
 pub trait IntoApp: 'static {
-    fn into_app(self) -> (Router, States);
+    fn into_app(self) -> (Router, State);
 }
 
 impl IntoApp for Router {
-    fn into_app(self) -> (Router, States) {
-        (self, States::new())
+    fn into_app(self) -> (Router, State) {
+        (self, State::new())
     }
 }
 
-impl IntoApp for (Router, States) {
-    fn into_app(self) -> (Router, States) {
+impl IntoApp for (Router, State) {
+    fn into_app(self) -> (Router, State) {
         self
     }
 }
 
-impl IntoApp for (States, Router) {
-    fn into_app(self) -> (Router, States) {
-        let (states, router) = self;
-        (router, states)
+impl IntoApp for (State, Router) {
+    fn into_app(self) -> (Router, State) {
+        let (state, router) = self;
+        (router, state)
     }
 }
 
@@ -123,10 +123,10 @@ pub struct AsyncFactory;
 
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
-    message = "a server factory must be a closure returning `Router`, `(Router, States)` or \
-               `(States, Router)`",
-    note = "it may be a plain closure (`|| router`) or an async one (`async || (router, states)`)",
-    note = "build the states with `States::new().add(a).add(b)`"
+    message = "a server factory must be a closure returning `Router`, `(Router, State)` or \
+               `(State, Router)`",
+    note = "it may be a plain closure (`|| router`) or an async one (`async || (router, state)`)",
+    note = "build the state with `State::new().add(a).add(b)`"
 )]
 pub trait AppFactory<M>: Send + Sync + 'static {
     type App: IntoApp;

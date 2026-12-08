@@ -7,7 +7,7 @@ use std::{
 };
 
 use monet::{
-    Request, Response, Router, States,
+    Request, Response, Router, State,
     fc::future::Race,
     get,
     websocket::{CloseCode, CloseFrame, Message, Utf8Bytes, WebSocket},
@@ -15,7 +15,7 @@ use monet::{
 use tokio::sync::broadcast::{self, error::RecvError};
 use tracing::info;
 
-/// The room, which every worker shares. Each worker's states hold a clone of it.
+/// The room, which every worker shares. Each worker's state holds a clone of it.
 #[derive(Clone)]
 struct Room {
     /// The lines that the guests see, from every worker.
@@ -118,7 +118,7 @@ fn main() {
             workers.fetch_add(1, Ordering::Relaxed) + 1
         ));
         let router = Router::new().at("/chat", get(chat));
-        (router, States::new().add(room.clone()).add(worker))
+        (router, State::new().add(room.clone()).add(worker))
     })
     .bind("127.0.0.1:9527")
     .workers(2)

@@ -6,7 +6,7 @@ use std::{
 
 use http::StatusCode;
 use monet::{
-    Form, Html, IntoResponse, Redirect, Request, Response, Router, States, View,
+    Form, Html, IntoResponse, Redirect, Request, Response, Router, State, View,
     cookie::{self, Cookie, SameSite},
     get, post, render,
     response::Result,
@@ -136,10 +136,7 @@ fn main() {
             .at("/login", post(login))
             .at("/logout", post(logout))
             .at("/theme", post(set_theme));
-        (
-            router,
-            States::new().add(sessions.clone()).add(view.clone()),
-        )
+        (router, State::new().add(sessions.clone()).add(view.clone()))
     })
     .bind("127.0.0.1:9527")
     .run();

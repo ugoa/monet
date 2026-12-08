@@ -4,9 +4,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use monet::{
-    Request, Router, ShutdownHandle, States, Worker, fc::prelude::*, get, rt::time::sleep,
-};
+use monet::{Request, Router, ShutdownHandle, State, Worker, fc::prelude::*, get, rt::time::sleep};
 
 struct Db {
     schema: u32,
@@ -102,11 +100,11 @@ fn main() {
             .at("/fire", get(fire))
             .at("/refresh", get(refresh));
 
-        let states = States::new()
+        let state = State::new()
             .add(Db { schema })
             .add(Cache::default())
             .add(Tasks::default());
-        (router, states)
+        (router, state)
     })
     .bind("127.0.0.1:9527")
     .workers(3)

@@ -4,7 +4,7 @@ use std::{
 };
 
 use monet::{
-    Request, Response, Router, States,
+    Request, Response, Router, State,
     fc::future::Race,
     get,
     response::Result,
@@ -138,7 +138,7 @@ fn main() {
         let router = Router::new()
             .at("/echo", get(echo))
             .at("/clock", get(clock));
-        (router, States::new().add(Sockets::default()))
+        (router, State::new().add(Sockets::default()))
     })
     .bind("127.0.0.1:9527")
     .shutdown_timeout(Duration::from_secs(5))

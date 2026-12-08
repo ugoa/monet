@@ -15,7 +15,7 @@ use monet::{
     Handler, IntoResponse, Response,
     body::Body,
     serve_dir::{ServeDir, ServeFile},
-    state::States,
+    state::State,
 };
 
 pub(super) trait Oneshot {
@@ -24,7 +24,7 @@ pub(super) trait Oneshot {
 
 impl<H: Handler> Oneshot for H {
     async fn oneshot(self, req: Request<Body>) -> Result<Response, Infallible> {
-        Ok(self.call(req.into(), &States::new()).await)
+        Ok(self.call(req.into(), &State::new()).await)
     }
 }
 
@@ -1887,7 +1887,7 @@ async fn if_modified_since_304_includes_etag() {
 mod mounted {
     use http::{HeaderMap, StatusCode, header};
     use monet::{
-        Response, Router, States, get,
+        Response, Router, State, get,
         serve_dir::{ServeDir, ServeFile},
         test_util::TestClient,
     };
@@ -2031,8 +2031,8 @@ mod mounted {
             .serve_dir("/", ServeDir::new(TEST_FILES_DIR))
             .wrap(count);
         let routes = Router::new().nest("/app", site).wrap(count);
-        let client = TestClient::new((routes, States::new().add(Calls(Cell::new(0)))));
-        let calls = || client.states().expect::<Calls>().0.get();
+        let client = TestClient::new((routes, State::new().add(Calls(Cell::new(0)))));
+        let calls = || client.state().expect::<Calls>().0.get();
 
         for uri in ["/app", "/app/"] {
             let before = calls();
@@ -2118,7 +2118,7 @@ mod mounted {
     }
 
     #[async_test]
-    async fn a_fallback_can_borrow_states() {
+    async fn a_fallback_can_borrow_state() {
         struct Greeting(&'static str);
 
         async fn fallback(req: monet::Request, greeting: &Greeting) -> String {
@@ -2127,7 +2127,7 @@ mod mounted {
 
         let routes =
             Router::new().serve_dir("/static", ServeDir::new(TEST_FILES_DIR).fallback(fallback));
-        let client = TestClient::new((routes, States::new().add(Greeting("missing"))));
+        let client = TestClient::new((routes, State::new().add(Greeting("missing"))));
 
         let res = client.get("/static/nope.txt").await;
         assert_eq!(res.status(), StatusCode::OK);

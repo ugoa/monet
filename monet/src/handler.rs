@@ -6,11 +6,11 @@ use std::{
 use crate::{
     request::Request,
     response::{IntoResponse, ResponseFut},
-    state::States,
+    state::State,
 };
 
 pub trait Handler: Any {
-    fn call<'a>(&'a self, req: Request, states: &'a States) -> ResponseFut<'a>;
+    fn call<'a>(&'a self, req: Request, state: &'a State) -> ResponseFut<'a>;
 
     fn name(&self) -> &str {
         type_name::<Self>()
@@ -28,14 +28,14 @@ pub struct Custom;
 #[doc(hidden)]
 pub struct RequestOnly;
 #[doc(hidden)]
-pub struct WithStates<T>(PhantomData<fn() -> T>);
+pub struct WithState<T>(PhantomData<fn() -> T>);
 
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
     message = "`{Self}` can't be used as a handler",
     label = "not a handler",
     note = "a handler is an `async fn` whose first parameter is the `Request`, followed by up to \
-            23 states, each as `&State` in any order; or a type that implements `Handler`"
+            23 states, each as `&T` in any order; or a type that implements `Handler`"
 )]
 pub trait IntoHandler<M>: 'static {
     type Handler: Handler;
@@ -59,7 +59,7 @@ where
     F: 'static + AsyncFn(Request) -> Resp,
     Resp: IntoResponse,
 {
-    fn call<'a>(&'a self, req: Request, _states: &'a States) -> ResponseFut<'a> {
+    fn call<'a>(&'a self, req: Request, _state: &'a State) -> ResponseFut<'a> {
         Box::pin(async move { (self.0)(req).await.into_response() })
     }
 
@@ -81,19 +81,19 @@ where
 }
 
 #[doc(hidden)]
-pub struct WithStatesFn<F, T>(F, PhantomData<fn() -> T>);
+pub struct WithStateFn<F, T>(F, PhantomData<fn() -> T>);
 
 macro_rules! impl_handler {
     ($($s:ident),+) => {
-        impl<F, Resp, $($s),+> Handler for WithStatesFn<F, ($($s,)+)>
+        impl<F, Resp, $($s),+> Handler for WithStateFn<F, ($($s,)+)>
         where
             F: 'static + AsyncFn(Request, $(&$s),+) -> Resp,
             Resp: IntoResponse,
             $($s: 'static,)+
         {
-            fn call<'a>(&'a self, req: Request, states: &'a States) -> ResponseFut<'a> {
+            fn call<'a>(&'a self, req: Request, state: &'a State) -> ResponseFut<'a> {
                 Box::pin(async move {
-                    (self.0)(req, $(states.expect::<$s>()),+).await.into_response()
+                    (self.0)(req, $(state.expect::<$s>()),+).await.into_response()
                 })
             }
 
@@ -102,16 +102,16 @@ macro_rules! impl_handler {
             }
         }
 
-        impl<F, Resp, $($s),+> IntoHandler<WithStates<($($s,)+)>> for F
+        impl<F, Resp, $($s),+> IntoHandler<WithState<($($s,)+)>> for F
         where
             F: 'static + AsyncFn(Request, $(&$s),+) -> Resp,
             Resp: IntoResponse,
             $($s: 'static,)+
         {
-            type Handler = WithStatesFn<F, ($($s,)+)>;
+            type Handler = WithStateFn<F, ($($s,)+)>;
 
             fn into_handler(self) -> Self::Handler {
-                WithStatesFn(self, PhantomData)
+                WithStateFn(self, PhantomData)
             }
         }
     };

@@ -31,11 +31,11 @@ struct Slot {
 }
 
 #[derive(Default)]
-pub struct States {
+pub struct State {
     slots: HashMap<TypeId, Slot, BuildHasherDefault<IdHasher>>,
 }
 
-impl States {
+impl State {
     pub fn new() -> Self {
         Self::default()
     }
@@ -52,7 +52,7 @@ impl States {
         self
     }
 
-    pub fn merge(mut self, other: States) -> Self {
+    pub fn merge(mut self, other: State) -> Self {
         let mut twice: Vec<&str> = other
             .slots
             .iter()
@@ -62,8 +62,8 @@ impl States {
         if !twice.is_empty() {
             twice.sort_unstable();
             panic!(
-                "cannot merge the states: both have a state of type {}; give one of them its own \
-                 newtype",
+                "cannot merge 2 sets of State: both have a state of type {}; give one of them its \
+                 own newtype",
                 twice.join(", ")
             );
         }
@@ -72,9 +72,12 @@ impl States {
     }
 
     pub fn get<T: 'static>(&self) -> Option<&T> {
-        self.slots
-            .get(&TypeId::of::<T>())
-            .and_then(|slot| slot.value.downcast_ref())
+        // `&State` in a handler is the whole state, so the state also finds itself.
+        (self as &dyn Any).downcast_ref().or_else(|| {
+            self.slots
+                .get(&TypeId::of::<T>())
+                .and_then(|slot| slot.value.downcast_ref())
+        })
     }
 
     pub fn expect<T: 'static>(&self) -> &T {
@@ -88,7 +91,7 @@ impl States {
     }
 
     pub fn contains<T: 'static>(&self) -> bool {
-        self.contains_id(TypeId::of::<T>())
+        self.get::<T>().is_some()
     }
 
     pub fn len(&self) -> usize {
@@ -99,11 +102,7 @@ impl States {
         self.slots.is_empty()
     }
 
-    pub(crate) fn contains_id(&self, id: TypeId) -> bool {
-        self.slots.contains_key(&id)
-    }
-
-    pub(crate) fn names(&self) -> Vec<&'static str> {
+    fn names(&self) -> Vec<&'static str> {
         let mut names: Vec<_> = self.slots.values().map(|slot| slot.name).collect();
         names.sort_unstable();
         names
@@ -117,7 +116,7 @@ impl States {
     }
 }
 
-impl std::fmt::Debug for States {
+impl std::fmt::Debug for State {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_list().entries(self.names()).finish()
     }

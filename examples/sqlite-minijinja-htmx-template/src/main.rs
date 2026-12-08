@@ -9,7 +9,7 @@ mod store;
 mod store;
 
 use monet::{
-    Form, Html, Path, Request, Router, ServeDir, States, View, get, post, render, router::delete,
+    Form, Html, Path, Request, Router, ServeDir, State, View, get, post, render, router::delete,
 };
 use serde::{Deserialize, Serialize};
 use tracing_subscriber::EnvFilter;
@@ -161,7 +161,7 @@ fn main() {
         let store = Store::connect(&db)
             .await
             .expect("should connect to the database");
-        let states = States::new().add(store).add(view.clone());
+        let state = State::new().add(store).add(view.clone());
 
         let assets = concat!(env!("CARGO_MANIFEST_DIR"), "/static");
 
@@ -174,7 +174,7 @@ fn main() {
             .at("/completed", delete(clear_completed))
             .serve_dir("/static", ServeDir::new(assets));
 
-        (router, states)
+        (router, state)
     })
     .bind("127.0.0.1:9527")
     .run();

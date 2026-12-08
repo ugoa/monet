@@ -8,7 +8,7 @@ use std::{
 use http::{StatusCode, header};
 use serde::Serialize;
 use monet::{
-    Html, RenderError, Request, Router, States, View, Worker, block_on, get, post, render,
+    Html, RenderError, Request, Router, State, View, Worker, block_on, get, post, render,
     response::Result,
     test_util::{TestClient, text},
 };
@@ -35,7 +35,7 @@ impl Views {
 
     /// Calls `page` in a handler of an app with these templates.
     fn render(&self, page: impl Fn() -> Page + 'static) -> Page {
-        in_handler(States::new().add(View::new(&self.0)), page)
+        in_handler(State::new().add(View::new(&self.0)), page)
     }
 }
 
@@ -48,16 +48,16 @@ impl Drop for Views {
 type Page = std::result::Result<Html, RenderError>;
 
 /// Calls `page` in a handler, because `render!` works only there, and returns its result.
-fn in_handler(states: States, page: impl Fn() -> Page + 'static) -> Page {
+fn in_handler(state: State, page: impl Fn() -> Page + 'static) -> Page {
     struct Rendered(RefCell<Option<Page>>);
     let handler = async move |_: Request, rendered: &Rendered| {
         *rendered.0.borrow_mut() = Some(page());
         "done"
     };
-    let states = states.add(Rendered(RefCell::default()));
-    let client = TestClient::new((Router::new().at("/", get(handler)), states));
+    let state = state.add(Rendered(RefCell::default()));
+    let client = TestClient::new((Router::new().at("/", get(handler)), state));
     block_on(client.get("/"));
-    client.states().expect::<Rendered>().0.take().unwrap()
+    client.state().expect::<Rendered>().0.take().unwrap()
 }
 
 fn panic_message(f: impl FnOnce() + std::panic::UnwindSafe) -> String {
@@ -104,8 +104,8 @@ fn a_handler_renders_a_page_with_the_workers_view() {
         ];
         Ok(render!("todos/list.html", todos, owner => "ann")?)
     }
-    let states = States::new().add(View::new(&dir.0));
-    let client = TestClient::new((Router::new().at("/", get(list)), states));
+    let state = State::new().add(View::new(&dir.0));
+    let client = TestClient::new((Router::new().at("/", get(list)), state));
 
     block_on(async {
         let resp = client.get("/").await;
@@ -172,8 +172,8 @@ fn a_render_error_is_a_500_that_hides_the_details() {
     let router = Router::new()
         .at("/page", get(page))
         .at("/missing", get(missing));
-    let states = States::new().add(View::new(&dir.0));
-    let client = TestClient::new((router, states));
+    let state = State::new().add(View::new(&dir.0));
+    let client = TestClient::new((router, state));
 
     block_on(async {
         for uri in ["/page", "/missing"] {
@@ -204,7 +204,7 @@ fn a_worker_without_a_view_fails_when_it_renders() {
         assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
     });
 
-    let page = in_handler(States::new(), || render!("page.html"));
+    let page = in_handler(State::new(), || render!("page.html"));
     let message = page.unwrap_err().to_string();
     assert!(
         message.contains("There is no `View` on this thread"),
@@ -220,8 +220,8 @@ fn clients_on_one_thread_each_render_with_their_own_view() {
         Ok(render!("hi.html")?)
     }
     let client = |dir: &Views| {
-        let states = States::new().add(View::new(&dir.0));
-        TestClient::new((Router::new().at("/", get(hi)), states))
+        let state = State::new().add(View::new(&dir.0));
+        TestClient::new((Router::new().at("/", get(hi)), state))
     };
     let (en, fr) = (client(&english), client(&french));
 
@@ -249,10 +249,10 @@ fn a_background_task_renders_too() {
         });
         "ok"
     }
-    let states = States::new()
+    let state = State::new()
         .add(View::new(&dir.0))
         .add(Sent(RefCell::default()));
-    let client = TestClient::new((Router::new().at("/", post(signup)), states));
+    let client = TestClient::new((Router::new().at("/", post(signup)), state));
 
     block_on(async {
         client.post("/").await;
@@ -260,7 +260,7 @@ fn a_background_task_renders_too() {
         TestClient::new(Router::new()).get("/").await;
         client.run_tasks().await;
     });
-    assert_eq!(*client.states().expect::<Sent>().0.borrow(), "dear ann");
+    assert_eq!(*client.state().expect::<Sent>().0.borrow(), "dear ann");
 }
 
 #[test]

@@ -25,13 +25,13 @@ use crate::{
     IntoResponse, Response, Router, acceptor, runtime,
     server::IntoApp,
     shutdown::{Shutdown, ShutdownHandle},
-    state::{StateMetadata, States},
+    state::{State, StateMetadata},
     stream::StreamExt,
 };
 
 pub(crate) type TaskFut<'a> = Pin<Box<dyn Future<Output = ()> + 'a>>;
 
-type Task = Box<dyn for<'a> FnOnce(&'a States) -> TaskFut<'a>>;
+type Task = Box<dyn for<'a> FnOnce(&'a State) -> TaskFut<'a>>;
 
 pub struct Worker(pub(crate) Rc<Queue>);
 
@@ -39,7 +39,7 @@ pub struct Worker(pub(crate) Rc<Queue>);
 pub(crate) struct Queue {
     tasks: RefCell<Vec<Task>>,
     waker: RefCell<Option<Waker>>,
-    states: RefCell<Vec<(TypeId, &'static str)>>,
+    state: RefCell<Vec<(TypeId, &'static str)>>,
 }
 
 impl Worker {
@@ -50,7 +50,7 @@ impl Worker {
 
     pub fn spawn<M>(&self, task: impl IntoTask<M>) {
         let PendingTask { run, needs } = task.into_task();
-        self.0.check_states("spawn", &needs);
+        self.0.check_state("spawn", &needs);
 
         self.0.tasks.borrow_mut().push(run);
         let waker = self.0.waker.borrow().clone();
@@ -61,15 +61,16 @@ impl Worker {
 }
 
 impl Queue {
-    pub(crate) fn set_states(&self, states: &States) {
-        *self.states.borrow_mut() = states.provided();
+    pub(crate) fn set_state(&self, state: &State) {
+        *self.state.borrow_mut() = state.provided();
     }
 
     /// Panics, naming `caller`, if this worker lacks any of the states in `needs`.
-    pub(crate) fn check_states(&self, caller: &str, needs: &[StateMetadata]) {
-        let provided = self.states.borrow();
+    pub(crate) fn check_state(&self, caller: &str, needs: &[StateMetadata]) {
+        let provided = self.state.borrow();
         let missing: Vec<&str> = needs
             .iter()
+            .filter(|need| need.id != TypeId::of::<State>())
             .filter(|need| !provided.iter().any(|(id, _)| *id == need.id))
             .map(|need| need.name)
             .collect();
@@ -91,14 +92,14 @@ impl Queue {
     pub(crate) fn poll<'a>(
         &self,
         cx: &mut Context<'_>,
-        states: &'a States,
+        state: &'a State,
         tasks: &mut FutureGroup<TaskFut<'a>>,
     ) -> Poll<()> {
         *self.waker.borrow_mut() = Some(cx.waker().clone());
 
         let queued = std::mem::take(&mut *self.tasks.borrow_mut());
         for make in queued {
-            let task = make(states);
+            let task = make(state);
             tasks.insert(Box::pin(async move {
                 if AssertUnwindSafe(task).catch_unwind().await.is_err() {
                     tracing::error!("a background task panicked");
@@ -125,9 +126,9 @@ pub struct PendingTask {
 #[doc(hidden)]
 pub struct FutureTask;
 #[doc(hidden)]
-pub struct NoStatesTask;
+pub struct NoStateTask;
 #[doc(hidden)]
-pub struct StatesTask<T>(PhantomData<fn() -> T>);
+pub struct StateTask<T>(PhantomData<fn() -> T>);
 
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
@@ -147,19 +148,19 @@ where
 {
     fn into_task(self) -> PendingTask {
         PendingTask {
-            run: Box::new(move |_states| Box::pin(self)),
+            run: Box::new(move |_state| Box::pin(self)),
             needs: Vec::new(),
         }
     }
 }
 
-impl<F> IntoTask<NoStatesTask> for F
+impl<F> IntoTask<NoStateTask> for F
 where
     F: AsyncFnOnce() + 'static,
 {
     fn into_task(self) -> PendingTask {
         PendingTask {
-            run: Box::new(move |_states| Box::pin(async move { self().await })),
+            run: Box::new(move |_state| Box::pin(async move { self().await })),
             needs: Vec::new(),
         }
     }
@@ -176,15 +177,15 @@ enum Event {
 
 macro_rules! impl_task {
     ($($a:ident),+) => {
-        impl<F, $($a),+> IntoTask<StatesTask<($($a,)+)>> for F
+        impl<F, $($a),+> IntoTask<StateTask<($($a,)+)>> for F
         where
             F: AsyncFnOnce($(&$a),+) + 'static,
             $($a: 'static,)+
         {
             fn into_task(self) -> PendingTask {
                 PendingTask {
-                    run: Box::new(move |states: &States| {
-                        Box::pin(async move { self($(states.expect::<$a>()),+).await })
+                    run: Box::new(move |state: &State| {
+                        Box::pin(async move { self($(state.expect::<$a>()),+).await })
                     }),
                     needs: vec![$(StateMetadata::of::<$a>()),+],
                 }
@@ -206,16 +207,16 @@ pub fn run<R>(
 {
     crate::shutdown::enter_worker(ShutdownHandle(Arc::clone(&shutdown.control)));
     let app = async {
-        let (router, mut states) = init.await.into_app();
-        if !states.contains::<ShutdownHandle>() {
-            states = states.add(ShutdownHandle(Arc::clone(&shutdown.control)));
+        let (router, mut state) = init.await.into_app();
+        if !state.contains::<ShutdownHandle>() {
+            state = state.add(ShutdownHandle(Arc::clone(&shutdown.control)));
         }
         let (worker, queue) = Worker::new();
-        let states = states.add(worker);
+        let state = state.add(worker);
         #[cfg(feature = "view")]
-        crate::view::enter(states.get::<crate::View>().cloned());
+        crate::view::enter(state.get::<crate::View>().cloned());
 
-        queue.set_states(&states);
+        queue.set_state(&state);
 
         let mut tasks: FutureGroup<TaskFut<'_>> = FutureGroup::new();
         let mut connections = FutureGroup::new();
@@ -257,7 +258,7 @@ pub fn run<R>(
             };
 
             let tasks_fut = async {
-                poll_fn(|cx| queue.poll(cx, &states, &mut tasks)).await;
+                poll_fn(|cx| queue.poll(cx, &state, &mut tasks)).await;
                 Event::TaskCompleted
             };
 
@@ -274,7 +275,7 @@ pub fn run<R>(
 
             match next_event(stop_fut, connections_fut, tasks_fut, accept_fut).await {
                 Event::NewConnection(stream) => {
-                    let conn = serve(stream, &router, &states, drain.clone(), config);
+                    let conn = serve(stream, &router, &state, drain.clone(), config);
                     connections.insert(AssertUnwindSafe(conn).catch_unwind());
                 }
                 Event::AcceptorStopped => {
@@ -340,7 +341,7 @@ type Drain = Shared<oneshot::Receiver<()>>;
 async fn serve(
     stream: acceptor::Stream,
     router: &Router,
-    states: &States,
+    state: &State,
     drain: Drain,
     config: ConnectionConfig,
 ) -> hyper::Result<()> {
@@ -373,12 +374,12 @@ async fn serve(
         async move {
             let (method, uri) = (req.method().clone(), req.uri().clone());
             #[cfg(feature = "ws")]
-            let (mut req, slot) = crate::websocket::SocketSlot::attach(req, states);
+            let (mut req, slot) = crate::websocket::SocketSlot::attach(req, state);
             #[cfg(not(feature = "ws"))]
             let mut req = crate::Request::from(req);
             req.parts.peer_addr = peer_addr;
             req.parts.tls = tls;
-            let response = AssertUnwindSafe(router.dispatch(req, states))
+            let response = AssertUnwindSafe(router.dispatch(req, state))
                 .catch_unwind()
                 .await
                 .unwrap_or_else(|panic| handler_panicked(&method, &uri, panic));
@@ -388,7 +389,7 @@ async fn serve(
                 match protocol {
                     runtime::Protocol::Http1 => upgraded.set(Some(task)),
                     #[cfg(feature = "http2")]
-                    runtime::Protocol::Http2 => spawner.spawn(crate::websocket::run(task, states)),
+                    runtime::Protocol::Http2 => spawner.spawn(crate::websocket::run(task, state)),
                 }
             }
             Ok::<_, Infallible>(response)
@@ -430,7 +431,7 @@ async fn serve(
     };
     #[cfg(feature = "ws")]
     if let Some(task) = upgraded.take() {
-        crate::websocket::run(task, states).await;
+        crate::websocket::run(task, state).await;
     }
     result
 }
@@ -585,12 +586,12 @@ mod tests {
         }
 
         let (worker, queue) = Worker::new();
-        let states = States::new();
+        let state = State::new();
         let wakes = Arc::new(CountWakes(AtomicUsize::new(0)));
         let waker = Waker::from(Arc::clone(&wakes));
         let mut tasks = FutureGroup::new();
 
-        let polled = queue.poll(&mut Context::from_waker(&waker), &states, &mut tasks);
+        let polled = queue.poll(&mut Context::from_waker(&waker), &state, &mut tasks);
         assert!(polled.is_pending());
         assert_eq!(wakes.0.load(SeqCst), 0);
 

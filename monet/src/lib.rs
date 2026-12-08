@@ -65,7 +65,7 @@ pub use crate::{
     serve_dir::{ServeDir, ServeFile},
     server::{Bound, IntoApp, ListenAddr, Server, Unbound},
     shutdown::ShutdownHandle,
-    state::States,
+    state::State,
     worker::Worker,
     wrappers::{Form, Html, Json, Path, Query, Redirect},
 };

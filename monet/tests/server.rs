@@ -1,24 +1,24 @@
-use monet::{IntoApp, Router, States, server::AppFactory};
+use monet::{IntoApp, Router, State, server::AppFactory};
 
 struct Config(&'static str);
 
-fn states() -> States {
-    States::new().add(Config("monet"))
+fn state() -> State {
+    State::new().add(Config("monet"))
 }
 
 #[test]
-fn a_router_alone_is_an_app_without_states() {
-    let (_, states) = Router::new().into_app();
-    assert!(states.is_empty());
+fn a_router_alone_is_an_app_without_state() {
+    let (_, state) = Router::new().into_app();
+    assert!(state.is_empty());
 }
 
 #[test]
-fn router_and_states_are_an_app_in_either_order() {
-    let (_, router_first) = (Router::new(), states()).into_app();
-    let (_, states_first) = (states(), Router::new()).into_app();
+fn router_and_state_are_an_app_in_either_order() {
+    let (_, router_first) = (Router::new(), state()).into_app();
+    let (_, state_first) = (state(), Router::new()).into_app();
 
     assert_eq!(router_first.expect::<Config>().0, "monet");
-    assert_eq!(states_first.expect::<Config>().0, "monet");
+    assert_eq!(state_first.expect::<Config>().0, "monet");
 }
 
 #[test]
@@ -29,14 +29,14 @@ fn bind_panics_for_an_address_that_does_not_resolve() {
 
 #[test]
 fn a_factory_may_return_either_order() {
-    fn build<M>(factory: impl AppFactory<M>) -> States {
+    fn build<M>(factory: impl AppFactory<M>) -> State {
         let app = monet::block_on(factory.build());
         app.into_app().1
     }
 
-    assert_eq!(build(|| (Router::new(), states())).len(), 1);
-    assert_eq!(build(|| (states(), Router::new())).len(), 1);
-    assert_eq!(build(async || (states(), Router::new())).len(), 1);
+    assert_eq!(build(|| (Router::new(), state())).len(), 1);
+    assert_eq!(build(|| (state(), Router::new())).len(), 1);
+    assert_eq!(build(async || (state(), Router::new())).len(), 1);
 }
 
 mod accepting {
@@ -960,12 +960,12 @@ mod unix_socket {
     }
 }
 
-/// `render!` finds the `View` in the states of the worker that runs the handler.
+/// `render!` finds the `View` in the state of the worker that runs the handler.
 #[cfg(feature = "view")]
 mod view {
     use std::{fs, thread};
 
-    use monet::{Html, Request, Router, Server, States, View, get, render, response::Result};
+    use monet::{Html, Request, Router, Server, State, View, get, render, response::Result};
 
     use super::accepting::{connect, get_and_close};
 
@@ -975,7 +975,7 @@ mod view {
     }
 
     #[test]
-    fn every_worker_renders_with_the_view_in_its_states() {
+    fn every_worker_renders_with_the_view_in_its_state() {
         let dir = std::env::temp_dir().join(format!("monet-view-server-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("hello.html"), "hello from {{ worker }}").unwrap();
@@ -985,7 +985,7 @@ mod view {
         thread::spawn(move || {
             Server::new(move || {
                 let router = Router::new().at("/", get(hello));
-                (router, States::new().add(view.clone()))
+                (router, State::new().add(view.clone()))
             })
             .bind(("127.0.0.1", 39643))
             .workers(2)

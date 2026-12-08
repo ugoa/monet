@@ -1,7 +1,7 @@
 # Manage State
 
-States shared by all workers, states that each worker owns, and states that a module brings along
-with its router.
+How to manage states that all workers share, states that each worker owns, and states that a module
+brings along with its router.
 
 ## Usage
 

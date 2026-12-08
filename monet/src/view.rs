@@ -1,12 +1,12 @@
 //! HTML pages from Jinja templates, with the `view` feature, which is on by default.
 //!
-//! A [`View`] loads every template in a directory. Add it to the states in the app factory, and
+//! A [`View`] loads every template in a directory. Add it to the state in the app factory, and
 //! [`render!`](crate::render) renders a page with it, from any handler, middleware or task. The
 //! templates use the Jinja syntax that [minijinja](https://docs.rs/minijinja) implements, with
 //! `{% extends %}`, `{% include %}`, blocks, macros, loops and filters:
 //!
 //! ```no_run
-//! use monet::{Request, Router, Server, States, View, get, render};
+//! use monet::{Request, Router, Server, State, View, get, render};
 //! use monet::{Html, response::Result};
 //!
 //! async fn hello(req: Request) -> Result<Html> {
@@ -18,7 +18,7 @@
 //! let view = View::new("templates");
 //! Server::new(move || {
 //!     let router = Router::new().at("/", get(hello));
-//!     (router, States::new().add(view.clone()))
+//!     (router, State::new().add(view.clone()))
 //! })
 //! .bind("127.0.0.1:8080")
 //! .run();
@@ -45,9 +45,9 @@ use crate::{
 
 /// The templates of an app, loaded from a directory and ready to render.
 ///
-/// Add it to the states in the app factory, and [`render!`](crate::render) uses it. Cloning it is
+/// Add it to the state in the app factory, and [`render!`](crate::render) uses it. Cloning it is
 /// cheap, and the clones share the templates, so it can be built once and added to every worker's
-/// states.
+/// state.
 ///
 /// A template is named by its path in the directory, with `/` between folders, such as
 /// `index.html` or `partials/nav.html`; those are the names that `render!`, `{% extends %}` and
@@ -123,7 +123,7 @@ fn find_templates(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) -> 
 }
 
 thread_local! {
-    /// The `View` in the states of the worker that runs on this thread, which `render!` uses.
+    /// The `View` in the state of the worker that runs on this thread, which `render!` uses.
     static CURRENT: RefCell<Option<View>> = const { RefCell::new(None) };
 }
 
@@ -181,7 +181,7 @@ pub fn render(name: &str, ctx: Context) -> Result<Html, RenderError> {
     })
 }
 
-/// Renders a template with the [`View`] in the worker's states, and returns
+/// Renders a template with the [`View`] in the worker's state, and returns
 /// `Result<Html, RenderError>`.
 ///
 /// The template's name comes first, and its variables follow:

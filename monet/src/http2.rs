@@ -1,7 +1,7 @@
 //! The tasks of an HTTP/2 connection.
 //!
 //! hyper's HTTP/2 server runs each request of a connection as a task of its own, which it hands
-//! to an executor. monet's handlers aren't `Send` and borrow the worker's router and states, so
+//! to an executor. monet's handlers aren't `Send` and borrow the worker's router and state, so
 //! they can't go to a runtime's spawner. The connection runs them itself instead: [`Tasks`]
 //! collects them, and [`Tasks::run`] polls them together with the connection.
 //!

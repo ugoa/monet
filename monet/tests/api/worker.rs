@@ -1,19 +1,19 @@
 use std::{cell::Cell, panic::AssertUnwindSafe};
 
-use monet::{Router, States, Worker, test_util::TestClient};
+use monet::{Router, State, Worker, test_util::TestClient};
 
 struct Counter(Cell<u32>);
 struct Label(&'static str);
 
-fn client(states: States) -> TestClient {
-    TestClient::new((Router::new(), states))
+fn client(state: State) -> TestClient {
+    TestClient::new((Router::new(), state))
 }
 
 #[test]
 fn task_borrows_the_state_and_can_queue_another_task() {
     monet::block_on(async {
-        let client = client(States::new().add(Counter(Cell::new(0))));
-        let worker = client.states().expect::<Worker>();
+        let client = client(State::new().add(Counter(Cell::new(0))));
+        let worker = client.state().expect::<Worker>();
         let who = String::from("alice");
 
         worker.spawn(async move |counter: &Counter, worker: &Worker| {
@@ -24,43 +24,43 @@ fn task_borrows_the_state_and_can_queue_another_task() {
         });
 
         client.run_tasks().await;
-        assert_eq!(client.states().expect::<Counter>().0.get(), 11);
+        assert_eq!(client.state().expect::<Counter>().0.get(), 11);
     });
 }
 
 #[test]
 fn a_task_can_use_any_of_the_states() {
     monet::block_on(async {
-        let client = client(States::new().add(Counter(Cell::new(0))).add(Label("monet")));
-        let worker = client.states().expect::<Worker>();
+        let client = client(State::new().add(Counter(Cell::new(0))).add(Label("monet")));
+        let worker = client.state().expect::<Worker>();
 
         worker.spawn(async |label: &Label| assert_eq!(label.0, "monet"));
         worker.spawn(async |counter: &Counter| counter.0.set(5));
 
         client.run_tasks().await;
-        assert_eq!(client.states().expect::<Counter>().0.get(), 5);
+        assert_eq!(client.state().expect::<Counter>().0.get(), 5);
     });
 }
 
 #[test]
 fn a_panicking_task_is_dropped_and_does_not_stop_the_loop() {
     monet::block_on(async {
-        let client = client(States::new().add(Counter(Cell::new(0))));
-        let worker = client.states().expect::<Worker>();
+        let client = client(State::new().add(Counter(Cell::new(0))));
+        let worker = client.state().expect::<Worker>();
 
         worker.spawn(async |_: &Counter| panic!("boom, on purpose"));
         worker.spawn(async |counter: &Counter| counter.0.set(7));
 
         client.run_tasks().await;
-        assert_eq!(client.states().expect::<Counter>().0.get(), 7);
+        assert_eq!(client.state().expect::<Counter>().0.get(), 7);
     });
 }
 
 #[test]
 #[should_panic(expected = "has no state of type")]
 fn a_task_panics_for_a_missing_state() {
-    let client = client(States::new().add(Counter(Cell::new(0))));
-    let worker = client.states().expect::<Worker>();
+    let client = client(State::new().add(Counter(Cell::new(0))));
+    let worker = client.state().expect::<Worker>();
     worker.spawn(async |_: &Label| {});
 }
 
@@ -68,8 +68,8 @@ fn a_task_panics_for_a_missing_state() {
 fn the_panic_for_missing_states_lists_all_of_them() {
     struct First;
     struct Second;
-    let client = client(States::new().add(Counter(Cell::new(0))));
-    let worker = client.states().expect::<Worker>();
+    let client = client(State::new().add(Counter(Cell::new(0))));
+    let worker = client.state().expect::<Worker>();
 
     let panic = std::panic::catch_unwind(AssertUnwindSafe(|| {
         worker.spawn(async |_: &Counter, _: &First, _: &Second| {});
@@ -87,6 +87,19 @@ fn the_panic_for_missing_states_lists_all_of_them() {
     );
 }
 
+#[test]
+fn a_task_can_take_the_whole_state() {
+    monet::block_on(async {
+        let client = client(State::new().add(Counter(Cell::new(0))));
+        let worker = client.state().expect::<Worker>();
+
+        worker.spawn(async |state: &State| state.expect::<Counter>().0.set(3));
+
+        client.run_tasks().await;
+        assert_eq!(client.state().expect::<Counter>().0.get(), 3);
+    });
+}
+
 struct Third(Cell<u32>);
 struct Fourth(Cell<u32>);
 
@@ -94,13 +107,13 @@ struct Fourth(Cell<u32>);
 fn tasks_take_none_to_four_states_and_overlap_on_the_same_state() {
     monet::block_on(async {
         let client = client(
-            States::new()
+            State::new()
                 .add(Counter(Cell::new(0)))
                 .add(Label("monet"))
                 .add(Third(Cell::new(0)))
                 .add(Fourth(Cell::new(0))),
         );
-        let worker = client.states().expect::<Worker>();
+        let worker = client.state().expect::<Worker>();
 
         worker.spawn(async {});
         worker.spawn(async || {});
@@ -124,9 +137,9 @@ fn tasks_take_none_to_four_states_and_overlap_on_the_same_state() {
 
         client.run_tasks().await;
 
-        assert_eq!(client.states().expect::<Counter>().0.get(), 106);
-        assert_eq!(client.states().expect::<Third>().0.get(), 5);
-        assert_eq!(client.states().expect::<Fourth>().0.get(), 12);
+        assert_eq!(client.state().expect::<Counter>().0.get(), 106);
+        assert_eq!(client.state().expect::<Third>().0.get(), 5);
+        assert_eq!(client.state().expect::<Fourth>().0.get(), 12);
     });
 }
 
@@ -140,7 +153,7 @@ numbered_states!(S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12, S13, S14, S1
 fn a_task_can_take_23_states_in_any_order() {
     monet::block_on(async {
         let client = client(
-            States::new()
+            State::new()
                 .add(S1(Cell::new(0)))
                 .add(S2(Cell::new(0)))
                 .add(S3(Cell::new(0)))
@@ -165,7 +178,7 @@ fn a_task_can_take_23_states_in_any_order() {
                 .add(S22(Cell::new(0)))
                 .add(S23(Cell::new(0))),
         );
-        let worker = client.states().expect::<Worker>();
+        let worker = client.state().expect::<Worker>();
 
         worker.spawn(
             async |s23: &S23,
@@ -219,29 +232,29 @@ fn a_task_can_take_23_states_in_any_order() {
 
         client.run_tasks().await;
 
-        let sum = client.states().expect::<S1>().0.get()
-            + client.states().expect::<S2>().0.get()
-            + client.states().expect::<S3>().0.get()
-            + client.states().expect::<S4>().0.get()
-            + client.states().expect::<S5>().0.get()
-            + client.states().expect::<S6>().0.get()
-            + client.states().expect::<S7>().0.get()
-            + client.states().expect::<S8>().0.get()
-            + client.states().expect::<S9>().0.get()
-            + client.states().expect::<S10>().0.get()
-            + client.states().expect::<S11>().0.get()
-            + client.states().expect::<S12>().0.get()
-            + client.states().expect::<S13>().0.get()
-            + client.states().expect::<S14>().0.get()
-            + client.states().expect::<S15>().0.get()
-            + client.states().expect::<S16>().0.get()
-            + client.states().expect::<S17>().0.get()
-            + client.states().expect::<S18>().0.get()
-            + client.states().expect::<S19>().0.get()
-            + client.states().expect::<S20>().0.get()
-            + client.states().expect::<S21>().0.get()
-            + client.states().expect::<S22>().0.get()
-            + client.states().expect::<S23>().0.get();
+        let sum = client.state().expect::<S1>().0.get()
+            + client.state().expect::<S2>().0.get()
+            + client.state().expect::<S3>().0.get()
+            + client.state().expect::<S4>().0.get()
+            + client.state().expect::<S5>().0.get()
+            + client.state().expect::<S6>().0.get()
+            + client.state().expect::<S7>().0.get()
+            + client.state().expect::<S8>().0.get()
+            + client.state().expect::<S9>().0.get()
+            + client.state().expect::<S10>().0.get()
+            + client.state().expect::<S11>().0.get()
+            + client.state().expect::<S12>().0.get()
+            + client.state().expect::<S13>().0.get()
+            + client.state().expect::<S14>().0.get()
+            + client.state().expect::<S15>().0.get()
+            + client.state().expect::<S16>().0.get()
+            + client.state().expect::<S17>().0.get()
+            + client.state().expect::<S18>().0.get()
+            + client.state().expect::<S19>().0.get()
+            + client.state().expect::<S20>().0.get()
+            + client.state().expect::<S21>().0.get()
+            + client.state().expect::<S22>().0.get()
+            + client.state().expect::<S23>().0.get();
         assert_eq!(sum, 276);
     });
 }

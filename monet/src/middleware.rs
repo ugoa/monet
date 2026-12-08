@@ -35,14 +35,14 @@ pub struct Custom;
 #[doc(hidden)]
 pub struct Plain;
 #[doc(hidden)]
-pub struct WithStates<T>(PhantomData<fn() -> T>);
+pub struct WithState<T>(PhantomData<fn() -> T>);
 
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
     message = "`{Self}` can't be used as a middleware",
     label = "not a middleware",
     note = "a middleware is an `async fn` whose parameters are the `Request`, the `Next<'_>`, and \
-            then up to 23 states, each as `&State` in any order; or a type that implements \
+            then up to 23 states, each as `&T` in any order; or a type that implements \
             `Middleware`"
 )]
 pub trait IntoMiddleware<M>: 'static {
@@ -89,11 +89,11 @@ where
 }
 
 #[doc(hidden)]
-pub struct WithStatesFn<F, T>(F, PhantomData<fn() -> T>);
+pub struct WithStateFn<F, T>(F, PhantomData<fn() -> T>);
 
 macro_rules! impl_middleware {
     ($($s:ident),+) => {
-        impl<F, Resp, $($s),+> Middleware for WithStatesFn<F, ($($s,)+)>
+        impl<F, Resp, $($s),+> Middleware for WithStateFn<F, ($($s,)+)>
         where
             F: 'static + AsyncFn(Request, Next<'_>, $(&$s),+) -> Resp,
             Resp: IntoResponse,
@@ -101,8 +101,8 @@ macro_rules! impl_middleware {
         {
             fn transform<'a>(&'a self, req: Request, next: Next<'a>) -> ResponseFut<'a> {
                 Box::pin(async move {
-                    let states = next.states;
-                    (self.0)(req, next, $(states.expect::<$s>()),+).await.into_response()
+                    let state = next.state;
+                    (self.0)(req, next, $(state.expect::<$s>()),+).await.into_response()
                 })
             }
 
@@ -111,16 +111,16 @@ macro_rules! impl_middleware {
             }
         }
 
-        impl<F, Resp, $($s),+> IntoMiddleware<WithStates<($($s,)+)>> for F
+        impl<F, Resp, $($s),+> IntoMiddleware<WithState<($($s,)+)>> for F
         where
             F: 'static + AsyncFn(Request, Next<'_>, $(&$s),+) -> Resp,
             Resp: IntoResponse,
             $($s: 'static,)+
         {
-            type Middleware = WithStatesFn<F, ($($s,)+)>;
+            type Middleware = WithStateFn<F, ($($s,)+)>;
 
             fn into_middleware(self) -> Self::Middleware {
-                WithStatesFn(self, PhantomData)
+                WithStateFn(self, PhantomData)
             }
         }
     };

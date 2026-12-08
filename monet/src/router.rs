@@ -17,7 +17,7 @@ use crate::{
     router::url::{
         FALLBACK_PARAM_WILDCARD, MatchedPath, NEST_TAIL_PARAM_WILDCARD, insert_matched_params,
     },
-    state::States,
+    state::State,
 };
 
 type RouteId = usize;
@@ -36,10 +36,10 @@ impl Router {
         Default::default()
     }
 
-    pub fn dispatch<'a>(&'a self, mut req: Request, states: &'a States) -> ResponseFut<'a> {
+    pub fn dispatch<'a>(&'a self, mut req: Request, state: &'a State) -> ResponseFut<'a> {
         let uri = req.uri().clone();
         let Ok(matched) = self.matcher.at(uri.path()) else {
-            return Box::pin(Next::new(&self.fallback, states).run(req));
+            return Box::pin(Next::new(&self.fallback, state).run(req));
         };
 
         let route_id: RouteId = *matched.value;
@@ -71,7 +71,7 @@ impl Router {
             },
             Endpoint::NestFallback(chain) => chain,
         };
-        Box::pin(Next::new(chain, states).run(req))
+        Box::pin(Next::new(chain, state).run(req))
     }
 
     pub fn at(self, path: &str, route: Route) -> Self {
@@ -238,7 +238,7 @@ impl Router {
 pub struct Next<'a> {
     chain: &'a Chain,
     cursor: usize,
-    pub states: &'a States,
+    pub state: &'a State,
 }
 
 impl std::fmt::Debug for Next<'_> {
@@ -250,10 +250,10 @@ impl std::fmt::Debug for Next<'_> {
 }
 
 impl<'a> Next<'a> {
-    pub(crate) fn new(chain: &'a Chain, states: &'a States) -> Self {
+    pub(crate) fn new(chain: &'a Chain, state: &'a State) -> Self {
         Self {
             chain,
-            states,
+            state,
             cursor: chain.middlewares.len(),
         }
     }
@@ -264,7 +264,7 @@ impl<'a> Next<'a> {
             let mw = &self.chain.middlewares[self.cursor];
             mw.transform(req, self).await
         } else {
-            self.chain.handler.call(req, self.states).await
+            self.chain.handler.call(req, self.state).await
         }
     }
 }
@@ -503,7 +503,7 @@ impl Endpoint {
 struct MethodNotAllowed(String);
 
 impl Handler for MethodNotAllowed {
-    fn call<'a>(&'a self, _req: Request, _states: &'a States) -> ResponseFut<'a> {
+    fn call<'a>(&'a self, _req: Request, _state: &'a State) -> ResponseFut<'a> {
         Box::pin(ready(method_not_allowed(self.0.clone())))
     }
 }
@@ -512,7 +512,7 @@ impl Handler for MethodNotAllowed {
 struct NotFound;
 
 impl Handler for NotFound {
-    fn call<'a>(&'a self, _req: Request, _states: &'a States) -> ResponseFut<'a> {
+    fn call<'a>(&'a self, _req: Request, _state: &'a State) -> ResponseFut<'a> {
         Box::pin(ready(StatusCode::NOT_FOUND.into_response()))
     }
 }

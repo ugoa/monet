@@ -2,13 +2,13 @@ use std::cell::Cell;
 
 use http::{Method, StatusCode};
 use monet::{
-    Request, Router, States, Worker, get, post,
+    Request, Router, State, Worker, get, post,
     test_util::{TestClient, text},
 };
 
 struct Hits(Cell<u32>);
 
-fn app() -> (Router, States) {
+fn app() -> (Router, State) {
     let router = Router::new()
         .at(
             "/hits",
@@ -33,11 +33,11 @@ fn app() -> (Router, States) {
             "/echo",
             post(async |req: Request| req.into_bytes().await.unwrap()),
         );
-    (router, States::new().add(Hits(Cell::new(0))))
+    (router, State::new().add(Hits(Cell::new(0))))
 }
 
 #[test]
-fn a_request_reaches_its_route_with_the_apps_states() {
+fn a_request_reaches_its_route_with_the_apps_state() {
     monet::block_on(async {
         let client = TestClient::new(app());
         assert_eq!(text(client.get("/hits").await).await, "0");
@@ -62,9 +62,9 @@ fn tasks_wait_for_run_tasks_and_include_the_ones_they_spawn() {
         let client = TestClient::new(app());
         let response = client.post("/later");
         assert_eq!(response.await.status(), StatusCode::ACCEPTED);
-        assert_eq!(client.states().expect::<Hits>().0.get(), 0);
+        assert_eq!(client.state().expect::<Hits>().0.get(), 0);
         client.run_tasks().await;
-        assert_eq!(client.states().expect::<Hits>().0.get(), 11);
+        assert_eq!(client.state().expect::<Hits>().0.get(), 11);
     });
 }
 

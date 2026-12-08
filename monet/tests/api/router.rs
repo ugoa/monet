@@ -85,12 +85,12 @@ mod basic {
     }
 }
 
-mod states {
+mod state {
     use std::cell::Cell;
 
     use http::HeaderValue;
     use monet::{
-        Middleware, Next, Request, Response, Router, States, get,
+        Middleware, Next, Request, Response, Router, State, get,
         response::ResponseFut,
         test_util::{TestClient, text},
     };
@@ -157,7 +157,7 @@ mod states {
     impl Middleware for AuditMw {
         fn transform<'a>(&'a self, req: Request, next: Next<'a>) -> ResponseFut<'a> {
             Box::pin(async move {
-                let audit = next.states.expect::<Audit>();
+                let audit = next.state.expect::<Audit>();
                 audit.0.set(audit.0.get() + 10);
                 next.run(req).await
             })
@@ -168,8 +168,8 @@ mod states {
         Router::new().at("/login", get(login)).at("/who", get(who))
     }
 
-    fn all_states() -> States {
-        States::new()
+    fn all_states() -> State {
+        State::new()
             .add(Auth(Cell::new(0)))
             .add(Visits(Cell::new(0)))
             .add(Config("hello"))
@@ -178,26 +178,45 @@ mod states {
 
     #[test]
     fn states_are_found_by_type() {
-        let states = States::new().add(Auth(Cell::new(1))).add(Config("c"));
+        let state = State::new().add(Auth(Cell::new(1))).add(Config("c"));
 
-        assert_eq!(states.len(), 2);
-        assert!(states.contains::<Auth>() && states.contains::<Config>());
-        assert!(!states.contains::<Visits>());
-        assert_eq!(states.expect::<Auth>().0.get(), 1);
-        assert_eq!(states.expect::<Config>().0, "c");
-        assert!(states.get::<Visits>().is_none());
+        assert_eq!(state.len(), 2);
+        assert!(state.contains::<Auth>() && state.contains::<Config>());
+        assert!(!state.contains::<Visits>());
+        assert_eq!(state.expect::<Auth>().0.get(), 1);
+        assert_eq!(state.expect::<Config>().0, "c");
+        assert!(state.get::<Visits>().is_none());
+    }
+
+    #[test]
+    fn a_handler_and_a_middleware_can_take_the_whole_state() {
+        async fn count(req: Request, next: Next<'_>, state: &State) -> Response {
+            let visits = state.expect::<Visits>();
+            visits.0.set(visits.0.get() + 1);
+            next.run(req).await
+        }
+        async fn show(_req: Request, state: &State, cfg: &Config) -> String {
+            format!("{} {}", cfg.0, state.expect::<Visits>().0.get())
+        }
+
+        let router = Router::new().at("/", get(show)).wrap(count);
+        let state = State::new().add(Config("visits")).add(Visits(Cell::new(0)));
+        let client = TestClient::new((router, state));
+        monet::block_on(async {
+            assert_eq!(text(client.get("/").await).await, "visits 1");
+        });
     }
 
     #[test]
     #[should_panic(expected = "was added twice")]
     fn the_same_state_type_can_not_be_added_twice() {
-        let _ = States::new().add(Config("a")).add(Config("b"));
+        let _ = State::new().add(Config("a")).add(Config("b"));
     }
 
     #[test]
     #[should_panic(expected = "no state of type")]
     fn expect_panics_for_a_missing_state() {
-        States::new().add(Config("a")).expect::<Visits>();
+        State::new().add(Config("a")).expect::<Visits>();
     }
 
     #[test]
@@ -231,7 +250,7 @@ mod states {
             assert_eq!(seen[1], ("login #1".to_string(), "hello-2".to_string()));
             assert_eq!(seen[2], ("login #2".to_string(), "hello-3".to_string()));
             assert_eq!(seen[3], ("2 login(s)".to_string(), "hello-4".to_string()));
-            assert_eq!(client.states().expect::<Audit>().0.get(), 40);
+            assert_eq!(client.state().expect::<Audit>().0.get(), 40);
         });
     }
 
@@ -273,8 +292,8 @@ mod states {
             .at("/backward", get(backward))
             .wrap(mw_forward)
             .wrap(mw_backward);
-        let states = States::new().add(Auth(Cell::new(7))).add(Config("c"));
-        let client = TestClient::new((router, states));
+        let state = State::new().add(Auth(Cell::new(7))).add(Config("c"));
+        let client = TestClient::new((router, state));
 
         monet::block_on(async {
             for uri in ["/forward", "/backward"] {
@@ -292,8 +311,8 @@ mod states {
     #[rustfmt::skip]
 numbered_states!(P1, P2, P3, P4, P5, P6, P7, P8, P9, P10, P11, P12, P13, P14, P15, P16, P17, P18, P19, P20, P21, P22, P23);
 
-    fn numbered_states() -> States {
-        States::new()
+    fn numbered_states() -> State {
+        State::new()
             .add(P1(1))
             .add(P2(2))
             .add(P3(3))

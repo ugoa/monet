@@ -4,9 +4,7 @@ use std::{
     time::Duration,
 };
 
-use monet::{
-    Path, Request, Router, ShutdownHandle, States, get, response::Result, rt::time::sleep,
-};
+use monet::{Path, Request, Router, ShutdownHandle, State, get, response::Result, rt::time::sleep};
 use serde::Deserialize;
 use tracing_subscriber::filter::LevelFilter;
 
@@ -46,7 +44,7 @@ fn main() {
             .at("/slow", get(slow))
             .at("/log/{text}", get(log))
             .at("/quit", get(quit));
-        (router, States::new().add(buffer.clone()))
+        (router, State::new().add(buffer.clone()))
     })
     .bind("127.0.0.1:9527")
     .workers(2)

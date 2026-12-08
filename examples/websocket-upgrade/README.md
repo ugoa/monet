@@ -2,7 +2,7 @@
 
 A handler checks the WebSocket handshake with `req.into_websocket()`, and its callback talks to the
 client once the connection is upgraded. The callback runs on the worker that served the request,
-so it can borrow the worker's states, which needn't be `Send`.
+so it can borrow the worker's state, which needn't be `Send`.
 
 ## Usage
 

@@ -1,7 +1,7 @@
 use std::cell::{Cell, RefCell};
 
 use http::{HeaderValue, StatusCode};
-use monet::{IntoResponse, Middleware, Next, Request, Response, ResponseFut, Router, States, get};
+use monet::{IntoResponse, Middleware, Next, Request, Response, ResponseFut, Router, State, get};
 
 async fn log(req: Request, next: Next<'_>) -> Response {
     println!("{} {}", req.method(), req.uri());
@@ -53,7 +53,7 @@ struct RequireToken;
 impl Middleware for RequireToken {
     fn transform<'a>(&'a self, req: Request, next: Next<'a>) -> ResponseFut<'a> {
         Box::pin(async move {
-            let tokens = next.states.expect::<Tokens>();
+            let tokens = next.state.expect::<Tokens>();
             let token = req.headers().get("token").and_then(|v| v.to_str().ok());
             match token {
                 Some(token) if tokens.0.contains(&token) => next.run(req).await,
@@ -96,11 +96,11 @@ fn main() {
             .at("/panic", get(panics))
             .wrap(log);
 
-        let states = States::new()
+        let state = State::new()
             .add(Hits::default())
             .add(AuditLog::default())
             .add(Tokens(vec!["secret"]));
-        (router, states)
+        (router, state)
     })
     .bind("127.0.0.1:9527")
     .workers(1)

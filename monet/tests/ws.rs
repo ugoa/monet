@@ -13,7 +13,7 @@ use std::{
 };
 
 use monet::{
-    Request, Response, Router, Server, States, get,
+    Request, Response, Router, Server, State, get,
     response::Result,
     stream::StreamExt,
     websocket::{CloseCode, CloseFrame, Error, Message, WebSocket},
@@ -89,6 +89,15 @@ async fn greets(req: Request) -> Result<Response> {
         }))
 }
 
+async fn greets_from_the_whole_state(req: Request) -> Result<Response> {
+    Ok(req
+        .into_websocket()?
+        .on_upgrade(async |mut socket: WebSocket, state: &State| {
+            let greeting = state.expect::<Greeting>().0;
+            socket.send(Message::text(greeting)).await.unwrap();
+        }))
+}
+
 async fn needs_missing_state(req: Request) -> Result<Response> {
     Ok(req
         .into_websocket()?
@@ -157,11 +166,12 @@ fn serve(port: u16) {
                 .at("/panics", get(panics))
                 .at("/plain", get(plain))
                 .at("/greets", get(greets))
+                .at("/whole-state", get(greets_from_the_whole_state))
                 .at("/missing", get(needs_missing_state))
                 .at("/small", get(small))
                 .at("/keepalive", get(keepalive))
                 .at("/same-site", get(same_site));
-            (router, States::new().add(Greeting("hi from a state")))
+            (router, State::new().add(Greeting("hi from a state")))
         })
         .bind(("127.0.0.1", port))
         .workers(1)
@@ -403,10 +413,18 @@ fn read_to_end(socket: &mut tungstenite::WebSocket<TcpStream>) -> Vec<Message> {
 }
 
 #[test]
-fn a_callback_borrows_the_workers_states() {
+fn a_callback_borrows_the_workers_state() {
     serve(39670);
     let (mut socket, _) =
         tungstenite::client("ws://127.0.0.1:39670/greets", connect(39670)).unwrap();
+    assert_eq!(socket.read().unwrap(), Message::text("hi from a state"));
+}
+
+#[test]
+fn a_callback_can_take_the_whole_state() {
+    serve(39702);
+    let (mut socket, _) =
+        tungstenite::client("ws://127.0.0.1:39702/whole-state", connect(39702)).unwrap();
     assert_eq!(socket.read().unwrap(), Message::text("hi from a state"));
 }
 

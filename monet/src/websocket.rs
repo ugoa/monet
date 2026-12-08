@@ -28,7 +28,7 @@
 //! }
 //! ```
 //!
-//! The callback can also borrow the worker's states, as a handler does. The callback can wait for
+//! The callback can also borrow the worker's state, as a handler does. The callback can wait for
 //! the server to stop with [`WebSocket::server_stopping`], and end the socket with
 //! [`WebSocket::close`].
 //!
@@ -65,7 +65,7 @@ use hyper::{
 use thiserror::Error as ThisError;
 
 use crate::{
-    Request, ShutdownHandle, States,
+    Request, ShutdownHandle, State,
     error::{impl_rejection, reject},
     middleware::body_limit::DEFAULT_BODY_LIMIT,
     response::{IntoResponse, Response},
@@ -306,7 +306,7 @@ impl WebSocketUpgrade {
     /// Panics if the worker lacks one of the states, so the handler answers with a `500`.
     pub fn on_upgrade<M>(self, callback: impl IntoSocketCallback<M>) -> Response {
         let SocketCallback { run, needs } = callback.into_callback();
-        self.slot.queue.check_states("on_upgrade", &needs);
+        self.slot.queue.check_state("on_upgrade", &needs);
 
         let on_upgrade = self.on_upgrade;
         let protocol = self.protocol.clone();
@@ -314,7 +314,7 @@ impl WebSocketUpgrade {
             .max_message_size(Some(self.max_message_size))
             .max_frame_size(Some(self.max_message_size));
         let keepalive = self.keepalive;
-        self.slot.task.set(Some(Box::new(move |states: &States| {
+        self.slot.task.set(Some(Box::new(move |state: &State| {
             Box::pin(async move {
                 let upgraded = match on_upgrade.await {
                     Ok(upgraded) => upgraded,
@@ -332,9 +332,9 @@ impl WebSocketUpgrade {
                     ending: None,
                     keepalive: keepalive.map(Keepalive::new),
                     timed_out: false,
-                    shutdown: states.expect::<ShutdownHandle>().clone(),
+                    shutdown: state.expect::<ShutdownHandle>().clone(),
                 };
-                run(socket, states).await;
+                run(socket, state).await;
             })
         })));
 
@@ -552,8 +552,8 @@ impl Sink<Message> for WebSocket {
 
 type SocketFut<'a> = Pin<Box<dyn Future<Output = ()> + 'a>>;
 /// A WebSocket that a handler accepted, to run once the connection hands the socket over.
-pub(crate) type SocketTask = Box<dyn for<'a> FnOnce(&'a States) -> SocketFut<'a>>;
-type Callback = Box<dyn for<'a> FnOnce(WebSocket, &'a States) -> SocketFut<'a>>;
+pub(crate) type SocketTask = Box<dyn for<'a> FnOnce(&'a State) -> SocketFut<'a>>;
+type Callback = Box<dyn for<'a> FnOnce(WebSocket, &'a State) -> SocketFut<'a>>;
 
 /// Where a request that asks for an upgrade keeps the WebSocket task that its handler starts, so
 /// that the connection can run it: an HTTP/1.1 connection once hyper hands the connection over,
@@ -561,7 +561,7 @@ type Callback = Box<dyn for<'a> FnOnce(WebSocket, &'a States) -> SocketFut<'a>>;
 #[derive(Clone)]
 pub(crate) struct SocketSlot {
     task: Rc<Cell<Option<SocketTask>>>,
-    /// The worker's queue, which knows the worker's states.
+    /// The worker's queue, which knows the worker's state.
     queue: Rc<Queue>,
 }
 
@@ -570,10 +570,7 @@ impl SocketSlot {
     /// request that asks for an upgrade, and only such a request gets a slot, in monet's own
     /// extensions, because the slot isn't `Send`. The slot comes back too, to take the task from
     /// once the handler has answered.
-    pub(crate) fn attach(
-        req: hyper::Request<Incoming>,
-        states: &States,
-    ) -> (Request, Option<Self>) {
+    pub(crate) fn attach(req: hyper::Request<Incoming>, state: &State) -> (Request, Option<Self>) {
         let mut req = Request::from(req);
         if req.hyper_extensions().get::<OnUpgrade>().is_none() {
             return (req, None);
@@ -584,7 +581,7 @@ impl SocketSlot {
         }
         let slot = Self {
             task: Rc::default(),
-            queue: Rc::clone(&states.expect::<crate::Worker>().0),
+            queue: Rc::clone(&state.expect::<crate::Worker>().0),
         };
         req.insert_ext(slot.clone());
         (req, Some(slot))
@@ -597,8 +594,8 @@ impl SocketSlot {
 }
 
 /// Runs a WebSocket that a handler accepted, until its callback returns.
-pub(crate) async fn run(task: SocketTask, states: &States) {
-    if AssertUnwindSafe(task(states)).catch_unwind().await.is_err() {
+pub(crate) async fn run(task: SocketTask, state: &State) {
+    if AssertUnwindSafe(task(state)).catch_unwind().await.is_err() {
         tracing::error!("a WebSocket task panicked");
     }
 }
@@ -610,9 +607,9 @@ pub struct SocketCallback {
 }
 
 #[doc(hidden)]
-pub struct NoStatesCallback;
+pub struct NoStateCallback;
 #[doc(hidden)]
-pub struct StatesCallback<T>(PhantomData<fn() -> T>);
+pub struct StateCallback<T>(PhantomData<fn() -> T>);
 
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
@@ -626,13 +623,13 @@ pub trait IntoSocketCallback<M>: 'static {
     fn into_callback(self) -> SocketCallback;
 }
 
-impl<F> IntoSocketCallback<NoStatesCallback> for F
+impl<F> IntoSocketCallback<NoStateCallback> for F
 where
     F: AsyncFnOnce(WebSocket) + 'static,
 {
     fn into_callback(self) -> SocketCallback {
         SocketCallback {
-            run: Box::new(move |socket, _states| Box::pin(async move { self(socket).await })),
+            run: Box::new(move |socket, _state| Box::pin(async move { self(socket).await })),
             needs: Vec::new(),
         }
     }
@@ -640,15 +637,15 @@ where
 
 macro_rules! impl_socket_callback {
     ($($a:ident),+) => {
-        impl<F, $($a),+> IntoSocketCallback<StatesCallback<($($a,)+)>> for F
+        impl<F, $($a),+> IntoSocketCallback<StateCallback<($($a,)+)>> for F
         where
             F: AsyncFnOnce(WebSocket, $(&$a),+) + 'static,
             $($a: 'static,)+
         {
             fn into_callback(self) -> SocketCallback {
                 SocketCallback {
-                    run: Box::new(move |socket, states: &States| {
-                        Box::pin(async move { self(socket, $(states.expect::<$a>()),+).await })
+                    run: Box::new(move |socket, state: &State| {
+                        Box::pin(async move { self(socket, $(state.expect::<$a>()),+).await })
                     }),
                     needs: vec![$(StateMetadata::of::<$a>()),+],
                 }

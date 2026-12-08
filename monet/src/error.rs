@@ -209,7 +209,7 @@ pub struct RenderError(pub(crate) RenderErrorKind);
 #[derive(ThisError, Debug)]
 pub(crate) enum RenderErrorKind {
     #[error(
-        "There is no `View` on this thread. Add one to the states in the app factory; `render!` \
+        "There is no `View` on this thread. Add one to the state in the app factory; `render!` \
          works in handlers, middleware and jobs, which run on a worker's thread"
     )]
     NoView,

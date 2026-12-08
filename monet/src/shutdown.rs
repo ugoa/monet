@@ -42,7 +42,7 @@ impl ShutdownHandle {
 
 // `Sse` ends its stream when the server starts a graceful stop, because an open event stream
 // would otherwise keep every stop waiting until the shutdown timeout. It becomes a response in
-// `into_response`, which sees neither the request nor the states, so each worker records its
+// `into_response`, which sees neither the request nor the state, so each worker records its
 // server's shutdown here when it starts, and `Sse` reads it from there.
 thread_local! {
     /// The shutdown of the server whose worker runs on this thread, if any.

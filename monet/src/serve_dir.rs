@@ -32,7 +32,7 @@ use crate::{
         content_encoding::{Encoding, PrecompressedVariants, encodings},
         open_file::{FileOpened, FileRequestExtent, OpenFileOutput, RangeError},
     },
-    state::States,
+    state::State,
 };
 
 const DEFAULT_CAPACITY: NonZeroUsize = NonZeroUsize::new(256 * 1024).unwrap();
@@ -260,7 +260,7 @@ impl ServeDir {
 }
 
 impl Handler for ServeDir {
-    fn call<'a>(&'a self, req: Request, states: &'a States) -> ResponseFut<'a> {
+    fn call<'a>(&'a self, req: Request, state: &'a State) -> ResponseFut<'a> {
         Box::pin(async move {
             if ![Method::GET, Method::HEAD].contains(req.method()) {
                 return method_not_allowed("GET, HEAD".to_string());
@@ -276,7 +276,7 @@ impl Handler for ServeDir {
                 .variant
                 .build_and_validate_path(&self.base, requested_path)
             else {
-                return self.call_fallback(states, req).await;
+                return self.call_fallback(state, req).await;
             };
 
             let buf_chunk_size = self.buf_chunk_size;
@@ -317,7 +317,7 @@ impl Handler for ServeDir {
                     .into_response(),
 
                 Ok(OpenFileOutput::FileNotFound | OpenFileOutput::InvalidFilename) => {
-                    self.call_fallback(states, req).await
+                    self.call_fallback(state, req).await
                 }
 
                 Ok(OpenFileOutput::PreconditionFailed) => {
@@ -360,7 +360,7 @@ impl Handler for ServeDir {
                             | ErrorKind::InvalidFilename
                     ) =>
                 {
-                    self.call_fallback(states, req).await
+                    self.call_fallback(state, req).await
                 }
 
                 Err(err) => {
@@ -373,9 +373,9 @@ impl Handler for ServeDir {
 }
 
 impl ServeDir {
-    async fn call_fallback(&self, states: &States, req: Request) -> Response {
+    async fn call_fallback(&self, state: &State, req: Request) -> Response {
         match &self.fallback {
-            Some(fallback) => fallback.call(req, states).await,
+            Some(fallback) => fallback.call(req, state).await,
             None => StatusCode::NOT_FOUND.into_response(),
         }
     }

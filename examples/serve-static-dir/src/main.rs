@@ -27,7 +27,7 @@ struct Version {
     version: String,
 }
 
-// A ServeDir fallback is an ordinary handler, so it can read path parameters and states.
+// A ServeDir fallback is an ordinary handler, so it can read path parameters and the state.
 async fn missing_doc(req: Request) -> Result<(StatusCode, String)> {
     let Path(Version { version }) = req.path()?;
     let msg = format!("{} is not part of the {version} docs", req.uri().path());

@@ -1,17 +1,17 @@
 //! Testing an app without starting a server. It is for monet's own tests, and not part of the
 //! public API: it is `pub` only because the tests in `monet/tests` use it.
 //!
-//! A [`TestClient`] sends requests straight to a router, with the states that a worker would give
+//! A [`TestClient`] sends requests straight to a router, with the state that a worker would give
 //! it, so a test needs no port and no client. It runs on the test's own thread, on whichever
 //! runtime the test starts, such as [`block_on`](crate::block_on).
 //!
 //! ```
-//! use monet::{Request, Router, States, get, test_util::TestClient};
+//! use monet::{Request, Router, State, get, test_util::TestClient};
 //!
 //! struct Greeting(&'static str);
 //!
 //! let router = Router::new().at("/", get(async |_: Request, greeting: &Greeting| greeting.0));
-//! let client = TestClient::new((router, States::new().add(Greeting("hello"))));
+//! let client = TestClient::new((router, State::new().add(Greeting("hello"))));
 //! monet::block_on(async {
 //!     let response = client.get("/").await;
 //!     assert_eq!(response.status(), 200);
@@ -48,7 +48,7 @@ use http::{HeaderName, HeaderValue, Method};
 use http_body_util::BodyExt;
 
 use crate::{
-    IntoApp, Request, Response, ResponseFut, Router, ShutdownHandle, States, Worker,
+    IntoApp, Request, Response, ResponseFut, Router, ShutdownHandle, State, Worker,
     body::Body,
     shutdown::Control,
     worker::{Queue, TaskFut},
@@ -56,28 +56,28 @@ use crate::{
 
 /// Sends requests to an app's router, as a worker of a running server would.
 ///
-/// Its states are the app's, with the [`Worker`] and [`ShutdownHandle`] that a worker adds, so a
+/// Its state is the app's, with the [`Worker`] and [`ShutdownHandle`] that a worker adds, so a
 /// handler that spawns a background task works as it does in a server. The tasks wait until
 /// [`run_tasks`](Self::run_tasks) runs them.
 pub struct TestClient {
     router: Router,
-    states: States,
+    state: State,
     queue: Rc<Queue>,
 }
 
 impl TestClient {
-    /// Takes the app as a server's initializer returns it: a router, or a router and its states.
+    /// Takes the app as a server's initializer returns it: a router, or a router and its state.
     pub fn new(app: impl IntoApp) -> Self {
-        let (router, mut states) = app.into_app();
-        if !states.contains::<ShutdownHandle>() {
-            states = states.add(ShutdownHandle(Control::new()));
+        let (router, mut state) = app.into_app();
+        if !state.contains::<ShutdownHandle>() {
+            state = state.add(ShutdownHandle(Control::new()));
         }
         let (worker, queue) = Worker::new();
-        let states = states.add(worker);
-        queue.set_states(&states);
+        let state = state.add(worker);
+        queue.set_state(&state);
         Self {
             router,
-            states,
+            state,
             queue,
         }
     }
@@ -88,9 +88,9 @@ impl TestClient {
     pub fn send(&self, req: impl Into<Request>) -> ResponseFut<'_> {
         let req = req.into();
         let head = req.method() == Method::HEAD;
-        let response = self.router.dispatch(req, &self.states);
+        let response = self.router.dispatch(req, &self.state);
         #[cfg(feature = "view")]
-        let response = crate::view::scoped(self.states.get::<crate::View>().cloned(), response);
+        let response = crate::view::scoped(self.state.get::<crate::View>().cloned(), response);
         if !head {
             return response;
         }
@@ -152,9 +152,9 @@ impl TestClient {
         let mut tasks = FutureGroup::<TaskFut<'_>>::new();
         poll_fn(|cx| {
             #[cfg(feature = "view")]
-            crate::view::enter(self.states.get::<crate::View>().cloned());
+            crate::view::enter(self.state.get::<crate::View>().cloned());
             // Each poll starts the tasks that were queued, so the last one leaves the queue empty.
-            while self.queue.poll(cx, &self.states, &mut tasks).is_ready() {}
+            while self.queue.poll(cx, &self.state, &mut tasks).is_ready() {}
             if tasks.is_empty() {
                 Poll::Ready(())
             } else {
@@ -164,9 +164,9 @@ impl TestClient {
         .await
     }
 
-    /// The states that handlers get, to check what a request changed.
-    pub fn states(&self) -> &States {
-        &self.states
+    /// The state that handlers get, to check what a request changed.
+    pub fn state(&self) -> &State {
+        &self.state
     }
 }
 

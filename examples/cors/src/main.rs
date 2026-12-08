@@ -5,7 +5,7 @@ use std::{
 
 use http::{Method, StatusCode, header};
 use monet::{
-    Cors, Html, IntoResponse, Json, Next, Request, Response, Router, States, get, response::Result,
+    Cors, Html, IntoResponse, Json, Next, Request, Response, Router, State, get, response::Result,
 };
 use serde::{Deserialize, Serialize};
 
@@ -93,7 +93,7 @@ fn main() {
             .wrap(cors.clone())
             .wrap(log);
         let router = Router::new().at("/", get(page)).merge(api);
-        (router, States::new().add(Note::default()))
+        (router, State::new().add(Note::default()))
     })
     .workers(1)
     .bind("127.0.0.1:9527")
