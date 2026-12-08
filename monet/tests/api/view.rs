@@ -365,3 +365,46 @@ fn hidden_files_and_folders_are_skipped() {
     );
     assert!(dir.render(|| render!(".git/HEAD")).is_err());
 }
+
+#[cfg(unix)]
+#[test]
+fn links_are_followed_except_hidden_ones() {
+    use std::os::unix::fs::symlink;
+
+    let shared = Views::new(&[("nav.html", "nav")]);
+    let dir = Views::new(&[("page.html", "{% include 'shared/nav.html' %}")]);
+    symlink(&shared.0, dir.0.join("shared")).unwrap();
+    // Emacs marks a file that is being edited with a link like this one, which leads nowhere.
+    symlink("user@host.1234", dir.0.join(".#page.html")).unwrap();
+    let page = dir.render(|| render!("page.html"));
+    assert_eq!(page.unwrap().into_string(), "nav");
+
+    symlink("nowhere.html", dir.0.join("broken.html")).unwrap();
+    let path = dir.0.clone();
+    let message = panic_message(move || {
+        View::new(&path);
+    });
+    assert!(message.contains("broken.html"), "{message}");
+    assert!(message.contains("No such file"), "{message}");
+}
+
+#[test]
+fn the_directory_itself_can_be_hidden() {
+    let dir = Views::new(&[(".templates/page.html", "page")]);
+    let state = State::new().add(View::new(dir.0.join(".templates")));
+    let page = in_handler(state, || render!("page.html"));
+    assert_eq!(page.unwrap().into_string(), "page");
+}
+
+#[test]
+fn a_file_in_place_of_the_directory_panics() {
+    let dir = Views::new(&[("page.html", "page")]);
+    let path = dir.0.join("page.html");
+    let message = panic_message({
+        let path = path.clone();
+        move || {
+            View::new(&path);
+        }
+    });
+    assert!(message.contains(&path.display().to_string()), "{message}");
+}

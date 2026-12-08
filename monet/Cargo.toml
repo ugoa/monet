@@ -18,7 +18,7 @@ multipart = ["dep:multer", "dep:send_wrapper", "send_wrapper/futures"]
 compression = ["dep:flate2", "dep:brotli", "dep:zstd"]
 http2 = ["hyper/http2"]
 tls = ["http2", "dep:rustls", "dep:tokio-rustls", "compio?/rustls"]
-view = ["dep:minijinja"]
+view = ["dep:minijinja", "dep:walkdir"]
 
 [dependencies]
 hyper = { version = "1.13.0", features = ["http1", "server"] }
@@ -65,6 +65,7 @@ zstd = { version = "0.14", optional = true }
 rustls = { version = "0.23.27", default-features = false, features = ["std", "tls12"], optional = true }
 tokio-rustls = { version = "0.26.4", default-features = false, features = ["tls12"], optional = true }
 minijinja = { version = "3.1.0", features = ["serde"], optional = true }
+walkdir = { version = "3.0.0", optional = true }
 
 [dev-dependencies]
 futures-lite = "2.6.1"

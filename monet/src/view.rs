@@ -23,13 +23,7 @@
 //! .run();
 //! ```
 
-use std::{
-    cell::RefCell,
-    collections::BTreeMap,
-    fs, io,
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use std::{cell::RefCell, collections::BTreeMap, fs, path::Path, sync::Arc};
 
 use http::{HeaderValue, header::CONTENT_TYPE};
 use mime::Mime;
@@ -38,6 +32,7 @@ use minijinja::{
     value::{Serde, merge_maps},
 };
 use serde::Serialize;
+use walkdir::WalkDir;
 
 use crate::{
     IntoResponse, NEVER_FAIL, Response, ResponseFut,
@@ -110,11 +105,9 @@ impl View {
     /// names the absolute path, and for a syntax error, the template and the line.
     pub fn new(dir: impl AsRef<Path>) -> Self {
         let dir = std::path::absolute(dir.as_ref()).unwrap_or_else(|_| dir.as_ref().to_owned());
-        let mut files = Vec::new();
-        if let Err(err) = find_templates(&dir, &dir, &mut files) {
+        if let Err(err) = fs::read_dir(&dir) {
             panic!("can't read the templates in {}: {err}", dir.display());
         }
-        files.sort();
 
         let mut env = Environment::new();
         env.set_auto_escape_callback(|name| {
@@ -124,8 +117,30 @@ impl View {
                 AutoEscape::None
             }
         });
-        for (name, path) in files {
-            let source = fs::read_to_string(&path)
+        let entries = WalkDir::new(&dir)
+            .min_depth(1)
+            .follow_links(true)
+            .sort_by_file_name()
+            .into_iter()
+            .filter_entry(|entry| !is_hidden(entry.path()));
+        for entry in entries {
+            let entry = match entry {
+                Ok(entry) if entry.file_type().is_dir() => continue,
+                Ok(entry) => entry,
+                Err(err) if err.path().is_some_and(is_hidden) => continue,
+                Err(err) => match err.io_error() {
+                    Some(cause) => panic!("{err}: {cause}"),
+                    None => panic!("{err}"),
+                },
+            };
+            let path = entry.path();
+            let parts: Vec<_> = entry
+                .relative_path()
+                .iter()
+                .map(|part| part.to_string_lossy())
+                .collect();
+            let name = parts.join("/");
+            let source = fs::read_to_string(path)
                 .unwrap_or_else(|err| panic!("can't read the template {}: {err}", path.display()));
             if let Err(err) = env.add_template_owned(name, source) {
                 panic!("the template {} is invalid: {err}", path.display());
@@ -142,6 +157,11 @@ impl View {
             content_type: content_type(name),
         })
     }
+}
+
+fn is_hidden(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|name| name.to_string_lossy().starts_with('.'))
 }
 
 /// The type of the last extension in a template's name that has a known one, or else HTML.
@@ -166,27 +186,6 @@ impl Default for View {
     fn default() -> Self {
         Self::new("templates")
     }
-}
-
-/// Adds the files in `dir` to `out`, each with its name relative to `root`.
-fn find_templates(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) -> io::Result<()> {
-    for entry in fs::read_dir(dir)? {
-        let path = entry?.path();
-        let hidden = path
-            .file_name()
-            .is_some_and(|name| name.to_string_lossy().starts_with('.'));
-        if hidden {
-            continue;
-        }
-        if path.is_dir() {
-            find_templates(root, &path, out)?;
-        } else {
-            let relative = path.strip_prefix(root).unwrap_or(&path);
-            let parts: Vec<_> = relative.iter().map(|part| part.to_string_lossy()).collect();
-            out.push((parts.join("/"), path));
-        }
-    }
-    Ok(())
 }
 
 thread_local! {
