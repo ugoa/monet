@@ -57,12 +57,9 @@ where
 #[doc(hidden)]
 pub struct Job<J, K>(pub(crate) J, pub(crate) PhantomData<fn() -> K>);
 
-#[doc(hidden)]
-pub struct FutureForm;
-#[doc(hidden)]
-pub struct NoArgsForm;
-#[doc(hidden)]
-pub struct HandleForm;
+struct FutureForm;
+struct NoArgsForm;
+struct HandleForm;
 
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
