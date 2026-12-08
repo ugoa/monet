@@ -965,13 +965,13 @@ mod unix_socket {
 mod view {
     use std::{fs, thread};
 
-    use monet::{Html, Request, Router, Server, State, View, get, render, response::Result};
+    use monet::{Page, Request, Router, Server, State, View, get, render};
 
     use super::accepting::{connect, get_and_close};
 
-    async fn hello(_req: Request) -> Result<Html<String>> {
+    async fn hello(_req: Request) -> Page {
         let worker = format!("{:?}", thread::current().id());
-        Ok(render!("hello.html", worker)?)
+        render!("hello.html", worker)
     }
 
     #[test]

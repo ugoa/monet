@@ -9,7 +9,7 @@ mod store;
 mod store;
 
 use monet::{
-    Form, Html, Path, Request, Router, ServeDir, State, View, get, post, render, router::delete,
+    Form, Path, Rendered, Request, Router, ServeDir, State, View, get, post, render, router::delete,
 };
 use serde::{Deserialize, Serialize};
 use tracing_subscriber::EnvFilter;
@@ -84,37 +84,37 @@ async fn list(store: &Store) -> Result<TodoList, AppError> {
     Ok(TodoList { todos, left, done })
 }
 
-async fn render_list(store: &Store) -> Result<Html, AppError> {
+async fn render_list(store: &Store) -> Result<Rendered, AppError> {
     let list = list(store).await?;
     Ok(render!("todos.html", ..list)?)
 }
 
-async fn index(_req: Request, store: &Store) -> Result<Html, AppError> {
+async fn index(_req: Request, store: &Store) -> Result<Rendered, AppError> {
     let list = list(store).await?;
     Ok(render!("index.html", ..list)?)
 }
 
-async fn add(req: Request, store: &Store) -> Result<Html, AppError> {
+async fn add(req: Request, store: &Store) -> Result<Rendered, AppError> {
     let Form(TitleForm { title }) = req.into_form().await?;
     let title = valid_title(&title, "#form-error".to_owned())?;
     store.add(title).await?;
     render_list(store).await
 }
 
-async fn show(req: Request, store: &Store) -> Result<Html, AppError> {
+async fn show(req: Request, store: &Store) -> Result<Rendered, AppError> {
     let Path(TodoId { id }) = req.path()?;
     let todo = store.get(id).await?.ok_or(AppError::NotFound)?;
     // A variable alone keeps its name: the template sees `{{ todo }}`.
     Ok(render!("item.html", todo)?)
 }
 
-async fn edit(req: Request, store: &Store) -> Result<Html, AppError> {
+async fn edit(req: Request, store: &Store) -> Result<Rendered, AppError> {
     let Path(TodoId { id }) = req.path()?;
     let todo = store.get(id).await?.ok_or(AppError::NotFound)?;
     Ok(render!("edit.html", todo)?)
 }
 
-async fn rename(req: Request, store: &Store) -> Result<Html, AppError> {
+async fn rename(req: Request, store: &Store) -> Result<Rendered, AppError> {
     let Path(TodoId { id }) = req.path()?;
     let Form(TitleForm { title }) = req.into_form().await?;
     let title = valid_title(&title, format!("#edit-error-{id}"))?;
@@ -124,7 +124,7 @@ async fn rename(req: Request, store: &Store) -> Result<Html, AppError> {
     render_list(store).await
 }
 
-async fn toggle(req: Request, store: &Store) -> Result<Html, AppError> {
+async fn toggle(req: Request, store: &Store) -> Result<Rendered, AppError> {
     let Path(TodoId { id }) = req.path()?;
     if !store.toggle(id).await? {
         return Err(AppError::NotFound);
@@ -132,7 +132,7 @@ async fn toggle(req: Request, store: &Store) -> Result<Html, AppError> {
     render_list(store).await
 }
 
-async fn remove(req: Request, store: &Store) -> Result<Html, AppError> {
+async fn remove(req: Request, store: &Store) -> Result<Rendered, AppError> {
     let Path(TodoId { id }) = req.path()?;
     if !store.delete(id).await? {
         return Err(AppError::NotFound);
@@ -140,7 +140,7 @@ async fn remove(req: Request, store: &Store) -> Result<Html, AppError> {
     render_list(store).await
 }
 
-async fn clear_completed(_req: Request, store: &Store) -> Result<Html, AppError> {
+async fn clear_completed(_req: Request, store: &Store) -> Result<Rendered, AppError> {
     store.clear_completed().await?;
     render_list(store).await
 }

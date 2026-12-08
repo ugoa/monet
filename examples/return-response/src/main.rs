@@ -1,13 +1,15 @@
 use bytes::Bytes;
 use http::{HeaderMap, HeaderValue, StatusCode, header};
 use monet::{
-    Form, Html, IntoResponse, Json, Path, Redirect, Request, Router,
+    Form, Html, IntoResponse, Json, Page, Path, Redirect, Request, Router, State, View,
     cookie::{Cookie, SameSite},
-    get,
+    get, render,
     response::Result,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+
+const SITE: &str = "http://127.0.0.1:9527";
 
 async fn str(_req: Request) -> &'static str {
     "a static str"
@@ -27,6 +29,19 @@ async fn status_and_body(_req: Request) -> (StatusCode, &'static str) {
 
 async fn html(_req: Request) -> Html<&'static str> {
     Html("<!doctype html><h1>Hello from monet</h1>")
+}
+
+/// A rendered template. Its name decides the `Content-Type`, here `text/html`.
+async fn page(_req: Request) -> Page {
+    render!("page.html", title => "Hello from a template")
+}
+
+async fn robots(_req: Request) -> Page {
+    render!("robots.txt", site => SITE)
+}
+
+async fn sitemap(_req: Request) -> Page {
+    render!("sitemap.xml", site => SITE, paths => ["/html", "/page"])
 }
 
 async fn json(_req: Request) -> Json<Value> {
@@ -151,13 +166,17 @@ async fn builder(_req: Request) -> http::Response<String> {
 }
 
 fn main() {
-    monet::Server::new(|| {
-        Router::new()
+    let view = View::new(concat!(env!("CARGO_MANIFEST_DIR"), "/templates"));
+    monet::Server::new(move || {
+        let router = Router::new()
             .at("/str", get(str))
             .at("/string", get(string))
             .at("/status", get(status))
             .at("/status-and-body", get(status_and_body))
             .at("/html", get(html))
+            .at("/page", get(page))
+            .at("/robots.txt", get(robots))
+            .at("/sitemap.xml", get(sitemap))
             .at("/json", get(json))
             .at("/form", get(form))
             .at("/bytes", get(bytes))
@@ -172,7 +191,8 @@ fn main() {
             .at("/cookies/clear", get(clear_cookie))
             .at("/redirect", get(redirect))
             .at("/empty", get(empty))
-            .at("/builder", get(builder))
+            .at("/builder", get(builder));
+        (router, State::new().add(view.clone()))
     })
     .bind("127.0.0.1:9527")
     .run();

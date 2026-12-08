@@ -8,7 +8,8 @@ use std::{
 use http::{StatusCode, header};
 use serde::Serialize;
 use monet::{
-    Html, RenderError, Request, Router, State, View, Worker, block_on, get, post, render,
+    IntoResponse, Page, Rendered, Request, Router, State, View, Worker, block_on, get, post,
+    render,
     response::Result,
     test_util::{TestClient, text},
 };
@@ -45,19 +46,17 @@ impl Drop for Views {
     }
 }
 
-type Page = std::result::Result<Html, RenderError>;
-
 /// Calls `page` in a handler, because `render!` works only there, and returns its result.
 fn in_handler(state: State, page: impl Fn() -> Page + 'static) -> Page {
-    struct Rendered(RefCell<Option<Page>>);
-    let handler = async move |_: Request, rendered: &Rendered| {
-        *rendered.0.borrow_mut() = Some(page());
+    struct Output(RefCell<Option<Page>>);
+    let handler = async move |_: Request, output: &Output| {
+        *output.0.borrow_mut() = Some(page());
         "done"
     };
-    let state = state.add(Rendered(RefCell::default()));
+    let state = state.add(Output(RefCell::default()));
     let client = TestClient::new((Router::new().at("/", get(handler)), state));
     block_on(client.get("/"));
-    client.state().expect::<Rendered>().0.take().unwrap()
+    client.state().expect::<Output>().0.take().unwrap()
 }
 
 fn panic_message(f: impl FnOnce() + std::panic::UnwindSafe) -> String {
@@ -91,7 +90,7 @@ fn a_handler_renders_a_page_with_the_workers_view() {
             "<li>{{ todo.title }}{% if todo.done %} (done){% endif %}</li>",
         ),
     ]);
-    async fn list(_: Request) -> Result<Html> {
+    async fn list(_: Request) -> Page {
         let todos = vec![
             Todo {
                 title: "write docs",
@@ -102,7 +101,7 @@ fn a_handler_renders_a_page_with_the_workers_view() {
                 done: false,
             },
         ];
-        Ok(render!("todos/list.html", todos, owner => "ann")?)
+        render!("todos/list.html", todos, owner => "ann")
     }
     let state = State::new().add(View::new(&dir.0));
     let client = TestClient::new((Router::new().at("/", get(list)), state));
@@ -132,29 +131,90 @@ fn the_fields_of_a_struct_become_variables_and_named_ones_win() {
         done: false,
     };
     let page = dir.render(|| render!("todo.html", ..TODO));
-    assert_eq!(page.unwrap().0, "ship (to do)");
+    assert_eq!(page.unwrap().into_string(), "ship (to do)");
     let page = dir.render(|| render!("todo.html", title => "release", ..TODO));
-    assert_eq!(page.unwrap().0, "release (to do)");
+    assert_eq!(page.unwrap().into_string(), "release (to do)");
 }
 
 #[test]
 fn a_template_needs_no_variables_and_a_trailing_comma_is_fine() {
     let dir = Views::new(&[("about.html", "about"), ("hi.html", "hi {{ name }}")]);
     let page = dir.render(|| render!("about.html"));
-    assert_eq!(page.unwrap().0, "about");
+    assert_eq!(page.unwrap().into_string(), "about");
     let name = "ann";
     let page = dir.render(move || render!("hi.html", name,));
-    assert_eq!(page.unwrap().0, "hi ann");
+    assert_eq!(page.unwrap().into_string(), "hi ann");
 }
 
 #[test]
-fn html_templates_escape_values_and_others_dont() {
-    let dir = Views::new(&[("page.html", "{{ v }}"), ("mail.txt", "{{ v }}")]);
-    let v = "<b>hi</b>";
-    let page = dir.render(move || render!("page.html", v));
-    assert_eq!(page.unwrap().0, "&lt;b&gt;hi&lt;&#x2f;b&gt;");
-    let mail = dir.render(move || render!("mail.txt", v));
-    assert_eq!(mail.unwrap().0, v);
+fn the_name_decides_the_content_type_and_the_escaping() {
+    const HTML: &str = "text/html; charset=utf-8";
+    const PLAIN: &str = "text/plain; charset=utf-8";
+    let cases = [
+        ("page.html", HTML, true),
+        ("PAGE2.HTML", HTML, true),
+        ("home.html.j2", HTML, true),
+        ("login.j2", HTML, true),
+        ("users.jinja2", HTML, true),
+        ("admin.jinja", HTML, true),
+        ("v1.2/plain", HTML, true),
+        ("sitemap.xml", "text/xml; charset=utf-8", true),
+        ("feed.rss.j2", "application/rss+xml", true),
+        ("logo.svg", "image/svg+xml", true),
+        ("page.xhtml", "application/xhtml+xml", true),
+        ("mail.txt", PLAIN, false),
+        ("mail2.txt.j2", PLAIN, false),
+        ("users.csv", "text/csv; charset=utf-8", false),
+        ("data.json", "application/json", false),
+        ("page.unknown", PLAIN, false),
+    ];
+    let dir = Views::new(&cases.map(|(name, ..)| (name, "{{ v }}")));
+    async fn page(req: Request) -> Page {
+        render!(&req.uri().path()[1..], v => "<b>")
+    }
+    let state = State::new().add(View::new(&dir.0));
+    let client = TestClient::new((Router::new().at("/{*name}", get(page)), state));
+
+    block_on(async {
+        for (name, content_type, escaped) in cases {
+            let resp = client.get(&format!("/{name}")).await;
+            assert_eq!(resp.headers()[header::CONTENT_TYPE], content_type, "{name}");
+            let expected = if escaped { "&lt;b&gt;" } else { "<b>" };
+            assert_eq!(text(resp).await, expected, "{name}");
+        }
+    });
+}
+
+#[test]
+fn an_included_template_is_escaped_by_its_own_name() {
+    let dir = Views::new(&[
+        (
+            "page.html",
+            "{% include 'nav.j2' %} {% include 'note.txt' %} {{ v }}",
+        ),
+        ("nav.j2", "{{ v }}"),
+        ("note.txt", "{{ v }}"),
+    ]);
+    let page = dir.render(|| render!("page.html", v => "<b>"));
+    assert_eq!(page.unwrap().into_string(), "&lt;b&gt; <b> &lt;b&gt;");
+}
+
+#[test]
+fn a_header_in_front_replaces_the_content_type() {
+    let dir = Views::new(&[("feed.xml", "<feed/>")]);
+    async fn feed(_: Request) -> Result<impl IntoResponse> {
+        let feed = render!("feed.xml")?;
+        Ok(([(header::CONTENT_TYPE, "application/atom+xml")], feed))
+    }
+    let state = State::new().add(View::new(&dir.0));
+    let client = TestClient::new((Router::new().at("/", get(feed)), state));
+    let resp = block_on(client.get("/"));
+    let types: Vec<_> = resp
+        .headers()
+        .get_all(header::CONTENT_TYPE)
+        .iter()
+        .collect();
+    assert_eq!(types, ["application/atom+xml"]);
 }
 
 #[test]
@@ -163,10 +223,10 @@ fn a_render_error_is_a_500_that_hides_the_details() {
         "page.html",
         "<p>secret markup</p>{{ undefined_function() }}",
     )]);
-    async fn page(_: Request) -> Result<Html> {
-        Ok(render!("page.html")?)
+    async fn page(_: Request) -> Page {
+        render!("page.html")
     }
-    async fn missing(_: Request) -> Result<Html> {
+    async fn missing(_: Request) -> Result<Rendered> {
         Ok(render!("nowhere.html")?)
     }
     let router = Router::new()
@@ -195,8 +255,8 @@ fn the_error_names_the_template() {
 
 #[test]
 fn a_worker_without_a_view_fails_when_it_renders() {
-    async fn page(_: Request) -> Result<Html> {
-        Ok(render!("page.html")?)
+    async fn page(_: Request) -> Page {
+        render!("page.html")
     }
     let client = TestClient::new(Router::new().at("/", get(page)));
     block_on(async {
@@ -216,8 +276,8 @@ fn a_worker_without_a_view_fails_when_it_renders() {
 fn clients_on_one_thread_each_render_with_their_own_view() {
     let english = Views::new(&[("hi.html", "hello")]);
     let french = Views::new(&[("hi.html", "bonjour")]);
-    async fn hi(_: Request) -> Result<Html> {
-        Ok(render!("hi.html")?)
+    async fn hi(_: Request) -> Page {
+        render!("hi.html")
     }
     let client = |dir: &Views| {
         let state = State::new().add(View::new(&dir.0));
@@ -245,7 +305,7 @@ fn a_background_task_renders_too() {
     async fn signup(_: Request, worker: &Worker) -> &'static str {
         worker.spawn(async |sent: &Sent| {
             let name = "ann";
-            *sent.0.borrow_mut() = render!("mail.txt", name).unwrap().0;
+            *sent.0.borrow_mut() = render!("mail.txt", name).unwrap().into_string();
         });
         "ok"
     }
@@ -296,6 +356,9 @@ fn hidden_files_and_folders_are_skipped() {
         (".DS_Store", "\u{0}{% if"),
         (".git/HEAD", "{% if"),
     ]);
-    assert_eq!(dir.render(|| render!("page.html")).unwrap().0, "page");
+    assert_eq!(
+        dir.render(|| render!("page.html")).unwrap().into_string(),
+        "page"
+    );
     assert!(dir.render(|| render!(".git/HEAD")).is_err());
 }

@@ -70,6 +70,9 @@ pub use crate::{
     wrappers::{Form, Html, Json, Path, Query, Redirect},
 };
 #[cfg(feature = "view")]
-pub use crate::{error::RenderError, view::View};
+pub use crate::{
+    error::RenderError,
+    view::{Page, Rendered, View},
+};
 
 pub(crate) const NEVER_FAIL: &str = "Shall never fail. File a bug if it does";

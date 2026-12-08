@@ -1,4 +1,4 @@
-//! HTML pages from Jinja templates, with the `view` feature, which is on by default.
+//! HTML pages and other text from Jinja templates, with the `view` feature, which is on by default.
 //!
 //! A [`View`] loads every template in a directory. Add it to the state in the app factory, and
 //! [`render!`](crate::render) renders a page with it, from any handler, middleware or task. The
@@ -6,9 +6,9 @@
 //! `{% extends %}`, `{% include %}`, blocks, macros, loops and filters:
 //!
 //! ```no_run
-//! use monet::{Html, RenderError, Request, Router, Server, State, View, get, render};
+//! use monet::{Page, Request, Router, Server, State, View, get, render};
 //!
-//! async fn hello(req: Request) -> Result<Html, RenderError> {
+//! async fn hello(req: Request) -> Page {
 //!     let name = req.uri().query().unwrap_or("world");
 //!     render!("hello.html", name)
 //! }
@@ -31,16 +31,46 @@ use std::{
     sync::Arc,
 };
 
+use http::{HeaderValue, header::CONTENT_TYPE};
+use mime::Mime;
 use minijinja::{
-    Environment, Value,
+    AutoEscape, Environment, Value,
     value::{Serde, merge_maps},
 };
 use serde::Serialize;
 
 use crate::{
-    Html, ResponseFut,
+    IntoResponse, NEVER_FAIL, Response, ResponseFut,
     error::{RenderError, RenderErrorKind},
 };
+
+pub type Page = Result<Rendered, RenderError>;
+
+#[derive(Clone, Debug)]
+#[must_use]
+pub struct Rendered {
+    text: String,
+    content_type: Mime,
+}
+
+impl Rendered {
+    /// The text alone, such as for the body of an email.
+    pub fn into_string(self) -> String {
+        self.text
+    }
+}
+
+impl IntoResponse for Rendered {
+    fn into_response(self) -> Response {
+        let content_type = if self.content_type.type_() == mime::TEXT {
+            HeaderValue::try_from(format!("{}; charset=utf-8", self.content_type))
+        } else {
+            HeaderValue::from_str(self.content_type.as_ref())
+        };
+        let content_type = content_type.expect(NEVER_FAIL);
+        ([(CONTENT_TYPE, content_type)], self.text).into_response()
+    }
+}
 
 /// The templates of an app, loaded from a directory and ready to render.
 ///
@@ -50,9 +80,20 @@ use crate::{
 ///
 /// A template is named by its path in the directory, with `/` between folders, such as
 /// `index.html` or `partials/nav.html`; those are the names that `render!`, `{% extends %}` and
-/// `{% include %}` take. Values in a template whose name ends in `.html`, `.htm` or `.xml` are
-/// HTML-escaped, so text from users is safe to show; the `safe` filter marks a value that is
-/// already HTML.
+/// `{% include %}` take.
+///
+/// The name also decides the content type, and whether values are escaped. A `.j2`, `.jinja` or
+/// `.jinja2` at its end doesn't count, so `home.html.j2` is the same as `home.html`:
+///
+/// | Name | Content type | Values |
+/// |---|---|---|
+/// | `login.html`, or no extension, such as `login.j2` | `text/html` | escaped |
+/// | `sitemap.xml`, `feed.rss`, `logo.svg` | the XML type of the extension | escaped |
+/// | `robots.txt`, `users.csv` | the type of the extension | as they are |
+/// | an unknown extension | `text/plain` | as they are |
+///
+/// Escaping makes text from users safe to show; the `safe` filter marks a value that is already
+/// HTML. An included template is escaped by its own name, not by that of the page.
 #[derive(Clone, Debug)]
 pub struct View(Arc<Environment<'static>>);
 
@@ -76,6 +117,13 @@ impl View {
         files.sort();
 
         let mut env = Environment::new();
+        env.set_auto_escape_callback(|name| {
+            if is_markup(&content_type(name)) {
+                AutoEscape::Html
+            } else {
+                AutoEscape::None
+            }
+        });
         for (name, path) in files {
             let source = fs::read_to_string(&path)
                 .unwrap_or_else(|err| panic!("can't read the template {}: {err}", path.display()));
@@ -86,11 +134,35 @@ impl View {
         Self(Arc::new(env))
     }
 
-    fn render(&self, name: &str, ctx: Value) -> Result<Html, RenderError> {
+    fn render(&self, name: &str, ctx: Value) -> Page {
         let template = self.0.get_template(name).map_err(RenderError::template)?;
-        let page = template.render(ctx).map_err(RenderError::template)?;
-        Ok(Html(page))
+        let text = template.render(ctx).map_err(RenderError::template)?;
+        Ok(Rendered {
+            text,
+            content_type: content_type(name),
+        })
     }
+}
+
+/// The content type that a template's name stands for. Escaping depends on it too, so that a
+/// template sent as HTML always escapes its own values.
+fn content_type(name: &str) -> Mime {
+    let name = [".j2", ".jinja", ".jinja2"]
+        .iter()
+        .find_map(|extension| name.strip_suffix(extension))
+        .unwrap_or(name);
+    if Path::new(name).extension().is_none() {
+        return mime::TEXT_HTML;
+    }
+    mime_guess::from_path(name)
+        .first()
+        .unwrap_or(mime::TEXT_PLAIN)
+}
+
+/// Whether a browser reads this type as HTML or XML, where an unescaped value could add a script.
+fn is_markup(content_type: &Mime) -> bool {
+    [mime::HTML, mime::XML].contains(&content_type.subtype())
+        || content_type.suffix() == Some(mime::XML)
 }
 
 /// Loads the templates in `templates`, in the directory the process runs in.
@@ -173,20 +245,20 @@ impl Context {
 }
 
 #[doc(hidden)]
-pub fn render(name: &str, ctx: Context) -> Result<Html, RenderError> {
+pub fn render(name: &str, ctx: Context) -> Page {
     CURRENT.with_borrow(|view| match view {
         Some(view) => view.render(name, ctx.into_value()),
         None => Err(RenderError(RenderErrorKind::NoView)),
     })
 }
 
-/// Renders a template with the [`View`] in the worker's state, and returns
-/// `Result<Html, RenderError>`, which a handler can return as it is:
+/// Renders a template with the [`View`] in the worker's state, and returns a [`Page`], which is a
+/// `Result<Rendered, RenderError>` that a handler can return as it is:
 ///
 /// ```no_run
-/// use monet::{Html, RenderError, Request, render};
+/// use monet::{Page, Request, render};
 ///
-/// async fn about(_req: Request) -> Result<Html, RenderError> {
+/// async fn about(_req: Request) -> Page {
 ///     render!("about.html")
 /// }
 /// ```
@@ -201,7 +273,7 @@ pub fn render(name: &str, ctx: Context) -> Result<Html, RenderError> {
 /// Each value can be anything that implements `Serialize`:
 ///
 /// ```no_run
-/// use monet::{Html, RenderError, Request, render};
+/// use monet::{Page, Request, render};
 ///
 /// #[derive(serde::Serialize)]
 /// struct Todo {
@@ -215,12 +287,12 @@ pub fn render(name: &str, ctx: Context) -> Result<Html, RenderError> {
 ///     posts: u32,
 /// }
 ///
-/// async fn todos(_req: Request) -> Result<Html, RenderError> {
+/// async fn todos(_req: Request) -> Page {
 ///     let todos = vec![Todo { title: "write docs".into(), done: false }];
 ///     render!("todos.html", todos, title => "My todos")
 /// }
 ///
-/// async fn profile(_req: Request) -> Result<Html, RenderError> {
+/// async fn profile(_req: Request) -> Page {
 ///     let profile = Profile { name: "ann".into(), posts: 3 };
 ///     // The template sees `{{ name }}`, `{{ posts }}` and `{{ title }}`.
 ///     render!("profile.html", ..profile, title => "Profile")
@@ -231,16 +303,31 @@ pub fn render(name: &str, ctx: Context) -> Result<Html, RenderError> {
 /// [`Result`](crate::response::Result), and converts the error with `?`:
 ///
 /// ```no_run
-/// use monet::{Form, Html, Request, render, response::Result};
+/// use monet::{Form, Rendered, Request, render, response::Result};
 ///
 /// #[derive(serde::Deserialize)]
 /// struct Signup {
 ///     name: String,
 /// }
 ///
-/// async fn signup(req: Request) -> Result<Html> {
+/// async fn signup(req: Request) -> Result<Rendered> {
 ///     let Form(Signup { name }) = req.into_form().await?;
 ///     Ok(render!("welcome.html", name)?)
+/// }
+/// ```
+///
+/// The template's name decides the content type, as [`View`] describes, so other formats work the
+/// same way. [`Rendered::into_string`] gives the text alone:
+///
+/// ```no_run
+/// use monet::{Page, RenderError, Request, render};
+///
+/// async fn sitemap(_req: Request) -> Page {
+///     render!("sitemap.xml", urls => ["https://example.com/", "https://example.com/about"])
+/// }
+///
+/// fn welcome_mail(name: &str) -> Result<String, RenderError> {
+///     Ok(render!("welcome.txt", name)?.into_string())
 /// }
 /// ```
 ///

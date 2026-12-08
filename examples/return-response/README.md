@@ -18,6 +18,9 @@ curl -i 127.0.0.1:9527/string
 curl -i 127.0.0.1:9527/status
 curl -i 127.0.0.1:9527/status-and-body
 curl -i 127.0.0.1:9527/html
+curl -i 127.0.0.1:9527/page          # a template, as text/html
+curl -i 127.0.0.1:9527/robots.txt    # a template, as text/plain
+curl -i 127.0.0.1:9527/sitemap.xml   # a template, as text/xml
 curl -i 127.0.0.1:9527/json
 curl -i 127.0.0.1:9527/form
 curl -i 127.0.0.1:9527/bytes
