@@ -2,9 +2,7 @@ use std::time::Duration;
 
 use http::StatusCode;
 
-use crate::{
-    Middleware, Next, Request, ResponseFut, error::reject, fc::future::Race, runtime, state::States,
-};
+use crate::{Middleware, Next, Request, ResponseFut, error::reject, fc::future::Race, runtime};
 
 /// Answers a request that the routes it wraps don't answer within a time limit, with a
 /// `503 Service Unavailable` by default. The handler, and the middlewares inside this one, are
@@ -46,12 +44,7 @@ impl Timeout {
 }
 
 impl Middleware for Timeout {
-    fn transform<'a>(
-        &'a self,
-        req: Request,
-        _states: &'a States,
-        next: Next<'a>,
-    ) -> ResponseFut<'a> {
+    fn transform<'a>(&'a self, req: Request, next: Next<'a>) -> ResponseFut<'a> {
         Box::pin(async move {
             let answer = async { Some(next.run(req).await) };
             let expire = async {

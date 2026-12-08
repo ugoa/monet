@@ -2,9 +2,7 @@ use std::time::Duration;
 
 use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 
-use crate::{
-    Middleware, Next, Request, ResponseFut, error::reject, response::IntoResponse, state::States,
-};
+use crate::{Middleware, Next, Request, ResponseFut, error::reject, response::IntoResponse};
 
 /// Lets pages from other origins call the routes it wraps, following the CORS rules that browsers
 /// apply. A request without `Origin`, which doesn't come from a browser's cross-origin call, passes
@@ -212,12 +210,7 @@ fn join<'a>(values: impl Iterator<Item = &'a str>) -> HeaderValue {
 }
 
 impl Middleware for Cors {
-    fn transform<'a>(
-        &'a self,
-        req: Request,
-        _states: &'a States,
-        next: Next<'a>,
-    ) -> ResponseFut<'a> {
+    fn transform<'a>(&'a self, req: Request, next: Next<'a>) -> ResponseFut<'a> {
         Box::pin(async move {
             let Some(origin) = req.headers().get(header::ORIGIN).cloned() else {
                 return next.run(req).await;

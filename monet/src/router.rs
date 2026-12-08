@@ -36,7 +36,7 @@ impl Router {
         Default::default()
     }
 
-    pub fn dispatch<'a>(&'a self, states: &'a States, mut req: Request) -> ResponseFut<'a> {
+    pub fn dispatch<'a>(&'a self, mut req: Request, states: &'a States) -> ResponseFut<'a> {
         let uri = req.uri().clone();
         let Ok(matched) = self.matcher.at(uri.path()) else {
             return Box::pin(Next::new(&self.fallback, states).run(req));
@@ -238,7 +238,7 @@ impl Router {
 pub struct Next<'a> {
     chain: &'a Chain,
     cursor: usize,
-    states: &'a States,
+    pub states: &'a States,
 }
 
 impl std::fmt::Debug for Next<'_> {
@@ -262,7 +262,7 @@ impl<'a> Next<'a> {
         if self.cursor > 0 {
             self.cursor -= 1;
             let mw = &self.chain.middlewares[self.cursor];
-            mw.transform(req, self.states, self).await
+            mw.transform(req, self).await
         } else {
             self.chain.handler.call(req, self.states).await
         }

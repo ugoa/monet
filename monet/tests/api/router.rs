@@ -155,14 +155,9 @@ mod states {
 
     struct AuditMw;
     impl Middleware for AuditMw {
-        fn transform<'a>(
-            &'a self,
-            req: Request,
-            states: &'a States,
-            next: Next<'a>,
-        ) -> ResponseFut<'a> {
+        fn transform<'a>(&'a self, req: Request, next: Next<'a>) -> ResponseFut<'a> {
             Box::pin(async move {
-                let audit = states.expect::<Audit>();
+                let audit = next.states.expect::<Audit>();
                 audit.0.set(audit.0.get() + 10);
                 next.run(req).await
             })

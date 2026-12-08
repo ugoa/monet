@@ -88,7 +88,7 @@ impl TestClient {
     pub fn send(&self, req: impl Into<Request>) -> ResponseFut<'_> {
         let req = req.into();
         let head = req.method() == Method::HEAD;
-        let response = self.router.dispatch(&self.states, req);
+        let response = self.router.dispatch(req, &self.states);
         #[cfg(feature = "view")]
         let response = crate::view::scoped(self.states.get::<crate::View>().cloned(), response);
         if !head {

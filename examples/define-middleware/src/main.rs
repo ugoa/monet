@@ -51,14 +51,9 @@ async fn audit(req: Request, next: Next<'_>, hits: &Hits, log: &AuditLog) -> Res
 struct RequireToken;
 
 impl Middleware for RequireToken {
-    fn transform<'a>(
-        &'a self,
-        req: Request,
-        states: &'a States,
-        next: Next<'a>,
-    ) -> ResponseFut<'a> {
+    fn transform<'a>(&'a self, req: Request, next: Next<'a>) -> ResponseFut<'a> {
         Box::pin(async move {
-            let tokens = states.expect::<Tokens>();
+            let tokens = next.states.expect::<Tokens>();
             let token = req.headers().get("token").and_then(|v| v.to_str().ok());
             match token {
                 Some(token) if tokens.0.contains(&token) => next.run(req).await,

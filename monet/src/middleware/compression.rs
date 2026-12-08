@@ -9,9 +9,7 @@ use flate2::write::{GzEncoder, ZlibEncoder};
 use http::{HeaderMap, HeaderValue, StatusCode, header};
 use http_body::{Body as _, Frame};
 
-use crate::{
-    Middleware, Next, Request, Response, ResponseFut, body::Body, error::BodyError, state::States,
-};
+use crate::{Middleware, Next, Request, Response, ResponseFut, body::Body, error::BodyError};
 
 /// Compresses the responses of the routes it wraps, with the best encoding that the client
 /// accepts in `Accept-Encoding`: Brotli, Zstandard, gzip or deflate, in that order when the
@@ -78,12 +76,7 @@ impl Compression {
 }
 
 impl Middleware for Compression {
-    fn transform<'a>(
-        &'a self,
-        req: Request,
-        _states: &'a States,
-        next: Next<'a>,
-    ) -> ResponseFut<'a> {
+    fn transform<'a>(&'a self, req: Request, next: Next<'a>) -> ResponseFut<'a> {
         Box::pin(async move {
             let encoding = Encoding::negotiate(req.headers());
             let if_none_match = req.headers().get(header::IF_NONE_MATCH).cloned();

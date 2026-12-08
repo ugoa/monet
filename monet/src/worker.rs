@@ -378,7 +378,7 @@ async fn serve(
             let mut req = crate::Request::from(req);
             req.parts.peer_addr = peer_addr;
             req.parts.tls = tls;
-            let response = AssertUnwindSafe(router.dispatch(states, req))
+            let response = AssertUnwindSafe(router.dispatch(req, states))
                 .catch_unwind()
                 .await
                 .unwrap_or_else(|panic| handler_panicked(&method, &uri, panic));

@@ -13,17 +13,11 @@ use crate::{
     request::Request,
     response::{IntoResponse, ResponseFut},
     router::Next,
-    state::States,
 };
 
 pub trait Middleware: Any {
     #[must_use]
-    fn transform<'a>(
-        &'a self,
-        request: Request,
-        states: &'a States,
-        next: Next<'a>,
-    ) -> ResponseFut<'a>;
+    fn transform<'a>(&'a self, request: Request, next: Next<'a>) -> ResponseFut<'a>;
 
     fn name(&self) -> &str {
         type_name::<Self>()
@@ -73,12 +67,7 @@ where
     F: 'static + AsyncFn(Request, Next<'_>) -> Resp,
     Resp: IntoResponse,
 {
-    fn transform<'a>(
-        &'a self,
-        req: Request,
-        _states: &'a States,
-        next: Next<'a>,
-    ) -> ResponseFut<'a> {
+    fn transform<'a>(&'a self, req: Request, next: Next<'a>) -> ResponseFut<'a> {
         Box::pin(async move { (self.0)(req, next).await.into_response() })
     }
 
@@ -110,13 +99,9 @@ macro_rules! impl_middleware {
             Resp: IntoResponse,
             $($s: 'static,)+
         {
-            fn transform<'a>(
-                &'a self,
-                req: Request,
-                states: &'a States,
-                next: Next<'a>,
-            ) -> ResponseFut<'a> {
+            fn transform<'a>(&'a self, req: Request, next: Next<'a>) -> ResponseFut<'a> {
                 Box::pin(async move {
+                    let states = next.states;
                     (self.0)(req, next, $(states.expect::<$s>()),+).await.into_response()
                 })
             }
