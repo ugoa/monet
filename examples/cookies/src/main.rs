@@ -6,7 +6,7 @@ use std::{
 
 use http::StatusCode;
 use monet::{
-    Form, Html, IntoResponse, Redirect, Request, Response, Router, State, View,
+    Form, Html, IntoResponse, Redirect, RenderError, Request, Response, Router, State, View,
     cookie::{self, Cookie, SameSite},
     get, post, render,
     response::Result,
@@ -52,13 +52,13 @@ impl Sessions {
     }
 }
 
-async fn home(req: Request, sessions: &Sessions) -> Result<Html> {
+async fn home(req: Request, sessions: &Sessions) -> Result<Html, RenderError> {
     // A client can send any value, so only a known one reaches the page.
     let theme = match req.cookie(THEME) {
         Some(theme) if theme.value() == "dark" => "dark",
         _ => "light",
     };
-    Ok(render!("index.html", theme, user => sessions.user(&req))?)
+    render!("index.html", theme, user => sessions.user(&req))
 }
 
 async fn me(req: Request, sessions: &Sessions) -> Response {

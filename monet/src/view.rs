@@ -6,12 +6,11 @@
 //! `{% extends %}`, `{% include %}`, blocks, macros, loops and filters:
 //!
 //! ```no_run
-//! use monet::{Request, Router, Server, State, View, get, render};
-//! use monet::{Html, response::Result};
+//! use monet::{Html, RenderError, Request, Router, Server, State, View, get, render};
 //!
-//! async fn hello(req: Request) -> Result<Html> {
+//! async fn hello(req: Request) -> Result<Html, RenderError> {
 //!     let name = req.uri().query().unwrap_or("world");
-//!     Ok(render!("hello.html", name)?)
+//!     render!("hello.html", name)
 //! }
 //!
 //! // Loaded once, before the server starts, and shared by every worker.
@@ -182,7 +181,15 @@ pub fn render(name: &str, ctx: Context) -> Result<Html, RenderError> {
 }
 
 /// Renders a template with the [`View`] in the worker's state, and returns
-/// `Result<Html, RenderError>`.
+/// `Result<Html, RenderError>`, which a handler can return as it is:
+///
+/// ```no_run
+/// use monet::{Html, RenderError, Request, render};
+///
+/// async fn about(_req: Request) -> Result<Html, RenderError> {
+///     render!("about.html")
+/// }
+/// ```
 ///
 /// The template's name comes first, and its variables follow:
 ///
@@ -194,7 +201,7 @@ pub fn render(name: &str, ctx: Context) -> Result<Html, RenderError> {
 /// Each value can be anything that implements `Serialize`:
 ///
 /// ```no_run
-/// use monet::{Html, Request, render, response::Result};
+/// use monet::{Html, RenderError, Request, render};
 ///
 /// #[derive(serde::Serialize)]
 /// struct Todo {
@@ -208,19 +215,32 @@ pub fn render(name: &str, ctx: Context) -> Result<Html, RenderError> {
 ///     posts: u32,
 /// }
 ///
-/// async fn todos(_req: Request) -> Result<Html> {
+/// async fn todos(_req: Request) -> Result<Html, RenderError> {
 ///     let todos = vec![Todo { title: "write docs".into(), done: false }];
-///     Ok(render!("todos.html", todos, title => "My todos")?)
+///     render!("todos.html", todos, title => "My todos")
 /// }
 ///
-/// async fn profile(_req: Request) -> Result<Html> {
+/// async fn profile(_req: Request) -> Result<Html, RenderError> {
 ///     let profile = Profile { name: "ann".into(), posts: 3 };
 ///     // The template sees `{{ name }}`, `{{ posts }}` and `{{ title }}`.
-///     Ok(render!("profile.html", ..profile, title => "Profile")?)
+///     render!("profile.html", ..profile, title => "Profile")
+/// }
+/// ```
+///
+/// A handler that can also fail in other ways returns monet's
+/// [`Result`](crate::response::Result), and converts the error with `?`:
+///
+/// ```no_run
+/// use monet::{Form, Html, Request, render, response::Result};
+///
+/// #[derive(serde::Deserialize)]
+/// struct Signup {
+///     name: String,
 /// }
 ///
-/// async fn about(_req: Request) -> Result<Html> {
-///     Ok(render!("about.html")?)
+/// async fn signup(req: Request) -> Result<Html> {
+///     let Form(Signup { name }) = req.into_form().await?;
+///     Ok(render!("welcome.html", name)?)
 /// }
 /// ```
 ///
