@@ -260,7 +260,7 @@ impl ServeDir {
 }
 
 impl Handler for ServeDir {
-    fn call<'a>(&'a self, states: &'a States, req: Request) -> ResponseFut<'a> {
+    fn call<'a>(&'a self, req: Request, states: &'a States) -> ResponseFut<'a> {
         Box::pin(async move {
             if ![Method::GET, Method::HEAD].contains(req.method()) {
                 return method_not_allowed("GET, HEAD".to_string());
@@ -375,7 +375,7 @@ impl Handler for ServeDir {
 impl ServeDir {
     async fn call_fallback(&self, states: &States, req: Request) -> Response {
         match &self.fallback {
-            Some(fallback) => fallback.call(states, req).await,
+            Some(fallback) => fallback.call(req, states).await,
             None => StatusCode::NOT_FOUND.into_response(),
         }
     }

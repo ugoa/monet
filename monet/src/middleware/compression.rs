@@ -80,8 +80,8 @@ impl Compression {
 impl Middleware for Compression {
     fn transform<'a>(
         &'a self,
-        _states: &'a States,
         req: Request,
+        _states: &'a States,
         next: Next<'a>,
     ) -> ResponseFut<'a> {
         Box::pin(async move {

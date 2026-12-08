@@ -24,7 +24,7 @@ pub(super) trait Oneshot {
 
 impl<H: Handler> Oneshot for H {
     async fn oneshot(self, req: Request<Body>) -> Result<Response, Infallible> {
-        Ok(self.call(&States::new(), req.into()).await)
+        Ok(self.call(req.into(), &States::new()).await)
     }
 }
 

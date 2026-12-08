@@ -157,8 +157,8 @@ mod states {
     impl Middleware for AuditMw {
         fn transform<'a>(
             &'a self,
-            states: &'a States,
             req: Request,
+            states: &'a States,
             next: Next<'a>,
         ) -> ResponseFut<'a> {
             Box::pin(async move {

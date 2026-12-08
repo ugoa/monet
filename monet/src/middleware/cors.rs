@@ -214,8 +214,8 @@ fn join<'a>(values: impl Iterator<Item = &'a str>) -> HeaderValue {
 impl Middleware for Cors {
     fn transform<'a>(
         &'a self,
-        _states: &'a States,
         req: Request,
+        _states: &'a States,
         next: Next<'a>,
     ) -> ResponseFut<'a> {
         Box::pin(async move {

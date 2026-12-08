@@ -262,9 +262,9 @@ impl<'a> Next<'a> {
         if self.cursor > 0 {
             self.cursor -= 1;
             let mw = &self.chain.middlewares[self.cursor];
-            mw.transform(self.states, req, self).await
+            mw.transform(req, self.states, self).await
         } else {
-            self.chain.handler.call(self.states, req).await
+            self.chain.handler.call(req, self.states).await
         }
     }
 }
@@ -503,7 +503,7 @@ impl Endpoint {
 struct MethodNotAllowed(String);
 
 impl Handler for MethodNotAllowed {
-    fn call<'a>(&'a self, _states: &'a States, _req: Request) -> ResponseFut<'a> {
+    fn call<'a>(&'a self, _req: Request, _states: &'a States) -> ResponseFut<'a> {
         Box::pin(ready(method_not_allowed(self.0.clone())))
     }
 }
@@ -512,7 +512,7 @@ impl Handler for MethodNotAllowed {
 struct NotFound;
 
 impl Handler for NotFound {
-    fn call<'a>(&'a self, _states: &'a States, _req: Request) -> ResponseFut<'a> {
+    fn call<'a>(&'a self, _req: Request, _states: &'a States) -> ResponseFut<'a> {
         Box::pin(ready(StatusCode::NOT_FOUND.into_response()))
     }
 }

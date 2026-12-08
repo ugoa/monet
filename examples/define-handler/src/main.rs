@@ -25,7 +25,7 @@ async fn with_states(_req: Request, greeting: &Greeting, config: &Config) -> Str
 struct Version(&'static str);
 
 impl Handler for Version {
-    fn call<'a>(&'a self, _states: &'a States, _req: Request) -> ResponseFut<'a> {
+    fn call<'a>(&'a self, _req: Request, _states: &'a States) -> ResponseFut<'a> {
         Box::pin(async move { format!("version {}", self.0).into_response() })
     }
 }

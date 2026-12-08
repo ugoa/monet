@@ -8,8 +8,8 @@ pub struct BodyLimit(pub usize);
 impl Middleware for BodyLimit {
     fn transform<'a>(
         &'a self,
-        _states: &'a States,
         mut req: Request,
+        _states: &'a States,
         next: Next<'a>,
     ) -> ResponseFut<'a> {
         req.insert_ext(*self);

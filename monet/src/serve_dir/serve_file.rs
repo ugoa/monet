@@ -48,7 +48,7 @@ impl ServeFile {
 }
 
 impl Handler for ServeFile {
-    fn call<'a>(&'a self, states: &'a States, req: Request) -> ResponseFut<'a> {
-        self.0.call(states, req)
+    fn call<'a>(&'a self, req: Request, states: &'a States) -> ResponseFut<'a> {
+        self.0.call(req, states)
     }
 }

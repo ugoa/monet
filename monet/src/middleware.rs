@@ -20,8 +20,8 @@ pub trait Middleware: Any {
     #[must_use]
     fn transform<'a>(
         &'a self,
-        states: &'a States,
         request: Request,
+        states: &'a States,
         next: Next<'a>,
     ) -> ResponseFut<'a>;
 
@@ -75,8 +75,8 @@ where
 {
     fn transform<'a>(
         &'a self,
-        _states: &'a States,
         req: Request,
+        _states: &'a States,
         next: Next<'a>,
     ) -> ResponseFut<'a> {
         Box::pin(async move { (self.0)(req, next).await.into_response() })
@@ -112,8 +112,8 @@ macro_rules! impl_middleware {
         {
             fn transform<'a>(
                 &'a self,
-                states: &'a States,
                 req: Request,
+                states: &'a States,
                 next: Next<'a>,
             ) -> ResponseFut<'a> {
                 Box::pin(async move {

@@ -10,7 +10,7 @@ use crate::{
 };
 
 pub trait Handler: Any {
-    fn call<'a>(&'a self, states: &'a States, req: Request) -> ResponseFut<'a>;
+    fn call<'a>(&'a self, req: Request, states: &'a States) -> ResponseFut<'a>;
 
     fn name(&self) -> &str {
         type_name::<Self>()
@@ -59,7 +59,7 @@ where
     F: 'static + AsyncFn(Request) -> Resp,
     Resp: IntoResponse,
 {
-    fn call<'a>(&'a self, _states: &'a States, req: Request) -> ResponseFut<'a> {
+    fn call<'a>(&'a self, req: Request, _states: &'a States) -> ResponseFut<'a> {
         Box::pin(async move { (self.0)(req).await.into_response() })
     }
 
@@ -91,7 +91,7 @@ macro_rules! impl_handler {
             Resp: IntoResponse,
             $($s: 'static,)+
         {
-            fn call<'a>(&'a self, states: &'a States, req: Request) -> ResponseFut<'a> {
+            fn call<'a>(&'a self, req: Request, states: &'a States) -> ResponseFut<'a> {
                 Box::pin(async move {
                     (self.0)(req, $(states.expect::<$s>()),+).await.into_response()
                 })
