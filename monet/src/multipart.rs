@@ -58,7 +58,6 @@ impl Drop for Field<'_> {
 }
 
 impl Request {
-    /// Starts reading the body as a `multipart/form-data` form.
     pub fn into_multipart(self) -> Result<Multipart, MultipartError> {
         let boundary = self
             .headers()

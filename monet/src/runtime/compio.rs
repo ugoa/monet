@@ -1,7 +1,6 @@
 use std::{
     future::Future,
     io,
-    mem::MaybeUninit,
     pin::Pin,
     task::{Context, Poll, ready},
 };
@@ -149,18 +148,24 @@ where
         cx: &mut Context<'_>,
         mut buf: hyper::rt::ReadBufCursor<'_>,
     ) -> Poll<io::Result<()>> {
-        let uninit = unsafe { buf.as_mut() };
         // One read fills at most 8 KiB (compio's plain stream buffer) or 16 KiB (a TLS record), so
         // we zero only that much, instead of hyper's whole spare buffer.
-        let len = uninit.len().min(16 * 1024);
-        let uninit = &mut uninit[..len];
-        uninit.fill(MaybeUninit::new(0));
-        let res = ready!(futures_util::AsyncRead::poll_read(
+        let len = buf.remaining().min(16 * 1024);
+        let spare = buf.initialize_unfilled_to(len);
+        let bytes_read = ready!(futures_util::AsyncRead::poll_read(
             Pin::new(&mut *self.0),
             cx,
-            unsafe { uninit.assume_init_mut() }
+            spare
         ))?;
-        unsafe { buf.advance(res) };
+        // `advance` tells hyper that the next `bytes_read` bytes of its buffer hold data. hyper
+        // then reads them without a check, and it is undefined behavior to read memory that was
+        // never written.
+        //
+        // SAFETY: `initialize_unfilled_to` wrote zeros to the next `len` bytes, and `poll_read` put
+        // the data over the first `bytes_read` of them. `bytes_read` is at most `len`, because a
+        // read can't return more bytes than fit in the slice that it got. So all of these bytes
+        // were written.
+        unsafe { buf.advance(bytes_read) };
         Poll::Ready(Ok(()))
     }
 }

@@ -159,14 +159,14 @@ where
     let mut read = [0; PREFACE.len()];
     let mut len = 0;
     let protocol = loop {
-        let n = poll_fn(|cx| {
+        let bytes_read = poll_fn(|cx| {
             let mut buf = hyper::rt::ReadBuf::new(&mut read[len..]);
             ready!(Pin::new(&mut io).poll_read(cx, buf.unfilled()))?;
             Poll::Ready(Ok::<_, io::Error>(buf.filled().len()))
         })
         .await?;
-        len += n;
-        if n == 0 || read[..len] != PREFACE[..len] {
+        len += bytes_read;
+        if bytes_read == 0 || read[..len] != PREFACE[..len] {
             break Protocol::Http1;
         }
         if len == PREFACE.len() {
@@ -205,9 +205,9 @@ impl<T: hyper::rt::Read + Unpin> hyper::rt::Read for Rewind<T> {
         if self.read.is_empty() {
             return Pin::new(&mut self.inner).poll_read(cx, buf);
         }
-        let n = self.read.len().min(buf.remaining());
-        buf.put_slice(&self.read[..n]);
-        self.read = self.read.slice(n..);
+        let bytes_to_copy = self.read.len().min(buf.remaining());
+        buf.put_slice(&self.read[..bytes_to_copy]);
+        self.read = self.read.slice(bytes_to_copy..);
         Poll::Ready(Ok(()))
     }
 }
