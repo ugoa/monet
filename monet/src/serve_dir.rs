@@ -32,7 +32,7 @@ use crate::{
         content_encoding::{Encoding, PrecompressedVariants, encodings},
         open_file::{FileOpened, FileRequestExtent, OpenFileOutput, RangeError},
     },
-    state::State,
+    state::{State, StateType},
 };
 
 const DEFAULT_CAPACITY: NonZeroUsize = NonZeroUsize::new(256 * 1024).unwrap();
@@ -260,6 +260,12 @@ impl ServeDir {
 }
 
 impl Handler for ServeDir {
+    fn required_state(&self) -> Vec<StateType> {
+        self.fallback
+            .as_ref()
+            .map_or_else(Vec::new, |fallback| fallback.required_state())
+    }
+
     fn call<'a>(&'a self, req: Request, state: &'a State) -> ResponseFut<'a> {
         Box::pin(async move {
             if ![Method::GET, Method::HEAD].contains(req.method()) {

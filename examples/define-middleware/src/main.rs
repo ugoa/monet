@@ -1,7 +1,10 @@
 use std::cell::{Cell, RefCell};
 
 use http::{HeaderValue, StatusCode};
-use monet::{IntoResponse, Middleware, Next, Request, Response, ResponseFut, Router, State, get};
+use monet::{
+    IntoResponse, Middleware, Next, Request, Response, ResponseFut, Router, State, get,
+    state::StateType,
+};
 
 async fn log(req: Request, next: Next<'_>) -> Response {
     println!("{} {}", req.method(), req.uri());
@@ -61,6 +64,69 @@ impl Middleware for RequireToken {
             }
         })
     }
+
+    fn required_state(&self) -> Vec<StateType> {
+        vec![StateType::of::<Tokens>()]
+    }
+}
+
+/// A middleware as another crate would provide it. It keeps its data in states of its own types,
+/// which the app adds, and lists them in `required_state`.
+mod rate_limit {
+    use std::{
+        cell::RefCell,
+        collections::HashMap,
+        net::IpAddr,
+        time::{Duration, Instant},
+    };
+
+    use http::StatusCode;
+    use monet::{IntoResponse, Middleware, Next, Request, ResponseFut, state::StateType};
+
+    const WINDOW: Duration = Duration::from_secs(60);
+
+    /// How many requests a client can send in each minute.
+    pub struct Limit(pub u32);
+
+    /// When each client's current minute started, and how many requests it sent since then.
+    #[derive(Default)]
+    pub struct Usage(RefCell<HashMap<Option<IpAddr>, (Instant, u32)>>);
+
+    pub struct RateLimit;
+
+    impl Middleware for RateLimit {
+        fn transform<'a>(&'a self, req: Request, next: Next<'a>) -> ResponseFut<'a> {
+            Box::pin(async move {
+                let limit = next.state.expect::<Limit>();
+                let usage = next.state.expect::<Usage>();
+                let client = req.peer_addr().map(|addr| addr.ip());
+                let allowed = {
+                    let mut usage = usage.0.borrow_mut();
+                    let (start, count) = usage.entry(client).or_insert((Instant::now(), 0));
+                    if start.elapsed() >= WINDOW {
+                        *start = Instant::now();
+                        *count = 0;
+                    }
+                    *count += 1;
+                    *count <= limit.0
+                };
+                if allowed {
+                    next.run(req).await
+                } else {
+                    (StatusCode::TOO_MANY_REQUESTS, "too many requests").into_response()
+                }
+            })
+        }
+
+        // So that an app without one of them doesn't start, and the message names both.
+        fn required_state(&self) -> Vec<StateType> {
+            vec![StateType::of::<Limit>(), StateType::of::<Usage>()]
+        }
+    }
+}
+
+async fn limited(_req: Request) -> &'static str {
+    "within the limit"
 }
 
 async fn private(_req: Request) -> &'static str {
@@ -90,16 +156,23 @@ fn main() {
             .wrap(count)
             .wrap(RequireToken);
 
+        let rate_limited = Router::new()
+            .at("/limited", get(limited))
+            .wrap(rate_limit::RateLimit);
+
         let router = Router::new()
             .merge(order)
             .merge(secured)
+            .merge(rate_limited)
             .at("/panic", get(panics))
             .wrap(log);
 
         let state = State::new()
             .add(Hits::default())
             .add(AuditLog::default())
-            .add(Tokens(vec!["secret"]));
+            .add(Tokens(vec!["secret"]))
+            .add(rate_limit::Limit(3))
+            .add(rate_limit::Usage::default());
         (router, state)
     })
     .bind("127.0.0.1:9527")

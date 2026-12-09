@@ -106,9 +106,8 @@ fn awaiting_a_request_with_a_header_that_isnt_valid_panics() {
 }
 
 #[test]
-#[should_panic(expected = "no state of type `api::test_client::Hits`")]
-fn a_route_that_needs_a_missing_state_panics_when_it_runs() {
+#[should_panic(expected = "needs the state `api::test_client::Hits`")]
+fn an_app_that_lacks_a_state_that_a_route_needs_is_rejected() {
     let (router, _) = app();
-    let client = TestClient::new(router);
-    monet::block_on(client.get("/hits"));
+    TestClient::new(router);
 }

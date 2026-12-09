@@ -227,6 +227,33 @@ impl Router {
         !(&*self.fallback.handler as &dyn Any).is::<NotFound>()
     }
 
+    /// Checks that `state` has every state that a handler or middleware of this router takes, and
+    /// otherwise returns a message that lists each one that is missing, and who needs it.
+    pub fn validate(&self, state: &State) -> Result<(), String> {
+        let mut problems = Vec::new();
+        let chains = self.routes.iter().flat_map(|endpoint| match endpoint {
+            Endpoint::Route(route) => route.map.values().chain([&route.any]).collect(),
+            Endpoint::NestFallback(chain) => vec![chain],
+        });
+        for chain in chains.chain([&self.fallback]) {
+            chain.missing(state, &mut problems);
+        }
+        if problems.is_empty() {
+            return Ok(());
+        }
+        problems.sort();
+        problems.dedup();
+        let mut message = String::from("missing state:\n");
+        for (who, need) in &problems {
+            message.push_str(&format!("  {who} needs the state `{need}`\n"));
+        }
+        message.push_str(&format!(
+            "the states of this worker are: [{}]\nadd the missing ones with `State::new().add(..)`",
+            state.names().join(", ")
+        ));
+        Err(message)
+    }
+
     fn route_id(&self, path: &str) -> Option<RouteId> {
         self.id_to_path
             .iter()
@@ -311,6 +338,27 @@ impl Chain {
         Chain {
             middlewares: vec![],
             handler: Rc::clone(&handler),
+        }
+    }
+
+    /// Adds a `(who, state)` pair to `problems` for each state of this chain that `state` lacks.
+    fn missing(&self, state: &State, problems: &mut Vec<(String, &'static str)>) {
+        let handler = (
+            format!("handler `{}`", self.handler.name()),
+            self.handler.required_state(),
+        );
+        let middlewares = self.middlewares.iter().map(|middleware| {
+            (
+                format!("middleware `{}`", middleware.name()),
+                middleware.required_state(),
+            )
+        });
+        for (who, needs) in [handler].into_iter().chain(middlewares) {
+            for need in needs {
+                if !state.contains_id(need.id) {
+                    problems.push((who.clone(), need.name));
+                }
+            }
         }
     }
 

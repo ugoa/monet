@@ -90,8 +90,10 @@ mod state {
 
     use http::HeaderValue;
     use monet::{
-        Middleware, Next, Request, Response, Router, State, get,
+        Middleware, Next, Request, Response, Router, ServeDir, State, get,
         response::ResponseFut,
+        router::any,
+        state::StateType,
         test_util::{TestClient, text},
     };
 
@@ -161,6 +163,10 @@ mod state {
                 audit.0.set(audit.0.get() + 10);
                 next.run(req).await
             })
+        }
+
+        fn required_state(&self) -> Vec<StateType> {
+            vec![StateType::of::<Audit>()]
         }
     }
 
@@ -256,10 +262,76 @@ mod state {
 
     #[test]
     fn modules_can_be_merged_and_nested_without_any_state_type() {
-        let _router = Router::new()
+        let router = Router::new()
             .merge(Router::new().at("/banner", get(banner)))
             .nest("/a", auth_router())
             .nest("/b", auth_router());
+        router.validate(&all_states()).unwrap();
+    }
+
+    #[test]
+    fn validate_checks_the_middleware_of_a_route_with_only_a_method_fallback() {
+        async fn any_method(_req: Request) -> &'static str {
+            "any"
+        }
+
+        let router = Router::new().at("/any", any(any_method)).wrap(count_visits);
+        let message = router.validate(&State::new()).unwrap_err();
+        assert!(message.contains("count_visits"), "{message}");
+        assert!(message.contains("Visits"), "{message}");
+    }
+
+    #[test]
+    fn validate_reports_everything_that_is_missing() {
+        async fn fallback(_req: Request, _cfg: &Config) -> &'static str {
+            "not found"
+        }
+
+        let router = Router::new()
+            .at("/banner", get(banner))
+            .nest("/auth", auth_router())
+            .fallback(fallback)
+            .wrap(AuditMw)
+            .wrap(count_visits);
+
+        let state = State::new().add(Auth(Cell::new(0)));
+        let message = router.validate(&state).unwrap_err();
+
+        for expected in [
+            "handler `",
+            "banner",
+            "fallback",
+            "needs the state `",
+            "Config",
+            "Visits",
+            "Audit",
+            "middleware `",
+            "AuditMw",
+            "count_visits",
+            "the states of this worker are: [",
+            "Auth]",
+        ] {
+            assert!(
+                message.contains(expected),
+                "`{expected}` is missing from:\n{message}"
+            );
+        }
+        assert!(!message.contains("`login` needs"), "{message}");
+        assert_eq!(message.matches("AuditMw").count(), 1, "{message}");
+
+        router.validate(&all_states()).unwrap();
+    }
+
+    #[test]
+    fn validate_checks_the_fallback_of_a_serve_dir() {
+        async fn not_found(_req: Request, _cfg: &Config) -> &'static str {
+            "not found"
+        }
+
+        let router =
+            Router::new().serve_dir("/static", ServeDir::new("static").fallback(not_found));
+        let message = router.validate(&State::new()).unwrap_err();
+        assert!(message.contains("Config"), "{message}");
     }
 
     #[test]
@@ -371,6 +443,19 @@ numbered_states!(P1, P2, P3, P4, P5, P6, P7, P8, P9, P10, P11, P12);
         resp.headers_mut()
             .insert("x-sum", HeaderValue::from_str(&sum.to_string()).unwrap());
         resp
+    }
+
+    #[test]
+    fn all_12_missing_states_are_reported() {
+        let router = Router::new().at("/sum", get(sum_of_all));
+        let message = router.validate(&State::new()).unwrap_err();
+
+        for n in 1..=12 {
+            assert!(
+                message.contains(&format!("P{n}`")),
+                "P{n} is missing from:\n{message}"
+            );
+        }
     }
 
     #[test]
@@ -789,6 +874,17 @@ mod fallbacks {
         Router::new()
             .nest("/api", Router::new().fallback(api_fallback))
             .nest("/api", Router::new().fallback(site_fallback));
+    }
+
+    #[test]
+    fn validate_checks_nested_fallbacks() {
+        struct Missing;
+        async fn needs_state(_req: Request, _m: &Missing) -> &'static str {
+            "never"
+        }
+        let router = Router::new().nest("/api", Router::new().fallback(needs_state));
+        let message = router.validate(&monet::State::new()).unwrap_err();
+        assert!(message.contains("Missing"), "{message}");
     }
 
     async fn tag(req: Request, next: monet::Next<'_>) -> monet::Response {

@@ -25,7 +25,7 @@ use crate::{
     IntoResponse, Response, Router, acceptor, runtime,
     server::IntoApp,
     shutdown::{Shutdown, ShutdownHandle},
-    state::{State, StateMetadata},
+    state::{State, StateType},
     stream::StreamExt,
 };
 
@@ -66,7 +66,7 @@ impl Queue {
     }
 
     /// Panics, naming `caller`, if this worker lacks any of the states in `needs`.
-    pub(crate) fn check_state(&self, caller: &str, needs: &[StateMetadata]) {
+    pub(crate) fn check_state(&self, caller: &str, needs: &[StateType]) {
         let provided = self.state.borrow();
         let missing: Vec<&str> = needs
             .iter()
@@ -120,7 +120,7 @@ impl Queue {
 #[doc(hidden)]
 pub struct PendingTask {
     run: Task,
-    needs: Vec<StateMetadata>,
+    needs: Vec<StateType>,
 }
 
 #[doc(hidden)]
@@ -187,7 +187,7 @@ macro_rules! impl_task {
                     run: Box::new(move |state: &State| {
                         Box::pin(async move { self($(state.expect::<$a>()),+).await })
                     }),
-                    needs: vec![$(StateMetadata::of::<$a>()),+],
+                    needs: vec![$(StateType::of::<$a>()),+],
                 }
             }
         }
@@ -216,6 +216,9 @@ pub fn run<R>(
         #[cfg(feature = "view")]
         crate::view::enter(state.get::<crate::View>().cloned());
 
+        if let Err(message) = router.validate(&state) {
+            panic!("{message}");
+        }
         queue.set_state(&state);
 
         let mut tasks: FutureGroup<TaskFut<'_>> = FutureGroup::new();

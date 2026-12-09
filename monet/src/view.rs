@@ -327,8 +327,8 @@ pub fn render(name: &str, ctx: Context) -> Page {
 /// ```
 ///
 /// It renders on a worker's thread, so it works in handlers, middleware and background tasks, but
-/// not in `main` or a server job. On a worker without a `View`, it returns an error that says the
-/// `View` is missing.
+/// not in `main` or a server job. The startup check can't see it, so a worker without a `View` only
+/// fails when it renders, with an error that says the `View` is missing.
 #[macro_export]
 macro_rules! render {
     ($name:expr $(, $($vars:tt)*)?) => {

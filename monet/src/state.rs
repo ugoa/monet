@@ -102,7 +102,12 @@ impl State {
         self.slots.is_empty()
     }
 
-    fn names(&self) -> Vec<&'static str> {
+    /// Whether `get` finds a state of this type, which it always does for `State` itself.
+    pub(crate) fn contains_id(&self, id: TypeId) -> bool {
+        id == TypeId::of::<State>() || self.slots.contains_key(&id)
+    }
+
+    pub(crate) fn names(&self) -> Vec<&'static str> {
         let mut names: Vec<_> = self.slots.values().map(|slot| slot.name).collect();
         names.sort_unstable();
         names
@@ -123,12 +128,12 @@ impl std::fmt::Debug for State {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct StateMetadata {
+pub struct StateType {
     pub(crate) id: TypeId,
     pub(crate) name: &'static str,
 }
 
-impl StateMetadata {
+impl StateType {
     pub fn of<T: 'static>() -> Self {
         Self {
             id: TypeId::of::<T>(),

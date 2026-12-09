@@ -13,11 +13,17 @@ use crate::{
     request::Request,
     response::{IntoResponse, ResponseFut},
     router::Next,
+    state::StateType,
 };
 
 pub trait Middleware: Any {
     #[must_use]
     fn transform<'a>(&'a self, request: Request, next: Next<'a>) -> ResponseFut<'a>;
+
+    /// Adds the states that this middleware takes, which a worker checks when it starts.
+    fn required_state(&self) -> Vec<StateType> {
+        Vec::new()
+    }
 
     fn name(&self) -> &str {
         type_name::<Self>()
@@ -104,6 +110,10 @@ macro_rules! impl_middleware {
                     let state = next.state;
                     (self.0)(req, next, $(state.expect::<$s>()),+).await.into_response()
                 })
+            }
+
+            fn required_state(&self) -> Vec<StateType> {
+                vec![$(StateType::of::<$s>()),+]
             }
 
             fn name(&self) -> &str {

@@ -69,7 +69,7 @@ use crate::{
     error::{impl_rejection, reject},
     middleware::body_limit::DEFAULT_BODY_LIMIT,
     response::{IntoResponse, Response},
-    state::StateMetadata,
+    state::StateType,
     worker::Queue,
 };
 
@@ -603,7 +603,7 @@ pub(crate) async fn run(task: SocketTask, state: &State) {
 #[doc(hidden)]
 pub struct SocketCallback {
     run: Callback,
-    needs: Vec<StateMetadata>,
+    needs: Vec<StateType>,
 }
 
 #[doc(hidden)]
@@ -647,7 +647,7 @@ macro_rules! impl_socket_callback {
                     run: Box::new(move |socket, state: &State| {
                         Box::pin(async move { self(socket, $(state.expect::<$a>()),+).await })
                     }),
-                    needs: vec![$(StateMetadata::of::<$a>()),+],
+                    needs: vec![$(StateType::of::<$a>()),+],
                 }
             }
         }

@@ -6,11 +6,16 @@ use std::{
 use crate::{
     request::Request,
     response::{IntoResponse, ResponseFut},
-    state::State,
+    state::{State, StateType},
 };
 
 pub trait Handler: Any {
     fn call<'a>(&'a self, req: Request, state: &'a State) -> ResponseFut<'a>;
+
+    /// Adds the states that this handler takes, which a worker checks when it starts.
+    fn required_state(&self) -> Vec<StateType> {
+        Vec::new()
+    }
 
     fn name(&self) -> &str {
         type_name::<Self>()
@@ -95,6 +100,10 @@ macro_rules! impl_handler {
                 Box::pin(async move {
                     (self.0)(req, $(state.expect::<$s>()),+).await.into_response()
                 })
+            }
+
+            fn required_state(&self) -> Vec<StateType> {
+                vec![$(StateType::of::<$s>()),+]
             }
 
             fn name(&self) -> &str {

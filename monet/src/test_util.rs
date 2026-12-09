@@ -67,6 +67,10 @@ pub struct TestClient {
 
 impl TestClient {
     /// Takes the app as a server's initializer returns it: a router, or a router and its state.
+    ///
+    /// # Panics
+    ///
+    /// If a route needs a state that the app doesn't provide, as a server does at start.
     pub fn new(app: impl IntoApp) -> Self {
         let (router, mut state) = app.into_app();
         if !state.contains::<ShutdownHandle>() {
@@ -74,6 +78,9 @@ impl TestClient {
         }
         let (worker, queue) = Worker::new();
         let state = state.add(worker);
+        if let Err(message) = router.validate(&state) {
+            panic!("{message}");
+        }
         queue.set_state(&state);
         Self {
             router,

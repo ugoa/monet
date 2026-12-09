@@ -48,7 +48,7 @@ mod accepting {
         time::{Duration, Instant},
     };
 
-    use monet::{Request, Router, Server, get};
+    use monet::{Request, Router, Server, State, get};
 
     async fn who(_req: Request) -> String {
         format!("{:?}", thread::current().id())
@@ -236,14 +236,15 @@ mod accepting {
 
     #[test]
     fn run_returns_when_a_worker_fails_to_start() {
-        fn fails() -> Router {
-            panic!("the factory fails, on purpose")
+        struct Missing;
+        async fn needs(_req: Request, _m: &Missing) -> &'static str {
+            ""
         }
 
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             let result = std::panic::catch_unwind(|| {
-                Server::new(fails)
+                Server::new(|| (Router::new().at("/", get(needs)), State::new()))
                     .bind(("127.0.0.1", 39603))
                     .workers(2)
                     .disable_signals()
