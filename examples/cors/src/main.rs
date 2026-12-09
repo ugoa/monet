@@ -5,14 +5,13 @@ use std::{
 
 use http::{Method, StatusCode, header};
 use monet::{
-    Cors, IntoResponse, Json, Next, Request, Response, Router, States, common::Html, get,
-    response::Result,
+    Cors, Html, IntoResponse, Json, Next, Request, Response, Router, State, get, response::Result,
 };
 use serde::{Deserialize, Serialize};
 
 const PAGE: &str = include_str!("page.html");
 
-/// The note, kept by the only worker, so that every request sees the same one.
+/// Kept by the only worker, so every request sees the same note.
 #[derive(Default)]
 struct Note {
     text: RefCell<String>,
@@ -58,22 +57,6 @@ async fn require_token(req: Request, next: Next<'_>) -> Response {
     }
 }
 
-/// Logs each request with its origin, to show the preflights that the browser sends.
-async fn log(req: Request, next: Next<'_>) -> Response {
-    let line = format!(
-        "{} {} from {}",
-        req.method(),
-        req.uri().path(),
-        req.headers()
-            .get(header::ORIGIN)
-            .and_then(|origin| origin.to_str().ok())
-            .unwrap_or("no origin"),
-    );
-    let resp = next.run(req).await;
-    println!("{line}: {}", resp.status());
-    resp
-}
-
 fn main() {
     tracing_subscriber::fmt().init();
 
@@ -89,12 +72,10 @@ fn main() {
         let api = Router::new()
             .at("/api/note", get(read).put(write))
             .wrap(require_token)
-            // After `require_token`, so that `Cors` runs first. A preflight never carries the
-            // token, so `require_token` would reject it.
-            .wrap(cors.clone())
-            .wrap(log);
+            // Outside `require_token`, since a preflight carries no token.
+            .wrap(cors.clone());
         let router = Router::new().at("/", get(page)).merge(api);
-        (router, States::new().add(Note::default()))
+        (router, State::new().add(Note::default()))
     })
     .workers(1)
     .bind("127.0.0.1:9527")

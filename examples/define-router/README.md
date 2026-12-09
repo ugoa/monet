@@ -1,7 +1,8 @@
 # Define a Router
 
-The ways to build a router: method routes, path parameters, catch-alls, `nest`, `merge`,
-`serve_dir` and fallbacks.
+Method routes, path parameters, catch-alls, `nest`, `merge`, and fallbacks at three levels: a
+route's `.any(..)` for the methods it lacks, a nested router's fallback for the paths under its
+prefix, and the router's fallback for everything else.
 
 ## Usage
 
@@ -9,26 +10,19 @@ The ways to build a router: method routes, path parameters, catch-alls, `nest`, 
 cargo run -p define-router
 ```
 
-The server listens on `127.0.0.1:9527`.
-
 ## Try it
 
 ```sh
 curl 127.0.0.1:9527/item
-curl -X POST 127.0.0.1:9527/item
-curl -X DELETE 127.0.0.1:9527/item
-curl -X PATCH 127.0.0.1:9527/item     # added by a second `.at("/item", ..)`
-curl -X PUT 127.0.0.1:9527/item       # 405, from the route's `.any(..)`
-curl -X POST 127.0.0.1:9527/anything
-
-curl 127.0.0.1:9527/public/hello
-curl 127.0.0.1:9527/users/35/posts/7
-
-curl 127.0.0.1:9527/users
-curl -X POST 127.0.0.1:9527/users
+curl -X PATCH 127.0.0.1:9527/item           # added by a second `.at("/item", ..)`
+curl -X PUT 127.0.0.1:9527/item             # 405, from the route's `.any(..)`
+curl -X DELETE 127.0.0.1:9527/anything      # `any` takes every method
 
 curl 127.0.0.1:9527/files/docs/2024/report.pdf
-curl 127.0.0.1:9527/api/v2/proxy/users/7/posts
+curl 127.0.0.1:9527/users/35/posts/7        # parameters in the prefix and in the route
+curl -X POST 127.0.0.1:9527/users           # from a merged router
 
-curl 127.0.0.1:9527/nowhere           # 404, from the router's `.fallback(..)`
+curl 127.0.0.1:9527/api/v2/proxy/users/7
+curl 127.0.0.1:9527/api/v2/nope             # 404, from the nested router's fallback
+curl 127.0.0.1:9527/nowhere                 # 404, from the router's fallback
 ```

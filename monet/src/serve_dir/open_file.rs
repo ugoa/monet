@@ -175,7 +175,12 @@ pub(super) async fn open_file<B: Backend>(
             match open_file_with_fallback(&backend, path_to_file, negotiated_encodings).await {
                 Ok(result) => result,
 
-                Err(err) if is_invalid_filename_error(&err) => {
+                Err(err)
+                    if matches!(
+                        err.kind(),
+                        ErrorKind::InvalidInput | ErrorKind::InvalidFilename
+                    ) =>
+                {
                     return Ok(OpenFileOutput::InvalidFilename);
                 }
                 Err(err) => return Err(err),
@@ -218,26 +223,6 @@ pub(super) async fn open_file<B: Backend>(
             etag,
         })))
     }
-}
-
-fn is_invalid_filename_error(err: &io::Error) -> bool {
-    // Only applies to NULL bytes
-    if err.kind() == ErrorKind::InvalidInput {
-        return true;
-    }
-
-    // FIXME: Remove when MSRV >= 1.87.
-    // `io::ErrorKind::InvalidFilename` is stabilized in v1.87
-    #[cfg(windows)]
-    if let Some(raw_err) = err.raw_os_error() {
-        // https://github.com/rust-lang/rust/blob/70e2b4a4d197f154bed0eb3dcb5cac6a948ff3a3/library/std/src/sys/pal/windows/mod.rs
-        // Lines 81 and 115
-        if (raw_err == 123) || (raw_err == 161) || (raw_err == 206) {
-            return true;
-        }
-    }
-
-    false
 }
 
 /// Precondition headers parsed from the request.
@@ -515,7 +500,12 @@ fn is_token(s: &str) -> bool {
 async fn is_dir<B: Backend>(path_to_file: &Path, backend: &B) -> io::Result<Option<bool>> {
     match backend.metadata(path_to_file.to_owned()).await {
         Ok(metadata) => Ok(Some(metadata.is_dir())),
-        Err(err) if err.kind() == io::ErrorKind::NotFound || is_invalid_filename_error(&err) => {
+        Err(err)
+            if matches!(
+                err.kind(),
+                ErrorKind::NotFound | ErrorKind::InvalidInput | ErrorKind::InvalidFilename
+            ) =>
+        {
             Ok(None)
         }
         Err(err) => Err(err),

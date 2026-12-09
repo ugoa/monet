@@ -3,6 +3,7 @@ name = "monet"
 version = { workspace = true }
 edition = { workspace = true }
 authors  = { workspace = true }
+rust-version = { workspace = true }
 description = "`monet` is a share-nothing (aka. thread-per-core) web framework with structured concurrency"
 license = "MIT"
 repository = "https://github.com/ugoa/monet"
@@ -18,7 +19,7 @@ multipart = ["dep:multer", "dep:send_wrapper", "send_wrapper/futures"]
 compression = ["dep:flate2", "dep:brotli", "dep:zstd"]
 http2 = ["hyper/http2"]
 tls = ["http2", "dep:rustls", "dep:tokio-rustls", "compio?/rustls"]
-view = ["dep:minijinja"]
+view = ["dep:minijinja", "dep:walkdir"]
 
 [dependencies]
 hyper = { version = "1.13.0", features = ["http1", "server"] }
@@ -27,7 +28,7 @@ hyper-util = { version = "0.1.21", features = ["tokio"], optional = true }
 http-body = "1.1.0"
 http = "1.5.0"
 socket2 = "0.6.5"
-polling = "3.11.0"
+mio = { version = "1.2.4", default-features = false, features = ["os-poll", "net"] }
 ctrlc = { version = "3.5.3", features = ["termination"] }
 bytes = "1.12.2"
 matchit = "0.9.2"
@@ -65,9 +66,7 @@ zstd = { version = "0.14", optional = true }
 rustls = { version = "0.23.27", default-features = false, features = ["std", "tls12"], optional = true }
 tokio-rustls = { version = "0.26.4", default-features = false, features = ["tls12"], optional = true }
 minijinja = { version = "3.1.0", features = ["serde"], optional = true }
-
-[target.'cfg(unix)'.dependencies]
-libc = "0.2"
+walkdir = { version = "3.0.0", optional = true }
 
 [dev-dependencies]
 futures-lite = "2.6.1"
@@ -83,7 +82,5 @@ rcgen = "0.14.11"
 rustls = { version = "0.23.27", default-features = false, features = ["std", "tls12", "ring"] }
 tokio = { version = "1.54.1", features = ["rt", "net", "time", "macros", "io-util"] }
 tokio-rustls = { version = "0.26.4", default-features = false, features = ["tls12"] }
-
-
 [lints]
 workspace = true

@@ -4,9 +4,8 @@ use std::{
 };
 
 use monet::{
-    Request, Response, Router,
+    Html, Request, Response, Router,
     body::Body,
-    common::Html,
     get,
     rt::time::sleep,
     sse::{Event, Sse},
@@ -28,8 +27,7 @@ async fn page(_req: Request) -> Html<&'static str> {
     Html(PAGE)
 }
 
-/// A `tick` event every second, with the second as its ID. A browser that reconnects sends the
-/// last ID it saw in `Last-Event-ID`.
+/// A browser that reconnects sends the last event ID it saw in `Last-Event-ID`.
 async fn clock(req: Request) -> Sse {
     let resumed = req
         .headers()
@@ -53,7 +51,6 @@ async fn clock(req: Request) -> Sse {
     Sse::new(ticks).keep_alive(Duration::from_secs(5))
 }
 
-/// Five lines of text, each sent as soon as it is ready.
 async fn lines(_req: Request) -> Response {
     let lines = stream::unfold(1, async |n| {
         if n > 5 {

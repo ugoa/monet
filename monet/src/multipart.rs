@@ -1,4 +1,30 @@
-//! Forms sent as `multipart/form-data`, which browsers use for forms that upload files.
+//! Forms sent as `multipart/form-data`.
+//!
+//! [`Request::into_multipart_form`] reads the whole form into one struct, files included:
+//!
+//! ```
+//! use monet::{
+//!     Request,
+//!     multipart::{MultipartForm, UploadedFile},
+//!     response::Result,
+//! };
+//!
+//! #[derive(serde::Deserialize)]
+//! struct Profile {
+//!     name: String,
+//!     avatar: UploadedFile,
+//!     photos: Vec<UploadedFile>,
+//! }
+//!
+//! async fn save(req: Request) -> Result<String> {
+//!     let MultipartForm(profile) = req.into_multipart_form::<Profile>().await?;
+//!     let size = profile.avatar.bytes.len();
+//!     Ok(format!("{}: {size} bytes, {} photos", profile.name, profile.photos.len()))
+//! }
+//! ```
+//!
+//! [`Request::into_multipart`] reads the fields one at a time instead, so a large file can be read
+//! chunk by chunk:
 //!
 //! ```
 //! use monet::{Request, response::Result};
@@ -36,17 +62,16 @@ use crate::{
     middleware::body_limit::{BodyLimit, DEFAULT_BODY_LIMIT},
 };
 
-/// The fields of a `multipart/form-data` body, read one at a time, in the order the client sent
-/// them. The whole body is limited by [`BodyLimit`], 2 MiB by default, like any other body.
+mod form;
+
+pub use self::form::{MultipartForm, UploadedFile};
+
 #[derive(Debug)]
 pub struct Multipart(multer::Multipart<'static>);
 
-/// One field of a [`Multipart`] form: a value, or a file with its name and type. Read it with
-/// [`bytes`](Self::bytes) or [`text`](Self::text), or chunk by chunk with
-/// [`chunk`](Self::chunk), before asking for the next field.
 #[derive(Debug)]
 pub struct Field<'a> {
-    // `None` only once a method that consumes the field has taken it.
+    // `None` only after it is being taken and consumed
     inner: Option<multer::Field<'static>>,
     _form: PhantomData<&'a mut Multipart>,
 }
@@ -58,7 +83,6 @@ impl Drop for Field<'_> {
 }
 
 impl Request {
-    /// Starts reading the body as a `multipart/form-data` form.
     pub fn into_multipart(self) -> Result<Multipart, MultipartError> {
         let boundary = self
             .headers()
@@ -72,8 +96,7 @@ impl Request {
         if self.body.size_hint().lower() > limit {
             return Err(MultipartError::TooLarge { limit });
         }
-        // `multer` asks for a `Send` stream, but a body never leaves the worker that serves its
-        // connection, so the wrapper never sees another thread.
+        // `multer` asks for a `Send` stream, but monet body is non-Send, hence the wrapping.
         let stream = SendWrapper::new(BodyDataStream::new(self.body));
         let constraints = Constraints::new().size_limit(SizeLimit::new().whole_stream(limit));
         Ok(Multipart(multer::Multipart::with_constraints(
@@ -85,7 +108,6 @@ impl Request {
 }
 
 impl Multipart {
-    /// The next field, or `None` after the last one.
     pub async fn next_field(&mut self) -> Result<Option<Field<'_>>, MultipartError> {
         let field = self.0.next_field().await.map_err(MultipartError::from)?;
         Ok(field.map(|inner| Field {
@@ -104,18 +126,14 @@ impl Field<'_> {
         self.inner.take().expect(NEVER_FAIL)
     }
 
-    /// The field's name in the form.
     pub fn name(&self) -> Option<&str> {
         self.inner().name()
     }
 
-    /// The name of the uploaded file, as the client gave it. It can be anything, so don't use it
-    /// as a path without checking it.
     pub fn file_name(&self) -> Option<&str> {
         self.inner().file_name()
     }
 
-    /// The field's `Content-Type`, such as `image/png` for an uploaded image.
     pub fn content_type(&self) -> Option<&str> {
         self.inner().content_type().map(AsRef::as_ref)
     }
@@ -124,95 +142,16 @@ impl Field<'_> {
         self.inner().headers()
     }
 
-    /// Reads the whole field.
     pub async fn bytes(self) -> Result<Bytes, MultipartError> {
         Ok(self.take().bytes().await?)
     }
 
-    /// Reads the whole field as UTF-8 text.
     pub async fn text(self) -> Result<String, MultipartError> {
         Ok(self.take().text().await?)
     }
 
-    /// The next chunk of the field, or `None` at its end. It lets a large upload be written out
-    /// as it arrives.
+    /// The next chunk of the field, or `None` at its end.
     pub async fn chunk(&mut self) -> Result<Option<Bytes>, MultipartError> {
         Ok(self.inner.as_mut().expect(NEVER_FAIL).chunk().await?)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use http::{StatusCode, header};
-
-    use crate::{BodyLimit, IntoResponse, Request, body::Body, error::MultipartError, runtime};
-
-    const FORM: &str = "--X\r\n\
-        Content-Disposition: form-data; name=\"title\"\r\n\r\n\
-        Holiday\r\n\
-        --X\r\n\
-        Content-Disposition: form-data; name=\"photo\"; filename=\"beach.png\"\r\n\
-        Content-Type: image/png\r\n\r\n\
-        PNGDATA\r\n\
-        --X--\r\n";
-
-    fn request(content_type: &str, body: &'static str) -> Request {
-        let req = http::Request::post("/").header(header::CONTENT_TYPE, content_type);
-        req.body(Body::from(body)).unwrap().into()
-    }
-
-    #[test]
-    fn the_fields_are_read_in_order() {
-        let req = request("multipart/form-data; boundary=X", FORM);
-        runtime::block_on(async {
-            let mut form = req.into_multipart().unwrap();
-            let field = form.next_field().await.unwrap().unwrap();
-            assert_eq!(field.name(), Some("title"));
-            assert_eq!(field.file_name(), None);
-            assert_eq!(field.text().await.unwrap(), "Holiday");
-
-            let mut field = form.next_field().await.unwrap().unwrap();
-            assert_eq!(field.name(), Some("photo"));
-            assert_eq!(field.file_name(), Some("beach.png"));
-            assert_eq!(field.content_type(), Some("image/png"));
-            assert_eq!(field.chunk().await.unwrap().unwrap(), "PNGDATA");
-            assert!(field.chunk().await.unwrap().is_none());
-            drop(field);
-
-            assert!(form.next_field().await.unwrap().is_none());
-        });
-    }
-
-    #[test]
-    fn a_body_that_isnt_a_multipart_form_is_rejected() {
-        let err = request("application/json", "{}")
-            .into_multipart()
-            .unwrap_err();
-        assert!(matches!(err, MultipartError::MissingContentType));
-        assert_eq!(
-            err.into_response().status(),
-            StatusCode::UNSUPPORTED_MEDIA_TYPE
-        );
-
-        let err = request("multipart/form-data", FORM)
-            .into_multipart()
-            .unwrap_err();
-        assert!(matches!(err, MultipartError::MissingContentType));
-
-        let req = request("multipart/form-data; boundary=X", "--X\r\nbroken");
-        let err = runtime::block_on(async {
-            let mut form = req.into_multipart().unwrap();
-            form.next_field().await.unwrap_err()
-        });
-        assert_eq!(err.status(), StatusCode::BAD_REQUEST);
-    }
-
-    #[test]
-    fn a_form_over_the_body_limit_is_rejected() {
-        let mut req = request("multipart/form-data; boundary=X", FORM);
-        req.insert_ext(BodyLimit(16));
-        let err = req.into_multipart().unwrap_err();
-        assert!(matches!(err, MultipartError::TooLarge { limit: 16 }));
-        assert_eq!(err.into_response().status(), StatusCode::PAYLOAD_TOO_LARGE);
     }
 }

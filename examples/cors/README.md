@@ -25,7 +25,7 @@ another origin and applies CORS, although both are this server. Each button show
 - **Send a header that isn't allowed** adds `X-Debug`. The preflight's answer doesn't list it, so
   the browser never sends the request, and the page only sees a network error.
 
-The terminal logs each request with its origin, so you can watch the preflights arrive.
+The terminal logs each request, so you can watch the preflight `OPTIONS` requests arrive.
 
 Open the page at http://127.0.0.1:9527 instead, and the API is on the page's own origin: the
 browser sends no preflights, and the buttons work without any CORS headers. Change the origin that

@@ -592,6 +592,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "cookies"
+version = "0.0.0"
+dependencies = [
+ "getrandom 0.4.3",
+ "http",
+ "monet",
+ "serde",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "core_affinity"
 version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -706,24 +717,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "custom-fallback"
-version = "0.0.0"
-dependencies = [
- "http",
- "monet",
- "serde",
-]
-
-[[package]]
-name = "custom-shutdown-signal"
-version = "0.0.0"
-dependencies = [
- "libc",
- "monet",
- "tracing-subscriber",
-]
-
-[[package]]
 name = "darling"
 version = "0.20.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -802,6 +795,7 @@ name = "define-handler"
 version = "0.0.0"
 dependencies = [
  "monet",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -810,6 +804,7 @@ version = "0.0.0"
 dependencies = [
  "http",
  "monet",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -819,6 +814,7 @@ dependencies = [
  "http",
  "monet",
  "serde",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -1251,7 +1247,7 @@ dependencies = [
  "libc",
  "log",
  "rustversion",
- "windows-link",
+ "windows-link 0.2.1",
  "windows-result",
 ]
 
@@ -1309,7 +1305,6 @@ name = "graceful-shutdown"
 version = "0.0.0"
 dependencies = [
  "monet",
- "serde",
  "tracing-subscriber",
 ]
 
@@ -1443,11 +1438,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "df3b46402a9d5adb4c86a0cf463f42e19994e3ee891101b1841f30a545cb49a9"
 
 [[package]]
-name = "https-tls"
+name = "https-http2"
 version = "0.0.0"
 dependencies = [
  "monet",
+ "rcgen",
  "rustls",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -1718,6 +1715,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5e5032e24019045c762d3c0f28f5b6b8bbf38563a65908389bf7978758920897"
 
 [[package]]
+name = "logging"
+version = "0.0.0"
+dependencies = [
+ "monet",
+ "serde",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "loom"
 version = "0.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1743,9 +1749,8 @@ checksum = "112b39cec0b298b6c1999fee3e31427f74f676e4cb9879ed1a121b43661a4154"
 name = "manage-state"
 version = "0.0.0"
 dependencies = [
- "http",
  "monet",
- "serde",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -1852,14 +1857,13 @@ dependencies = [
  "httpdate",
  "hyper",
  "hyper-util",
- "libc",
  "matchit",
  "mime",
  "mime_guess",
  "minijinja",
+ "mio",
  "multer",
  "percent-encoding",
- "polling",
  "rcgen",
  "rustls",
  "send_wrapper",
@@ -1875,6 +1879,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "tungstenite 0.30.0",
+ "walkdir",
  "zstd",
 ]
 
@@ -1900,6 +1905,7 @@ name = "multiple-listeners"
 version = "0.0.0"
 dependencies = [
  "monet",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -2048,7 +2054,7 @@ dependencies = [
  "libc",
  "redox_syscall",
  "smallvec",
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -2058,6 +2064,7 @@ dependencies = [
  "http",
  "monet",
  "serde",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -2326,23 +2333,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
-name = "response-compression"
-version = "0.0.0"
-dependencies = [
- "http",
- "monet",
- "serde",
-]
-
-[[package]]
 name = "return-response"
 version = "0.0.0"
 dependencies = [
- "bytes",
  "http",
  "monet",
- "serde",
  "serde_json",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -2453,6 +2450,15 @@ name = "ryu"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
+
+[[package]]
+name = "same-file"
+version = "1.0.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "93fc1dc3aaa9bfed95e02e6eadabb4baf7e3078b0bd1b4d7b6b0b68378900502"
+dependencies = [
+ "winapi-util",
+]
 
 [[package]]
 name = "scoped-tls"
@@ -2668,6 +2674,7 @@ dependencies = [
  "http",
  "monet",
  "serde",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -2784,6 +2791,7 @@ name = "spawn-job"
 version = "0.0.0"
 dependencies = [
  "monet",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -3326,13 +3334,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ebc1c04c71510c7f702b52b7c350734c9ff1295c464a03335b00bb84fc54f853"
 
 [[package]]
-name = "unix-socket"
-version = "0.0.0"
-dependencies = [
- "monet",
-]
-
-[[package]]
 name = "untrusted"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3382,6 +3383,18 @@ name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
+
+[[package]]
+name = "walkdir"
+version = "3.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "05d7cdb816457d06cd03c1acc71e66b07779ebd36f79365ba39d11f67e2f4886"
+dependencies = [
+ "cc",
+ "libc",
+ "same-file",
+ "windows-sys 0.101.0",
+]
 
 [[package]]
 name = "want"
@@ -3463,21 +3476,19 @@ dependencies = [
 ]
 
 [[package]]
-name = "websocket-chat"
+name = "websocket"
 version = "0.0.0"
 dependencies = [
  "monet",
  "tokio",
- "tracing",
  "tracing-subscriber",
 ]
 
 [[package]]
-name = "websocket-upgrade"
+name = "why-monet"
 version = "0.0.0"
 dependencies = [
  "monet",
- "tracing",
  "tracing-subscriber",
 ]
 
@@ -3504,6 +3515,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac3b87c63620426dd9b991e5ce0329eff545bccbbb34f3be09ff6fb6ab51b7b6"
 
 [[package]]
+name = "winapi-util"
+version = "0.1.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
+dependencies = [
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "winapi-x86_64-pc-windows-gnu"
 version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3516,12 +3536,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5"
 
 [[package]]
+name = "windows-link"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f4e57b2aae53a240c62b65069a63eaf8d5fa747f5d0d8e670c5210a98847bce4"
+
+[[package]]
 name = "windows-result"
 version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7781fa89eaf60850ac3d2da7af8e5242a5ea78d1a11c49bf2910bb5a73853eb5"
 dependencies = [
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -3539,7 +3565,16 @@ version = "0.61.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
 dependencies = [
- "windows-link",
+ "windows-link 0.2.1",
+]
+
+[[package]]
+name = "windows-sys"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eed2df9f5f458664c87437f6758f0d93085b06433bf66b2b84c23c19f3d2012c"
+dependencies = [
+ "windows-link 0.101.0",
 ]
 
 [[package]]

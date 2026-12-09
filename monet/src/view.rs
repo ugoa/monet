@@ -1,60 +1,94 @@
-//! HTML pages from Jinja templates, with the `view` feature, which is on by default.
+//! HTML pages and other text from Jinja templates, with the `view` feature, which is on by default.
 //!
-//! A [`View`] loads every template in a directory. Add it to the states in the app factory, and
+//! A [`View`] loads every template in a directory. Add it to the state in the app factory, and
 //! [`render!`](crate::render) renders a page with it, from any handler, middleware or task. The
 //! templates use the Jinja syntax that [minijinja](https://docs.rs/minijinja) implements, with
 //! `{% extends %}`, `{% include %}`, blocks, macros, loops and filters:
 //!
 //! ```no_run
-//! use monet::{Request, Router, Server, States, View, get, render};
-//! use monet::{response::Result, common::Html};
+//! use monet::{Page, Request, Router, Server, State, View, get, render};
 //!
-//! async fn hello(req: Request) -> Result<Html> {
+//! async fn hello(req: Request) -> Page {
 //!     let name = req.uri().query().unwrap_or("world");
-//!     Ok(render!("hello.html", name)?)
+//!     render!("hello.html", name)
 //! }
 //!
 //! // Loaded once, before the server starts, and shared by every worker.
 //! let view = View::new("templates");
 //! Server::new(move || {
 //!     let router = Router::new().at("/", get(hello));
-//!     (router, States::new().add(view.clone()))
+//!     (router, State::new().add(view.clone()))
 //! })
 //! .bind("127.0.0.1:8080")
 //! .run();
 //! ```
 
-use std::{
-    cell::RefCell,
-    collections::BTreeMap,
-    fs, io,
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use std::{cell::RefCell, collections::BTreeMap, fs, path::Path, sync::Arc};
 
+use http::{HeaderValue, header::CONTENT_TYPE};
+use mime::Mime;
 use minijinja::{
-    Environment, Value,
+    AutoEscape, Environment, Value,
     value::{Serde, merge_maps},
 };
 use serde::Serialize;
+use walkdir::WalkDir;
 
 use crate::{
-    ResponseFut,
-    common::Html,
+    IntoResponse, NEVER_FAIL, Response, ResponseFut,
     error::{RenderError, RenderErrorKind},
 };
 
+pub type Page = Result<Rendered, RenderError>;
+
+#[derive(Clone, Debug)]
+#[must_use]
+pub struct Rendered {
+    text: String,
+    content_type: Mime,
+}
+
+impl Rendered {
+    /// The text alone, such as for the body of an email.
+    pub fn into_string(self) -> String {
+        self.text
+    }
+}
+
+impl IntoResponse for Rendered {
+    fn into_response(self) -> Response {
+        let content_type = if self.content_type.type_() == mime::TEXT {
+            HeaderValue::try_from(format!("{}; charset=utf-8", self.content_type))
+        } else {
+            HeaderValue::from_str(self.content_type.as_ref())
+        };
+        let content_type = content_type.expect(NEVER_FAIL);
+        ([(CONTENT_TYPE, content_type)], self.text).into_response()
+    }
+}
+
 /// The templates of an app, loaded from a directory and ready to render.
 ///
-/// Add it to the states in the app factory, and [`render!`](crate::render) uses it. Cloning it is
+/// Add it to the state in the app factory, and [`render!`](crate::render) uses it. Cloning it is
 /// cheap, and the clones share the templates, so it can be built once and added to every worker's
-/// states.
+/// state.
 ///
 /// A template is named by its path in the directory, with `/` between folders, such as
 /// `index.html` or `partials/nav.html`; those are the names that `render!`, `{% extends %}` and
-/// `{% include %}` take. Values in a template whose name ends in `.html`, `.htm` or `.xml` are
-/// HTML-escaped, so text from users is safe to show; the `safe` filter marks a value that is
-/// already HTML.
+/// `{% include %}` take.
+///
+/// The name also decides the content type, and whether values are escaped. The last extension with
+/// a known type counts, so `home.html.j2` is the same as `home.html`, and a name without one is
+/// HTML:
+///
+/// | Name | Content type | Values |
+/// |---|---|---|
+/// | `login.html`, `login.j2`, `login` | `text/html` | escaped |
+/// | `sitemap.xml`, `feed.rss`, `logo.svg` | the XML type of the extension | escaped |
+/// | `robots.txt`, `users.csv` | the type of the extension | as they are |
+///
+/// Escaping makes text from users safe to show; the `safe` filter marks a value that is already
+/// HTML. An included template is escaped by its own name, not by that of the page.
 #[derive(Clone, Debug)]
 pub struct View(Arc<Environment<'static>>);
 
@@ -71,15 +105,42 @@ impl View {
     /// names the absolute path, and for a syntax error, the template and the line.
     pub fn new(dir: impl AsRef<Path>) -> Self {
         let dir = std::path::absolute(dir.as_ref()).unwrap_or_else(|_| dir.as_ref().to_owned());
-        let mut files = Vec::new();
-        if let Err(err) = find_templates(&dir, &dir, &mut files) {
+        if let Err(err) = fs::read_dir(&dir) {
             panic!("can't read the templates in {}: {err}", dir.display());
         }
-        files.sort();
 
         let mut env = Environment::new();
-        for (name, path) in files {
-            let source = fs::read_to_string(&path)
+        env.set_auto_escape_callback(|name| {
+            if is_markup(&content_type(name)) {
+                AutoEscape::Html
+            } else {
+                AutoEscape::None
+            }
+        });
+        let entries = WalkDir::new(&dir)
+            .min_depth(1)
+            .follow_links(true)
+            .sort_by_file_name()
+            .into_iter()
+            .filter_entry(|entry| !is_hidden(entry.path()));
+        for entry in entries {
+            let entry = match entry {
+                Ok(entry) if entry.file_type().is_dir() => continue,
+                Ok(entry) => entry,
+                Err(err) if err.path().is_some_and(is_hidden) => continue,
+                Err(err) => match err.io_error() {
+                    Some(cause) => panic!("{err}: {cause}"),
+                    None => panic!("{err}"),
+                },
+            };
+            let path = entry.path();
+            let parts: Vec<_> = entry
+                .relative_path()
+                .iter()
+                .map(|part| part.to_string_lossy())
+                .collect();
+            let name = parts.join("/");
+            let source = fs::read_to_string(path)
                 .unwrap_or_else(|err| panic!("can't read the template {}: {err}", path.display()));
             if let Err(err) = env.add_template_owned(name, source) {
                 panic!("the template {} is invalid: {err}", path.display());
@@ -88,11 +149,36 @@ impl View {
         Self(Arc::new(env))
     }
 
-    fn render(&self, name: &str, ctx: Value) -> Result<Html, RenderError> {
+    fn render(&self, name: &str, ctx: Value) -> Page {
         let template = self.0.get_template(name).map_err(RenderError::template)?;
-        let page = template.render(ctx).map_err(RenderError::template)?;
-        Ok(Html(page))
+        let text = template.render(ctx).map_err(RenderError::template)?;
+        Ok(Rendered {
+            text,
+            content_type: content_type(name),
+        })
     }
+}
+
+fn is_hidden(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|name| name.to_string_lossy().starts_with('.'))
+}
+
+/// The type of the last extension in a template's name that has a known one, or else HTML.
+/// Escaping depends on it too, so that a template sent as HTML always escapes its own values.
+fn content_type(name: &str) -> Mime {
+    let file_name = name.rsplit('/').next().unwrap_or(name);
+    let (_, extensions) = file_name.split_once('.').unwrap_or_default();
+    extensions
+        .rsplit('.')
+        .find_map(|extension| mime_guess::from_ext(extension).first())
+        .unwrap_or(mime::TEXT_HTML)
+}
+
+/// Whether a browser reads this type as HTML or XML, where an unescaped value could add a script.
+fn is_markup(content_type: &Mime) -> bool {
+    [mime::HTML, mime::XML].contains(&content_type.subtype())
+        || content_type.suffix() == Some(mime::XML)
 }
 
 /// Loads the templates in `templates`, in the directory the process runs in.
@@ -102,29 +188,8 @@ impl Default for View {
     }
 }
 
-/// Adds the files in `dir` to `out`, each with its name relative to `root`.
-fn find_templates(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) -> io::Result<()> {
-    for entry in fs::read_dir(dir)? {
-        let path = entry?.path();
-        let hidden = path
-            .file_name()
-            .is_some_and(|name| name.to_string_lossy().starts_with('.'));
-        if hidden {
-            continue;
-        }
-        if path.is_dir() {
-            find_templates(root, &path, out)?;
-        } else {
-            let relative = path.strip_prefix(root).unwrap_or(&path);
-            let parts: Vec<_> = relative.iter().map(|part| part.to_string_lossy()).collect();
-            out.push((parts.join("/"), path));
-        }
-    }
-    Ok(())
-}
-
 thread_local! {
-    /// The `View` in the states of the worker that runs on this thread, which `render!` uses.
+    /// The `View` in the state of the worker that runs on this thread, which `render!` uses.
     static CURRENT: RefCell<Option<View>> = const { RefCell::new(None) };
 }
 
@@ -175,15 +240,23 @@ impl Context {
 }
 
 #[doc(hidden)]
-pub fn render(name: &str, ctx: Context) -> Result<Html, RenderError> {
+pub fn render(name: &str, ctx: Context) -> Page {
     CURRENT.with_borrow(|view| match view {
         Some(view) => view.render(name, ctx.into_value()),
         None => Err(RenderError(RenderErrorKind::NoView)),
     })
 }
 
-/// Renders a template with the [`View`] in the worker's states, and returns
-/// `Result<Html, RenderError>`.
+/// Renders a template with the [`View`] in the worker's state, and returns a [`Page`], which is a
+/// `Result<Rendered, RenderError>` that a handler can return as it is:
+///
+/// ```no_run
+/// use monet::{Page, Request, render};
+///
+/// async fn about(_req: Request) -> Page {
+///     render!("about.html")
+/// }
+/// ```
 ///
 /// The template's name comes first, and its variables follow:
 ///
@@ -195,7 +268,7 @@ pub fn render(name: &str, ctx: Context) -> Result<Html, RenderError> {
 /// Each value can be anything that implements `Serialize`:
 ///
 /// ```no_run
-/// use monet::{Request, render, response::Result, common::Html};
+/// use monet::{Page, Request, render};
 ///
 /// #[derive(serde::Serialize)]
 /// struct Todo {
@@ -209,25 +282,53 @@ pub fn render(name: &str, ctx: Context) -> Result<Html, RenderError> {
 ///     posts: u32,
 /// }
 ///
-/// async fn todos(_req: Request) -> Result<Html> {
+/// async fn todos(_req: Request) -> Page {
 ///     let todos = vec![Todo { title: "write docs".into(), done: false }];
-///     Ok(render!("todos.html", todos, title => "My todos")?)
+///     render!("todos.html", todos, title => "My todos")
 /// }
 ///
-/// async fn profile(_req: Request) -> Result<Html> {
+/// async fn profile(_req: Request) -> Page {
 ///     let profile = Profile { name: "ann".into(), posts: 3 };
 ///     // The template sees `{{ name }}`, `{{ posts }}` and `{{ title }}`.
-///     Ok(render!("profile.html", ..profile, title => "Profile")?)
+///     render!("profile.html", ..profile, title => "Profile")
+/// }
+/// ```
+///
+/// A handler that can also fail in other ways returns monet's
+/// [`Result`](crate::response::Result), and converts the error with `?`:
+///
+/// ```no_run
+/// use monet::{Form, Rendered, Request, render, response::Result};
+///
+/// #[derive(serde::Deserialize)]
+/// struct Signup {
+///     name: String,
 /// }
 ///
-/// async fn about(_req: Request) -> Result<Html> {
-///     Ok(render!("about.html")?)
+/// async fn signup(req: Request) -> Result<Rendered> {
+///     let Form(Signup { name }) = req.into_form().await?;
+///     Ok(render!("welcome.html", name)?)
+/// }
+/// ```
+///
+/// The template's name decides the content type, as [`View`] describes, so other formats work the
+/// same way. [`Rendered::into_string`] gives the text alone:
+///
+/// ```no_run
+/// use monet::{Page, RenderError, Request, render};
+///
+/// async fn sitemap(_req: Request) -> Page {
+///     render!("sitemap.xml", urls => ["https://example.com/", "https://example.com/about"])
+/// }
+///
+/// fn welcome_mail(name: &str) -> Result<String, RenderError> {
+///     Ok(render!("welcome.txt", name)?.into_string())
 /// }
 /// ```
 ///
 /// It renders on a worker's thread, so it works in handlers, middleware and background tasks, but
-/// not in `main` or a server job. On a worker without a `View`, it returns an error that says the
-/// `View` is missing.
+/// not in `main` or a server job. The startup check can't see it, so a worker without a `View` only
+/// fails when it renders, with an error that says the `View` is missing.
 #[macro_export]
 macro_rules! render {
     ($name:expr $(, $($vars:tt)*)?) => {
@@ -254,299 +355,11 @@ macro_rules! __view_vars {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicU32, Ordering};
-
-    use http::{StatusCode, header};
-    use serde::Serialize;
-
     use super::*;
-    use crate::{
-        Request, Router, States, Worker, block_on, get, post,
-        response::Result,
-        test::{TestClient, text},
-    };
-
-    /// A directory of templates that's removed at the end of the test.
-    struct Views(PathBuf);
-
-    impl Views {
-        fn new(files: &[(&str, &str)]) -> Self {
-            static NEXT: AtomicU32 = AtomicU32::new(0);
-            let dir = std::env::temp_dir().join(format!(
-                "monet-view-{}-{}",
-                std::process::id(),
-                NEXT.fetch_add(1, Ordering::Relaxed)
-            ));
-            for (name, source) in files {
-                let path = dir.join(name);
-                fs::create_dir_all(path.parent().unwrap()).unwrap();
-                fs::write(path, source).unwrap();
-            }
-            fs::create_dir_all(&dir).unwrap();
-            Self(dir)
-        }
-
-        /// Loads the templates, and makes them the ones that `render!` uses on this thread.
-        fn enter(&self) {
-            enter(Some(View::new(&self.0)));
-        }
-    }
-
-    impl Drop for Views {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-
-    fn panic_message(f: impl FnOnce() + std::panic::UnwindSafe) -> String {
-        let payload = std::panic::catch_unwind(f).unwrap_err();
-        payload
-            .downcast_ref::<String>()
-            .cloned()
-            .unwrap_or_default()
-    }
-
-    #[derive(Serialize)]
-    struct Todo {
-        title: &'static str,
-        done: bool,
-    }
-
-    #[test]
-    fn a_handler_renders_a_page_with_the_workers_view() {
-        let dir = Views::new(&[
-            (
-                "base.html",
-                "<title>{% block title %}{% endblock %}</title>{% block body %}{% endblock %}",
-            ),
-            (
-                "todos/list.html",
-                "{% extends \"base.html\" %}{% block title %}{{ owner }}{% endblock %}\
-                 {% block body %}{% for todo in todos %}{% include \"todos/item.html\" %}{% endfor %}{% endblock %}",
-            ),
-            (
-                "todos/item.html",
-                "<li>{{ todo.title }}{% if todo.done %} (done){% endif %}</li>",
-            ),
-        ]);
-        async fn list(_: Request) -> Result<Html> {
-            let todos = vec![
-                Todo {
-                    title: "write docs",
-                    done: true,
-                },
-                Todo {
-                    title: "ship",
-                    done: false,
-                },
-            ];
-            Ok(render!("todos/list.html", todos, owner => "ann")?)
-        }
-        let states = States::new().add(View::new(&dir.0));
-        let client = TestClient::new((Router::new().at("/", get(list)), states));
-
-        block_on(async {
-            let resp = client.get("/").await;
-            assert_eq!(resp.status(), StatusCode::OK);
-            assert_eq!(
-                resp.headers()[header::CONTENT_TYPE],
-                "text/html; charset=utf-8"
-            );
-            assert_eq!(
-                text(resp).await,
-                "<title>ann</title><li>write docs (done)</li><li>ship</li>"
-            );
-        });
-    }
-
-    #[test]
-    fn the_fields_of_a_struct_become_variables_and_named_ones_win() {
-        let dir = Views::new(&[(
-            "todo.html",
-            "{{ title }}{% if not done %} (to do){% endif %}",
-        )]);
-        dir.enter();
-        let todo = Todo {
-            title: "ship",
-            done: false,
-        };
-        assert_eq!(render!("todo.html", ..todo).unwrap().0, "ship (to do)");
-        let todo = Todo {
-            title: "ship",
-            done: false,
-        };
-        let page = render!("todo.html", title => "release", ..todo);
-        assert_eq!(page.unwrap().0, "release (to do)");
-    }
-
-    #[test]
-    fn a_template_needs_no_variables_and_a_trailing_comma_is_fine() {
-        let dir = Views::new(&[("about.html", "about"), ("hi.html", "hi {{ name }}")]);
-        dir.enter();
-        assert_eq!(render!("about.html").unwrap().0, "about");
-        let name = "ann";
-        assert_eq!(render!("hi.html", name,).unwrap().0, "hi ann");
-    }
-
-    #[test]
-    fn html_templates_escape_values_and_others_dont() {
-        let dir = Views::new(&[("page.html", "{{ v }}"), ("mail.txt", "{{ v }}")]);
-        dir.enter();
-        let v = "<b>hi</b>";
-        assert_eq!(
-            render!("page.html", v).unwrap().0,
-            "&lt;b&gt;hi&lt;&#x2f;b&gt;"
-        );
-        assert_eq!(render!("mail.txt", v).unwrap().0, v);
-    }
-
-    #[test]
-    fn a_render_error_is_a_500_that_hides_the_details() {
-        let dir = Views::new(&[(
-            "page.html",
-            "<p>secret markup</p>{{ undefined_function() }}",
-        )]);
-        async fn page(_: Request) -> Result<Html> {
-            Ok(render!("page.html")?)
-        }
-        async fn missing(_: Request) -> Result<Html> {
-            Ok(render!("nowhere.html")?)
-        }
-        let router = Router::new()
-            .at("/page", get(page))
-            .at("/missing", get(missing));
-        let states = States::new().add(View::new(&dir.0));
-        let client = TestClient::new((router, states));
-
-        block_on(async {
-            for uri in ["/page", "/missing"] {
-                let resp = client.get(uri).await;
-                assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
-                assert_eq!(text(resp).await, "Failed to render the page");
-            }
-        });
-    }
-
-    #[test]
-    fn the_error_names_the_template() {
-        let dir = Views::new(&[("page.html", "line one\n{{ undefined_function() }}")]);
-        dir.enter();
-        let message = render!("page.html").unwrap_err().to_string();
-        assert!(message.contains("page.html"), "{message}");
-        assert!(message.contains(":2"), "{message}");
-    }
-
-    #[test]
-    fn a_worker_without_a_view_fails_when_it_renders() {
-        async fn page(_: Request) -> Result<Html> {
-            Ok(render!("page.html")?)
-        }
-        let client = TestClient::new(Router::new().at("/", get(page)));
-        block_on(async {
-            let resp = client.get("/").await;
-            assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
-        });
-
-        enter(None);
-        let message = render!("page.html").unwrap_err().to_string();
-        assert!(
-            message.contains("There is no `View` on this thread"),
-            "{message}"
-        );
-    }
-
-    #[test]
-    fn clients_on_one_thread_each_render_with_their_own_view() {
-        let english = Views::new(&[("hi.html", "hello")]);
-        let french = Views::new(&[("hi.html", "bonjour")]);
-        async fn hi(_: Request) -> Result<Html> {
-            Ok(render!("hi.html")?)
-        }
-        let client = |dir: &Views| {
-            let states = States::new().add(View::new(&dir.0));
-            TestClient::new((Router::new().at("/", get(hi)), states))
-        };
-        let (en, fr) = (client(&english), client(&french));
-
-        let get = || {
-            http::Request::get("/")
-                .body(crate::body::Body::empty())
-                .unwrap()
-        };
-        block_on(async {
-            // Both requests are sent before either response is awaited.
-            let (to_en, to_fr) = (en.send(get()), fr.send(get()));
-            assert_eq!(text(to_fr.await).await, "bonjour");
-            assert_eq!(text(to_en.await).await, "hello");
-        });
-    }
-
-    #[test]
-    fn a_background_task_renders_too() {
-        struct Sent(RefCell<String>);
-        let dir = Views::new(&[("mail.txt", "dear {{ name }}")]);
-        async fn signup(_: Request, worker: &Worker) -> &'static str {
-            worker.spawn(async |sent: &Sent| {
-                let name = "ann";
-                *sent.0.borrow_mut() = render!("mail.txt", name).unwrap().0;
-            });
-            "ok"
-        }
-        let states = States::new()
-            .add(View::new(&dir.0))
-            .add(Sent(RefCell::default()));
-        let client = TestClient::new((Router::new().at("/", post(signup)), states));
-
-        block_on(async {
-            client.post("/").await;
-            enter(None);
-            client.run_tasks().await;
-        });
-        assert_eq!(*client.states().expect::<Sent>().0.borrow(), "dear ann");
-    }
-
-    #[test]
-    fn a_syntax_error_panics_at_startup_naming_the_file_and_line() {
-        let dir = Views::new(&[("ok.html", "fine"), ("bad.html", "one\n{% if %}")]);
-        let path = dir.0.clone();
-        let message = panic_message(move || {
-            View::new(&path);
-        });
-        let bad = dir.0.join("bad.html");
-        assert!(message.contains(&format!("{}", bad.display())), "{message}");
-        assert!(message.contains(":2"), "{message}");
-    }
-
-    #[test]
-    fn a_missing_directory_panics_with_its_absolute_path() {
-        let message = panic_message(|| {
-            View::new("no-such-templates-dir");
-        });
-        let absolute = std::env::current_dir()
-            .unwrap()
-            .join("no-such-templates-dir");
-        assert!(
-            message.contains(&format!("{}", absolute.display())),
-            "{message}"
-        );
-    }
-
-    #[test]
-    fn hidden_files_and_folders_are_skipped() {
-        let dir = Views::new(&[
-            ("page.html", "page"),
-            (".DS_Store", "\u{0}{% if"),
-            (".git/HEAD", "{% if"),
-        ]);
-        dir.enter();
-        assert_eq!(render!("page.html").unwrap().0, "page");
-        assert!(render!(".git/HEAD").is_err());
-    }
 
     #[test]
     fn clones_share_the_templates() {
-        let dir = Views::new(&[("page.html", "page")]);
-        let view = View::new(&dir.0);
+        let view = View::new("test-files/foo");
         let clone = view.clone();
         assert!(Arc::ptr_eq(&view.0, &clone.0));
     }

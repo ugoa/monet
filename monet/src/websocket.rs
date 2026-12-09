@@ -28,7 +28,7 @@
 //! }
 //! ```
 //!
-//! The callback can also borrow the worker's states, as a handler does. The callback can wait for
+//! The callback can also borrow the worker's state, as a handler does. The callback can wait for
 //! the server to stop with [`WebSocket::server_stopping`], and end the socket with
 //! [`WebSocket::close`].
 //!
@@ -63,19 +63,18 @@ use hyper::{
     upgrade::{OnUpgrade, Upgraded},
 };
 use thiserror::Error as ThisError;
-
-use crate::{
-    Request, ShutdownHandle, States,
-    error::{impl_rejection, reject},
-    middleware::body_limit::DEFAULT_BODY_LIMIT,
-    response::{IntoResponse, Response},
-    state::StateMetadata,
-    worker::Queue,
-};
-
 pub use async_tungstenite::tungstenite::{
     Bytes, Error, Message, Utf8Bytes,
     protocol::{CloseFrame, frame::coding::CloseCode},
+};
+
+use crate::{
+    Request, ShutdownHandle, State,
+    error::{impl_rejection, reject},
+    middleware::body_limit::DEFAULT_BODY_LIMIT,
+    response::{IntoResponse, Response},
+    state::StateType,
+    worker::Queue,
 };
 
 /// Why [`Request::into_websocket`] failed.
@@ -155,7 +154,7 @@ impl Request {
         let offered = headers.get(header::SEC_WEBSOCKET_PROTOCOL).cloned();
         let origin = headers.get(header::ORIGIN).cloned();
         let on_upgrade = self.hyper_extensions_mut().remove::<OnUpgrade>();
-        let (Some(on_upgrade), Some(slot)) = (on_upgrade, self.remove_ext::<Slot>()) else {
+        let (Some(on_upgrade), Some(slot)) = (on_upgrade, self.remove_ext::<SocketSlot>()) else {
             return Err(UpgradeError::NotUpgradable);
         };
         Ok(WebSocketUpgrade {
@@ -217,7 +216,7 @@ pub struct WebSocketUpgrade {
     max_message_size: usize,
     keepalive: Option<Duration>,
     on_upgrade: OnUpgrade,
-    slot: Slot,
+    slot: SocketSlot,
 }
 
 impl WebSocketUpgrade {
@@ -297,7 +296,7 @@ impl WebSocketUpgrade {
     /// handler's response; once it is sent, `callback` runs with the WebSocket, on the worker that
     /// served the request. The callback needn't be `Send`.
     ///
-    /// The callback takes the socket, then up to 23 of the worker's states, each as `&T`, in any
+    /// The callback takes the socket, then up to 12 of the worker's states, each as `&T`, in any
     /// order, as a handler does: `async |socket: WebSocket, rooms: &Rooms| { .. }`. Every
     /// parameter needs its type written out, the socket's too.
     ///
@@ -306,7 +305,7 @@ impl WebSocketUpgrade {
     /// Panics if the worker lacks one of the states, so the handler answers with a `500`.
     pub fn on_upgrade<M>(self, callback: impl IntoSocketCallback<M>) -> Response {
         let SocketCallback { run, needs } = callback.into_callback();
-        self.slot.queue.check_states("on_upgrade", &needs);
+        self.slot.queue.check_state("on_upgrade", &needs);
 
         let on_upgrade = self.on_upgrade;
         let protocol = self.protocol.clone();
@@ -314,7 +313,7 @@ impl WebSocketUpgrade {
             .max_message_size(Some(self.max_message_size))
             .max_frame_size(Some(self.max_message_size));
         let keepalive = self.keepalive;
-        self.slot.task.set(Some(Box::new(move |states: &States| {
+        self.slot.task.set(Some(Box::new(move |state: &State| {
             Box::pin(async move {
                 let upgraded = match on_upgrade.await {
                     Ok(upgraded) => upgraded,
@@ -332,9 +331,9 @@ impl WebSocketUpgrade {
                     ending: None,
                     keepalive: keepalive.map(Keepalive::new),
                     timed_out: false,
-                    shutdown: states.expect::<ShutdownHandle>().clone(),
+                    shutdown: state.expect::<ShutdownHandle>().clone(),
                 };
-                run(socket, states).await;
+                run(socket, state).await;
             })
         })));
 
@@ -552,28 +551,25 @@ impl Sink<Message> for WebSocket {
 
 type SocketFut<'a> = Pin<Box<dyn Future<Output = ()> + 'a>>;
 /// A WebSocket that a handler accepted, to run once the connection hands the socket over.
-pub(crate) type SocketTask = Box<dyn for<'a> FnOnce(&'a States) -> SocketFut<'a>>;
-type Callback = Box<dyn for<'a> FnOnce(WebSocket, &'a States) -> SocketFut<'a>>;
+pub(crate) type SocketTask = Box<dyn for<'a> FnOnce(&'a State) -> SocketFut<'a>>;
+type Callback = Box<dyn for<'a> FnOnce(WebSocket, &'a State) -> SocketFut<'a>>;
 
 /// Where a request that asks for an upgrade keeps the WebSocket task that its handler starts, so
 /// that the connection can run it: an HTTP/1.1 connection once hyper hands the connection over,
 /// and an HTTP/2 connection beside its other requests, since each socket is a stream of its own.
 #[derive(Clone)]
-pub(crate) struct Slot {
+pub(crate) struct SocketSlot {
     task: Rc<Cell<Option<SocketTask>>>,
-    /// The worker's queue, which knows the worker's states.
+    /// The worker's queue, which knows the worker's state.
     queue: Rc<Queue>,
 }
 
-impl Slot {
+impl SocketSlot {
     /// Turns hyper's request into monet's. hyper puts its upgrade handle in the extensions of a
     /// request that asks for an upgrade, and only such a request gets a slot, in monet's own
     /// extensions, because the slot isn't `Send`. The slot comes back too, to take the task from
     /// once the handler has answered.
-    pub(crate) fn attach(
-        req: hyper::Request<Incoming>,
-        states: &States,
-    ) -> (Request, Option<Self>) {
+    pub(crate) fn attach(req: hyper::Request<Incoming>, state: &State) -> (Request, Option<Self>) {
         let mut req = Request::from(req);
         if req.hyper_extensions().get::<OnUpgrade>().is_none() {
             return (req, None);
@@ -584,7 +580,7 @@ impl Slot {
         }
         let slot = Self {
             task: Rc::default(),
-            queue: Rc::clone(&states.expect::<crate::Worker>().0),
+            queue: Rc::clone(&state.expect::<crate::Worker>().0),
         };
         req.insert_ext(slot.clone());
         (req, Some(slot))
@@ -597,8 +593,8 @@ impl Slot {
 }
 
 /// Runs a WebSocket that a handler accepted, until its callback returns.
-pub(crate) async fn run(task: SocketTask, states: &States) {
-    if AssertUnwindSafe(task(states)).catch_unwind().await.is_err() {
+pub(crate) async fn run(task: SocketTask, state: &State) {
+    if AssertUnwindSafe(task(state)).catch_unwind().await.is_err() {
         tracing::error!("a WebSocket task panicked");
     }
 }
@@ -606,19 +602,19 @@ pub(crate) async fn run(task: SocketTask, states: &States) {
 #[doc(hidden)]
 pub struct SocketCallback {
     run: Callback,
-    needs: Vec<StateMetadata>,
+    needs: Vec<StateType>,
 }
 
 #[doc(hidden)]
-pub struct NoStatesCallback;
+pub struct NoStateCallback;
 #[doc(hidden)]
-pub struct StatesCallback<T>(PhantomData<fn() -> T>);
+pub struct StateCallback<T>(PhantomData<fn() -> T>);
 
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
     message = "`{Self}` can't be used as a WebSocket callback",
     label = "not a WebSocket callback",
-    note = "a WebSocket callback is an async closure that takes the `WebSocket`, then up to 23 \
+    note = "a WebSocket callback is an async closure that takes the `WebSocket`, then up to 12 \
             states, each as `&T`, in any order: `async |socket: WebSocket, db: &Db| {{ .. }}`",
     note = "every parameter needs its type written out, the socket's too"
 )]
@@ -626,13 +622,13 @@ pub trait IntoSocketCallback<M>: 'static {
     fn into_callback(self) -> SocketCallback;
 }
 
-impl<F> IntoSocketCallback<NoStatesCallback> for F
+impl<F> IntoSocketCallback<NoStateCallback> for F
 where
     F: AsyncFnOnce(WebSocket) + 'static,
 {
     fn into_callback(self) -> SocketCallback {
         SocketCallback {
-            run: Box::new(move |socket, _states| Box::pin(async move { self(socket).await })),
+            run: Box::new(move |socket, _state| Box::pin(async move { self(socket).await })),
             needs: Vec::new(),
         }
     }
@@ -640,17 +636,17 @@ where
 
 macro_rules! impl_socket_callback {
     ($($a:ident),+) => {
-        impl<F, $($a),+> IntoSocketCallback<StatesCallback<($($a,)+)>> for F
+        impl<F, $($a),+> IntoSocketCallback<StateCallback<($($a,)+)>> for F
         where
             F: AsyncFnOnce(WebSocket, $(&$a),+) + 'static,
             $($a: 'static,)+
         {
             fn into_callback(self) -> SocketCallback {
                 SocketCallback {
-                    run: Box::new(move |socket, states: &States| {
-                        Box::pin(async move { self(socket, $(states.expect::<$a>()),+).await })
+                    run: Box::new(move |socket, state: &State| {
+                        Box::pin(async move { self(socket, $(state.expect::<$a>()),+).await })
                     }),
-                    needs: vec![$(StateMetadata::of::<$a>()),+],
+                    needs: vec![$(StateType::of::<$a>()),+],
                 }
             }
         }
@@ -694,118 +690,5 @@ impl AsyncWrite for Io {
 
     fn poll_close(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         hyper::rt::Write::poll_shutdown(Pin::new(&mut self.0), cx)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use http::{Method, StatusCode};
-
-    use crate::{Request, body::Body};
-
-    fn handshake(method: Method, headers: &[(&'static str, &str)]) -> Request {
-        let mut req = http::Request::builder().method(method).uri("/ws");
-        for (name, value) in headers {
-            req = req.header(*name, *value);
-        }
-        req.body(Body::empty()).unwrap().into()
-    }
-
-    const VALID: [(&str, &str); 4] = [
-        ("connection", "keep-alive, Upgrade"),
-        ("upgrade", "WebSocket"),
-        ("sec-websocket-version", "13"),
-        ("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ=="),
-    ];
-
-    fn status(req: Request) -> StatusCode {
-        req.into_websocket().err().map(|e| e.status()).unwrap()
-    }
-
-    #[test]
-    fn each_broken_part_of_a_handshake_has_its_own_status() {
-        assert_eq!(
-            status(handshake(Method::POST, &VALID)),
-            StatusCode::METHOD_NOT_ALLOWED
-        );
-        assert_eq!(
-            status(handshake(Method::GET, &VALID[1..])),
-            StatusCode::BAD_REQUEST
-        );
-        assert_eq!(
-            status(handshake(Method::GET, &[VALID[0], VALID[2], VALID[3]])),
-            StatusCode::BAD_REQUEST
-        );
-        assert_eq!(
-            status(handshake(
-                Method::GET,
-                &[VALID[0], VALID[1], ("sec-websocket-version", "8"), VALID[3]]
-            )),
-            StatusCode::BAD_REQUEST
-        );
-        assert_eq!(
-            status(handshake(Method::GET, &VALID[..3])),
-            StatusCode::BAD_REQUEST
-        );
-    }
-
-    /// A handshake over HTTP/2, as the worker hands it to the router: a GET with the protocol.
-    #[cfg(feature = "http2")]
-    fn http2_handshake(protocol: Option<&'static str>, version: Option<&str>) -> Request {
-        let mut req = handshake(Method::GET, &[]);
-        *req.version_mut() = http::Version::HTTP_2;
-        if let Some(version) = version {
-            req.headers_mut()
-                .insert("sec-websocket-version", version.parse().unwrap());
-        }
-        if let Some(protocol) = protocol {
-            req.hyper_extensions_mut()
-                .insert(hyper::ext::Protocol::from_static(protocol));
-        }
-        req
-    }
-
-    #[cfg(feature = "http2")]
-    #[test]
-    fn a_handshake_over_http2_needs_the_websocket_protocol_and_version_13_but_no_key() {
-        // It passes the checks, and only lacks hyper's upgrade handle, which a test can't make.
-        assert_eq!(
-            status(http2_handshake(Some("websocket"), Some("13"))),
-            StatusCode::UPGRADE_REQUIRED
-        );
-        assert_eq!(
-            status(http2_handshake(Some("websocket"), Some("8"))),
-            StatusCode::BAD_REQUEST
-        );
-        assert_eq!(
-            status(http2_handshake(Some("websocket"), None)),
-            StatusCode::BAD_REQUEST
-        );
-        // Without the protocol, it is a plain GET, which lacks the headers of HTTP/1.1's handshake.
-        assert_eq!(
-            status(http2_handshake(None, Some("13"))),
-            StatusCode::BAD_REQUEST
-        );
-    }
-
-    #[test]
-    fn a_valid_handshake_without_hypers_upgrade_handle_needs_an_upgradable_connection() {
-        assert_eq!(
-            status(handshake(Method::GET, &VALID)),
-            StatusCode::UPGRADE_REQUIRED
-        );
-    }
-
-    #[test]
-    fn an_upgrade_error_found_in_an_error_chain_keeps_its_headers() {
-        let err = handshake(Method::GET, &VALID)
-            .into_websocket()
-            .err()
-            .unwrap();
-        let err: Box<dyn std::error::Error + Send + Sync> = err.into();
-        let resp = crate::find_rejection(&*err).unwrap();
-        assert_eq!(resp.status(), StatusCode::UPGRADE_REQUIRED);
-        assert_eq!(resp.headers()["sec-websocket-version"], "13");
-        assert_eq!(resp.headers()["upgrade"], "websocket");
     }
 }

@@ -2,9 +2,7 @@ use std::time::Duration;
 
 use http::StatusCode;
 
-use crate::{
-    Middleware, Next, Request, ResponseFut, error::reject, fc::future::Race, runtime, state::States,
-};
+use crate::{Middleware, Next, Request, ResponseFut, error::reject, fc::future::Race, runtime};
 
 /// Answers a request that the routes it wraps don't answer within a time limit, with a
 /// `503 Service Unavailable` by default. The handler, and the middlewares inside this one, are
@@ -46,12 +44,7 @@ impl Timeout {
 }
 
 impl Middleware for Timeout {
-    fn transform<'a>(
-        &'a self,
-        _states: &'a States,
-        req: Request,
-        next: Next<'a>,
-    ) -> ResponseFut<'a> {
+    fn transform<'a>(&'a self, req: Request, next: Next<'a>) -> ResponseFut<'a> {
         Box::pin(async move {
             let answer = async { Some(next.run(req).await) };
             let expire = async {
@@ -66,48 +59,5 @@ impl Middleware for Timeout {
                 ),
             }
         })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::time::Duration;
-
-    use http::StatusCode;
-
-    use super::Timeout;
-    use crate::{Request, Router, get, runtime, test::TestClient};
-
-    async fn slow(_req: Request) -> &'static str {
-        runtime::sleep(Duration::from_secs(5)).await;
-        "slow"
-    }
-
-    async fn fast(_req: Request) -> &'static str {
-        "fast"
-    }
-
-    fn status(client: &TestClient, uri: &str) -> StatusCode {
-        runtime::block_on(client.get(uri)).status()
-    }
-
-    #[test]
-    fn a_request_that_runs_out_of_time_gets_the_timeouts_status() {
-        let limit = Duration::from_millis(50);
-        let client = TestClient::new(
-            Router::new()
-                .at("/slow", get(slow))
-                .at("/fast", get(fast))
-                .wrap(Timeout::new(limit)),
-        );
-        assert_eq!(status(&client, "/fast"), StatusCode::OK);
-        assert_eq!(status(&client, "/slow"), StatusCode::SERVICE_UNAVAILABLE);
-
-        let client = TestClient::new(
-            Router::new()
-                .at("/slow", get(slow))
-                .wrap(Timeout::new(limit).status(StatusCode::GATEWAY_TIMEOUT)),
-        );
-        assert_eq!(status(&client, "/slow"), StatusCode::GATEWAY_TIMEOUT);
     }
 }

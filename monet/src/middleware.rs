@@ -13,17 +13,16 @@ use crate::{
     request::Request,
     response::{IntoResponse, ResponseFut},
     router::Next,
-    state::States,
+    state::StateType,
 };
 
 pub trait Middleware: Any {
-    #[must_use]
-    fn transform<'a>(
-        &'a self,
-        states: &'a States,
-        request: Request,
-        next: Next<'a>,
-    ) -> ResponseFut<'a>;
+    fn transform<'a>(&'a self, request: Request, next: Next<'a>) -> ResponseFut<'a>;
+
+    /// Adds the states that this middleware takes, which a worker checks when it starts.
+    fn required_state(&self) -> Vec<StateType> {
+        Vec::new()
+    }
 
     fn name(&self) -> &str {
         type_name::<Self>()
@@ -41,17 +40,15 @@ pub struct Custom;
 #[doc(hidden)]
 pub struct Plain;
 #[doc(hidden)]
-pub struct WithStates<T>(PhantomData<fn() -> T>);
+pub struct WithState<T>(PhantomData<fn() -> T>);
 
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
     message = "`{Self}` can't be used as a middleware",
     label = "not a middleware",
     note = "a middleware is an `async fn` whose parameters are the `Request`, the `Next<'_>`, and \
-            then up to 23 states, each as `&State`, in any order; or a type that implements \
-            `Middleware`",
-    note = "the request comes first and `next` second: \
-            `async fn(req: Request, next: Next<'_>, auth: &Auth)`"
+            then up to 12 states, each as `&T` in any order; or a type that implements \
+            `Middleware`"
 )]
 pub trait IntoMiddleware<M>: 'static {
     type Middleware: Middleware;
@@ -75,12 +72,7 @@ where
     F: 'static + AsyncFn(Request, Next<'_>) -> Resp,
     Resp: IntoResponse,
 {
-    fn transform<'a>(
-        &'a self,
-        _states: &'a States,
-        req: Request,
-        next: Next<'a>,
-    ) -> ResponseFut<'a> {
+    fn transform<'a>(&'a self, req: Request, next: Next<'a>) -> ResponseFut<'a> {
         Box::pin(async move { (self.0)(req, next).await.into_response() })
     }
 
@@ -102,25 +94,25 @@ where
 }
 
 #[doc(hidden)]
-pub struct WithStatesFn<F, T>(F, PhantomData<fn() -> T>);
+pub struct WithStateFn<F, T>(F, PhantomData<fn() -> T>);
 
 macro_rules! impl_middleware {
     ($($s:ident),+) => {
-        impl<F, Resp, $($s),+> Middleware for WithStatesFn<F, ($($s,)+)>
+        impl<F, Resp, $($s),+> Middleware for WithStateFn<F, ($($s,)+)>
         where
             F: 'static + AsyncFn(Request, Next<'_>, $(&$s),+) -> Resp,
             Resp: IntoResponse,
             $($s: 'static,)+
         {
-            fn transform<'a>(
-                &'a self,
-                states: &'a States,
-                req: Request,
-                next: Next<'a>,
-            ) -> ResponseFut<'a> {
+            fn transform<'a>(&'a self, req: Request, next: Next<'a>) -> ResponseFut<'a> {
                 Box::pin(async move {
-                    (self.0)(req, next, $(states.expect::<$s>()),+).await.into_response()
+                    let state = next.state;
+                    (self.0)(req, next, $(state.expect::<$s>()),+).await.into_response()
                 })
+            }
+
+            fn required_state(&self) -> Vec<StateType> {
+                vec![$(StateType::of::<$s>()),+]
             }
 
             fn name(&self) -> &str {
@@ -128,16 +120,16 @@ macro_rules! impl_middleware {
             }
         }
 
-        impl<F, Resp, $($s),+> IntoMiddleware<WithStates<($($s,)+)>> for F
+        impl<F, Resp, $($s),+> IntoMiddleware<WithState<($($s,)+)>> for F
         where
             F: 'static + AsyncFn(Request, Next<'_>, $(&$s),+) -> Resp,
             Resp: IntoResponse,
             $($s: 'static,)+
         {
-            type Middleware = WithStatesFn<F, ($($s,)+)>;
+            type Middleware = WithStateFn<F, ($($s,)+)>;
 
             fn into_middleware(self) -> Self::Middleware {
-                WithStatesFn(self, PhantomData)
+                WithStateFn(self, PhantomData)
             }
         }
     };

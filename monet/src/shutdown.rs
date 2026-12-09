@@ -13,7 +13,6 @@ use futures::{
     channel::oneshot,
     future::{Map, Shared},
 };
-use polling::Poller;
 use tracing::{info, warn};
 
 pub struct Shutdown {
@@ -43,7 +42,7 @@ impl ShutdownHandle {
 
 // `Sse` ends its stream when the server starts a graceful stop, because an open event stream
 // would otherwise keep every stop waiting until the shutdown timeout. It becomes a response in
-// `into_response`, which sees neither the request nor the states, so each worker records its
+// `into_response`, which sees neither the request nor the state, so each worker records its
 // server's shutdown here when it starts, and `Sse` reads it from there.
 thread_local! {
     /// The shutdown of the server whose worker runs on this thread, if any.
@@ -65,7 +64,7 @@ pub(crate) struct Control {
     pub(crate) ready: Signal,
     pub(crate) draining: Signal,
     pub(crate) forced: Signal,
-    pub(crate) poller: OnceLock<Poller>,
+    pub(crate) waker: OnceLock<mio::Waker>,
 }
 
 impl Control {
@@ -74,13 +73,13 @@ impl Control {
             ready: Signal::new(),
             draining: Signal::new(),
             forced: Signal::new(),
-            poller: OnceLock::new(),
+            waker: OnceLock::new(),
         })
     }
 
     fn wake_acceptor(&self) {
-        if let Some(poller) = self.poller.get() {
-            let _ = poller.notify();
+        if let Some(waker) = self.waker.get() {
+            let _ = waker.wake();
         }
     }
 }
@@ -125,7 +124,10 @@ static HANDLER: OnceLock<()> = OnceLock::new();
 pub(crate) fn watch_signals(control: &Arc<Control>) -> SignalGuard {
     HANDLER.get_or_init(|| {
         if let Err(e) = ctrlc::set_handler(on_signal) {
-            warn!("cannot handle SIGINT and SIGTERM: {e}; call `disable_signals` to stop this");
+            warn!(
+                target: "monet::server",
+                "cannot handle SIGINT and SIGTERM: {e}; call `disable_signals` to stop this"
+            );
         }
     });
     servers().push(Arc::downgrade(control));
@@ -152,10 +154,10 @@ fn on_signal() {
     for control in running {
         let shutdown = ShutdownHandle(control);
         if shutdown.0.draining.has_fired() {
-            warn!("stopping now");
+            warn!(target: "monet::server", "stopping now");
             shutdown.force();
         } else {
-            info!("stopping gracefully; signal again to stop now");
+            info!(target: "monet::server", "stopping gracefully; signal again to stop now");
             shutdown.start();
         }
     }

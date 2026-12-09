@@ -3,7 +3,6 @@ mod macros;
 
 mod acceptor;
 pub mod body;
-pub mod common;
 pub mod error;
 pub mod handler;
 mod job;
@@ -17,8 +16,10 @@ pub mod server;
 mod shutdown;
 pub mod sse;
 pub mod state;
-pub mod test;
+#[doc(hidden)]
+pub mod test_util;
 mod worker;
+mod wrappers;
 
 #[cfg(feature = "cookie")]
 mod cookies;
@@ -43,6 +44,10 @@ pub use ::compio as rt;
 pub use ::cookie;
 #[cfg(feature = "tls")]
 pub use ::rustls;
+// `tls` turns on tokio-rustls for every runtime, since a dependency can't need two features at
+// once, but only the tokio runtime uses it.
+#[cfg(all(feature = "tls", feature = "compio-rt"))]
+use tokio_rustls as _;
 pub use ::futures_concurrency as fc;
 pub use ::futures_util::stream;
 
@@ -51,7 +56,6 @@ pub use crate::middleware::compression::Compression;
 #[cfg(unix)]
 pub use crate::runtime::signal;
 pub use crate::{
-    common::{Form, Json, Path},
     error::{
         BodyError, BoxError, BytesError, FormError, JsonError, PathError, QueryError, Rejection,
         find_rejection,
@@ -65,10 +69,14 @@ pub use crate::{
     serve_dir::{ServeDir, ServeFile},
     server::{Bound, IntoApp, ListenAddr, Server, Unbound},
     shutdown::ShutdownHandle,
-    state::States,
+    state::State,
     worker::Worker,
+    wrappers::{Form, Html, Json, Path, Query, Redirect},
 };
 #[cfg(feature = "view")]
-pub use crate::{error::RenderError, view::View};
+pub use crate::{
+    error::RenderError,
+    view::{Page, Rendered, View},
+};
 
 pub(crate) const NEVER_FAIL: &str = "Shall never fail. File a bug if it does";

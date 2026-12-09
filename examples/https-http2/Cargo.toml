@@ -1,0 +1,18 @@
+[package]
+name = "https-http2"
+version = "0.0.0"
+edition = { workspace = true }
+publish = false
+
+[features]
+compio = ["monet/compio-rt"]
+
+[dependencies]
+monet = { workspace = true, features = ["tls"] }
+tracing-subscriber = "0.3.23"
+rcgen = "0.14.11"
+# Picks the crypto provider of monet's `rustls`: `ring` or `aws_lc_rs`.
+rustls = { version = "0.23.27", default-features = false, features = ["ring"] }
+
+[lints]
+workspace = true

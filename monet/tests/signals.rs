@@ -13,6 +13,9 @@ use std::{
 use monet::{Request, Router, Server, get};
 
 const PORT: u16 = 39651;
+// POSIX fixes these two numbers (the `kill` utility's table), so they are the same on every Unix.
+const SIGKILL: i32 = 9;
+const SIGALRM: i32 = 14;
 
 async fn ok(_req: Request) -> &'static str {
     "ok"
@@ -87,13 +90,13 @@ fn monet_signal_waits_for_a_unix_signal_on_either_runtime() {
 
     let got = monet::block_on(async {
         let wait = async {
-            monet::signal(libc::SIGUSR1).await.unwrap();
+            monet::signal(SIGALRM).await.unwrap();
             "the signal"
         };
         let send = async {
             sleep(Duration::from_millis(50)).await;
             let status = Command::new("kill")
-                .args(["-USR1", &std::process::id().to_string()])
+                .args(["-ALRM", &std::process::id().to_string()])
                 .status()
                 .unwrap();
             assert!(status.success());
@@ -104,6 +107,6 @@ fn monet_signal_waits_for_a_unix_signal_on_either_runtime() {
     });
     assert_eq!(got, "the signal");
 
-    let err = monet::block_on(monet::signal(libc::SIGKILL));
+    let err = monet::block_on(monet::signal(SIGKILL));
     assert!(err.is_err(), "SIGKILL can't be caught");
 }

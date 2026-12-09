@@ -1606,7 +1606,7 @@ checksum = "21909324aa58f5c284d91cac514c6d081210901dc372d7c8ea6a9d7e0406097a"
 
 [[package]]
 name = "monet"
-version = "0.3.3"
+version = "0.4.0"
 dependencies = [
  "bytes",
  "compio",
@@ -1628,9 +1628,8 @@ dependencies = [
  "mime",
  "mime_guess",
  "minijinja",
+ "mio",
  "percent-encoding",
- "pin-project-lite",
- "polling",
  "send_wrapper",
  "serde",
  "serde_core",

@@ -49,7 +49,6 @@ impl Store {
         Ok(Self(Arc::new(Mutex::new(open(path)?))))
     }
 
-    /// Runs `query` on the connection in compio's thread pool.
     async fn run<T, Q>(&self, query: Q) -> anyhow::Result<T>
     where
         T: Send + 'static,
@@ -113,6 +112,17 @@ impl Store {
                 .execute(conn)
         })
         .await?;
+        Ok(())
+    }
+
+    /// Adds a pending todo for each title in one statement, so either all are stored or none.
+    pub async fn add_many(&self, titles: Vec<String>) -> anyhow::Result<()> {
+        let rows: Vec<_> = titles
+            .into_iter()
+            .map(|title| todos::title.eq(title))
+            .collect();
+        self.run(move |conn| diesel::insert_into(todos::table).values(rows).execute(conn))
+            .await?;
         Ok(())
     }
 

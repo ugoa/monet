@@ -3,12 +3,10 @@ pub(crate) mod content_encoding;
 pub(crate) mod headers;
 pub(crate) mod open_file;
 mod serve_file;
-#[cfg(test)]
-mod tests;
 
 use std::{
     future::Future,
-    io,
+    io::{self, ErrorKind},
     num::NonZeroUsize,
     path::{Component, Path, PathBuf},
     pin::Pin,
@@ -34,7 +32,7 @@ use crate::{
         content_encoding::{Encoding, PrecompressedVariants, encodings},
         open_file::{FileOpened, FileRequestExtent, OpenFileOutput, RangeError},
     },
-    state::States,
+    state::{State, StateType},
 };
 
 const DEFAULT_CAPACITY: NonZeroUsize = NonZeroUsize::new(256 * 1024).unwrap();
@@ -262,7 +260,13 @@ impl ServeDir {
 }
 
 impl Handler for ServeDir {
-    fn call<'a>(&'a self, states: &'a States, req: Request) -> ResponseFut<'a> {
+    fn required_state(&self) -> Vec<StateType> {
+        self.fallback
+            .as_ref()
+            .map_or_else(Vec::new, |fallback| fallback.required_state())
+    }
+
+    fn call<'a>(&'a self, req: Request, state: &'a State) -> ResponseFut<'a> {
         Box::pin(async move {
             if ![Method::GET, Method::HEAD].contains(req.method()) {
                 return method_not_allowed("GET, HEAD".to_string());
@@ -278,7 +282,7 @@ impl Handler for ServeDir {
                 .variant
                 .build_and_validate_path(&self.base, requested_path)
             else {
-                return self.call_fallback(states, req).await;
+                return self.call_fallback(state, req).await;
             };
 
             let buf_chunk_size = self.buf_chunk_size;
@@ -319,7 +323,7 @@ impl Handler for ServeDir {
                     .into_response(),
 
                 Ok(OpenFileOutput::FileNotFound | OpenFileOutput::InvalidFilename) => {
-                    self.call_fallback(states, req).await
+                    self.call_fallback(state, req).await
                 }
 
                 Ok(OpenFileOutput::PreconditionFailed) => {
@@ -353,7 +357,17 @@ impl Handler for ServeDir {
                     StatusCode::INTERNAL_SERVER_ERROR.into_response()
                 }
 
-                Err(err) if should_return_not_found(&err) => self.call_fallback(states, req).await,
+                Err(err)
+                    if matches!(
+                        err.kind(),
+                        ErrorKind::NotFound
+                            | ErrorKind::PermissionDenied
+                            | ErrorKind::NotADirectory
+                            | ErrorKind::InvalidFilename
+                    ) =>
+                {
+                    self.call_fallback(state, req).await
+                }
 
                 Err(err) => {
                     tracing::error!(error = %err, "Failed to read file");
@@ -365,32 +379,12 @@ impl Handler for ServeDir {
 }
 
 impl ServeDir {
-    async fn call_fallback(&self, states: &States, req: Request) -> Response {
+    async fn call_fallback(&self, state: &State, req: Request) -> Response {
         match &self.fallback {
-            Some(fallback) => fallback.call(states, req).await,
+            Some(fallback) => fallback.call(req, state).await,
             None => StatusCode::NOT_FOUND.into_response(),
         }
     }
-}
-
-fn should_return_not_found(err: &std::io::Error) -> bool {
-    #[cfg(unix)]
-    // `ENOTDIR` means a path component that should be a directory is a file,
-    // and `ENAMETOOLONG` means a path component exceeds the filesystem limit.
-    // Neither can refer to a resource that can be served.
-    // When `io_error_more` lands, this can be changed
-    // to checking for `io::ErrorKind::NotADirectory` and
-    // `io::ErrorKind::InvalidFilename`.
-    // https://github.com/rust-lang/rust/issues/86442
-    let error_is_invalid_path =
-        matches!(err.raw_os_error(), Some(libc::ENOTDIR | libc::ENAMETOOLONG));
-    #[cfg(not(unix))]
-    let error_is_invalid_path = false;
-
-    matches!(
-        err.kind(),
-        std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied
-    ) || error_is_invalid_path
 }
 
 fn build_response(output: FileOpened) -> Response {

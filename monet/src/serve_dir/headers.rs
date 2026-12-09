@@ -120,10 +120,7 @@ fn for_each_etag(header: &[u8], mut predicate: impl FnMut(&[u8]) -> bool) -> boo
         }
     }
     let trimmed = trim_ows(&header[start..]);
-    if !trimmed.is_empty() && predicate(trimmed) {
-        return true;
-    }
-    false
+    !trimmed.is_empty() && predicate(trimmed)
 }
 
 /// Trim leading/trailing OWS (SP / HTAB) per RFC 9110.
@@ -208,9 +205,9 @@ impl IfRange {
         last_modified: Option<&LastModified>,
     ) -> bool {
         match self {
-            IfRange::ETag(value) => etag.map_or(false, |etag| etag.strong_eq(value.as_bytes())),
+            IfRange::ETag(value) => etag.is_some_and(|etag| etag.strong_eq(value.as_bytes())),
             IfRange::Date(date) => {
-                last_modified.map_or(false, |last_modified| *date == last_modified.0)
+                last_modified.is_some_and(|last_modified| *date == last_modified.0)
             }
         }
     }

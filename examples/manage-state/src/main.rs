@@ -1,174 +1,95 @@
 use std::{
-    cell::RefCell,
-    collections::{BTreeMap, HashMap},
-    sync::{Arc, Mutex, RwLock},
-    thread::{self, ThreadId},
+    cell::Cell,
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
 };
 
-use http::StatusCode;
-use monet::{Next, Path, Request, Response, Router, States, get, response::Result};
-use serde::Deserialize;
+use monet::{Next, Request, Response, Router, State, get};
 
 struct Config {
-    name: &'static str,
-    worker: ThreadId,
+    name: String,
 }
 
 impl Config {
     async fn load() -> Self {
         Self {
-            name: "monet",
-            worker: thread::current().id(),
+            name: "monet".to_owned(),
         }
     }
 }
 
-struct Greeting(&'static str);
-
+/// Shared by all workers: each worker's state holds a clone of the same map.
 #[derive(Clone, Default)]
 struct Visits(Arc<Mutex<BTreeMap<String, u64>>>);
 
-async fn home(_req: Request, greeting: &Greeting, config: &Config) -> String {
-    format!("{} from {}", greeting.0, config.name)
-}
+/// Owned by one worker, so it needs no lock.
+#[derive(Default)]
+struct Served(Cell<u64>);
 
-async fn visits(_req: Request, visits: &Visits) -> String {
-    let paths = visits.0.lock().unwrap();
-    format!("{} visit(s): {:?}", paths.values().sum::<u64>(), paths)
-}
-
-async fn track(req: Request, next: Next<'_>, visits: &Visits) -> Response {
+async fn track(req: Request, next: Next<'_>, visits: &Visits, served: &Served) -> Response {
     *visits
         .0
         .lock()
         .unwrap()
-        .entry(req.uri().path().to_string())
+        .entry(req.uri().path().to_owned())
         .or_default() += 1;
+    served.0.set(served.0.get() + 1);
     next.run(req).await
 }
 
-struct Store {
-    kv: Arc<RwLock<HashMap<String, String>>>,
-    written_here: RefCell<Vec<String>>,
+async fn home(_req: Request, config: &Config) -> String {
+    format!("hello from {}\n", config.name)
 }
 
-#[derive(Deserialize)]
-struct Key {
-    key: String,
-}
-
-async fn read(req: Request, store: &Store) -> Result<(StatusCode, String)> {
-    let Path(Key { key }) = req.path()?;
-    let value = store.kv.read().unwrap().get(&key).cloned();
-    Ok(match value {
-        Some(value) => (StatusCode::OK, value),
-        None => (StatusCode::NOT_FOUND, format!("no key `{key}`")),
-    })
-}
-
-async fn write(req: Request, store: &Store) -> Result<String> {
-    let Path(Key { key }) = req.path()?;
-    let value = String::from_utf8_lossy(&req.into_bytes().await?).into_owned();
-    store.written_here.borrow_mut().push(key.clone());
-    let old = store.kv.write().unwrap().insert(key.clone(), value);
-    Ok(match old {
-        Some(_) => format!("updated `{key}`"),
-        None => format!("created `{key}`"),
-    })
-}
-
-async fn stats(_req: Request, config: &Config, visits: &Visits, store: &Store) -> String {
+async fn stats(_req: Request, visits: &Visits, served: &Served) -> String {
+    let visits = visits.0.lock().unwrap();
     format!(
-        "all workers: {} visit(s), {} key(s)\n{:?}: wrote {:?}\n",
-        visits.0.lock().unwrap().values().sum::<u64>(),
-        store.kv.read().unwrap().len(),
-        config.worker,
-        store.written_here.borrow(),
+        "all workers: {visits:?}\nthis worker: {} request(s)\n",
+        served.0.get()
     )
 }
 
+/// A module that brings its own routes and the state they need.
 mod auth {
     use std::cell::Cell;
 
-    use monet::{Request, Router, States, get};
+    use monet::{Request, Router, State, get};
 
     #[derive(Default)]
-    struct AuthState {
-        logins: Cell<u64>,
-    }
+    struct Logins(Cell<u64>);
 
-    async fn login(_req: Request, auth: &AuthState) -> String {
-        auth.logins.set(auth.logins.get() + 1);
-        format!("login #{}", auth.logins.get())
-    }
-
-    async fn stats(_req: Request, auth: &AuthState) -> String {
-        format!("{} login(s)", auth.logins.get())
+    async fn login(_req: Request, logins: &Logins) -> String {
+        logins.0.set(logins.0.get() + 1);
+        format!("login #{} on this worker\n", logins.0.get())
     }
 
     pub fn router() -> Router {
-        Router::new()
-            .at("/login", get(login))
-            .at("/stats", get(stats))
+        Router::new().at("/login", get(login))
     }
 
-    pub fn states() -> States {
-        States::new().add(AuthState::default())
-    }
-}
-
-mod metrics {
-    use std::cell::Cell;
-
-    use monet::{Request, Router, States, get};
-
-    #[derive(Default)]
-    struct MetricsState {
-        reports: Cell<u64>,
-    }
-
-    async fn report(_req: Request, metrics: &MetricsState) -> String {
-        metrics.reports.set(metrics.reports.get() + 1);
-        format!("report #{}", metrics.reports.get())
-    }
-
-    pub fn router() -> Router {
-        Router::new().at("/metrics", get(report))
-    }
-
-    pub fn states() -> States {
-        States::new().add(MetricsState::default())
+    pub fn state() -> State {
+        State::new().add(Logins::default())
     }
 }
 
 fn main() {
-    let all_visits = Visits::default();
-    let kv = Arc::new(RwLock::new(HashMap::new()));
+    tracing_subscriber::fmt().init();
 
+    let visits = Visits::default();
     monet::Server::new(async move || {
         let router = Router::new()
             .at("/", get(home))
-            .at("/visits", get(visits))
-            .at("/kv/{key}", get(read).put(write))
             .at("/stats", get(stats))
             .nest("/auth", auth::router())
-            .merge(metrics::router())
             .wrap(track);
-
-        let store = Store {
-            kv: Arc::clone(&kv),
-            written_here: RefCell::default(),
-        };
-
-        let states = States::new()
+        let state = State::new()
             .add(Config::load().await)
-            .add(Greeting("hello"))
-            .add(all_visits.clone())
-            .add(store)
-            .merge(auth::states())
-            .merge(metrics::states());
-        (router, states)
+            .add(visits.clone())
+            .add(Served::default())
+            .merge(auth::state());
+        (router, state)
     })
     .bind("127.0.0.1:9527")
+    .workers(2)
     .run();
 }

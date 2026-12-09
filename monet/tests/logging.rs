@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use monet::{Request, Router, Server, body::Body, get, test::TestClient};
+use monet::{Request, Router, Server, body::Body, get, test_util::TestClient};
 use tracing_subscriber::fmt::MakeWriter;
 
 static LOGS: Mutex<Vec<u8>> = Mutex::new(Vec::new());
@@ -74,7 +74,7 @@ fn connect(port: u16) -> TcpStream {
 fn a_panic_in_a_response_body_is_logged() {
     capture_logs();
     async fn panicking_body(_req: Request) -> Body {
-        let stream = futures_util::stream::poll_fn(
+        let stream = monet::stream::poll_fn(
             |_| -> std::task::Poll<Option<Result<&'static str, std::io::Error>>> {
                 panic!("the body broke")
             },
@@ -121,4 +121,113 @@ fn a_5xx_rejection_is_logged_as_an_error_while_a_4xx_stays_quiet() {
     let logs = wait_for_log("status=500");
     assert!(logs.contains("ERROR monet::rejection"), "{logs}");
     assert!(!logs.contains("status=400"), "{logs}");
+}
+
+#[test]
+fn each_request_is_logged_without_its_query() {
+    capture_logs();
+    async fn crash(_req: Request) -> &'static str {
+        panic!("the handler broke")
+    }
+    thread::spawn(|| {
+        Server::new(|| {
+            Router::new()
+                .at("/", get(|_req: Request| async { "home" }))
+                .at("/crash", get(crash))
+        })
+        .bind(("127.0.0.1", 39689))
+        .workers(1)
+        .disable_signals()
+        .run()
+    });
+    for path in ["/?token=secret", "/nowhere", "/crash"] {
+        let mut stream = connect(39689);
+        let request = format!("GET {path} HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n");
+        stream.write_all(request.as_bytes()).unwrap();
+        let _ = stream.read_to_end(&mut Vec::new());
+    }
+
+    let logs = wait_for_log("GET /crash 500");
+    for line in ["GET / 200", "GET /nowhere 404", "GET /crash 500"] {
+        assert!(
+            logs.contains(&format!("INFO monet::request: {line} ")),
+            "{logs}"
+        );
+    }
+    assert!(!logs.contains("secret"), "{logs}");
+}
+
+#[test]
+fn the_server_logs_when_it_starts_and_stops() {
+    capture_logs();
+    let server = Server::new(|| Router::new().at("/", get(|_req: Request| async { "home" })))
+        .bind(("127.0.0.1", 39690))
+        .workers(1)
+        .disable_signals();
+    let shutdown = server.shutdown_handle();
+    let running = thread::spawn(|| server.run());
+    let mut stream = connect(39690);
+    stream
+        .write_all(b"GET / HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n")
+        .unwrap();
+    let _ = stream.read_to_end(&mut Vec::new());
+    shutdown.start();
+    running.join().unwrap();
+
+    let logs = wait_for_log("monet::server: stopped\n");
+    let lines = [
+        "monet::server: listening on http://127.0.0.1:39690\n",
+        "monet::server: started 1 worker(s) on ",
+        "monet::server: stopped accepting connections; waiting up to 30s",
+        "monet::server: stopped\n",
+    ];
+    let mut rest = logs.as_str();
+    for line in lines {
+        let at = rest
+            .find(line)
+            .unwrap_or_else(|| panic!("no {line:?} in order:\n{logs}"));
+        rest = &rest[at + line.len()..];
+    }
+    assert!(!logs.contains("press Ctrl+C"), "{logs}");
+}
+
+#[test]
+fn server_jobs_and_tasks_are_logged_with_where_they_were_started() {
+    capture_logs();
+    async fn start_tasks(_req: Request, worker: &monet::Worker) -> &'static str {
+        worker.spawn(async || {});
+        worker.spawn(async || panic!("the task broke"));
+        "started"
+    }
+    let server = Server::new(|| Router::new().at("/", get(start_tasks)))
+        .bind(("127.0.0.1", 39691))
+        .workers(1)
+        .disable_signals()
+        .job(async || {});
+    let shutdown = server.shutdown_handle();
+    let running = thread::spawn(|| server.run());
+    let mut stream = connect(39691);
+    stream
+        .write_all(b"GET / HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n")
+        .unwrap();
+    let _ = stream.read_to_end(&mut Vec::new());
+    wait_for_log("the task broke");
+    shutdown.start();
+    running.join().unwrap();
+
+    let logs = wait_for_log("server job finished");
+    let location = "at=monet/tests/logging.rs:";
+    for message in [
+        "INFO monet::server::job: server job started ",
+        "INFO monet::server::job: server job finished in ",
+        "INFO monet::worker::task: task 1 started ",
+        "INFO monet::worker::task: task 1 finished in ",
+        "ERROR monet::worker::task: task 2 panicked: the task broke ",
+    ] {
+        let line = logs.lines().find(|line| line.contains(message));
+        assert!(
+            line.is_some_and(|line| line.contains(location)),
+            "no {message:?} with its location in:\n{logs}"
+        );
+    }
 }

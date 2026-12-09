@@ -1,0 +1,82 @@
+name: CI
+
+on:
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  FEATURES: ws,cookie,multipart,compression,tls
+
+jobs:
+  format:
+    name: Format
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      # rustfmt.toml uses unstable options, which only nightly rustfmt reads.
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: rustfmt
+      - run: cargo fmt --all --check
+
+  lint:
+    name: Lint (${{ matrix.runtime }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        runtime: [tokio, compio]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.runtime }}
+
+      - name: Clippy
+        if: matrix.runtime == 'tokio'
+        run: cargo clippy --workspace --all-targets --features monet/$FEATURES -- -D warnings
+      - name: Docs
+        if: matrix.runtime == 'tokio'
+        run: cargo doc -p monet --no-deps --features $FEATURES
+        env:
+          RUSTDOCFLAGS: -D warnings
+
+      - name: Clippy
+        if: matrix.runtime == 'compio'
+        run: |
+          cargo clippy -p monet --all-targets --no-default-features \
+            --features compio-rt,view,$FEATURES -- -D warnings
+          cargo clippy --workspace --exclude monet --exclude sqlite-minijinja-htmx-template \
+            --all-targets --features compio -- -D warnings
+          cargo clippy -p sqlite-minijinja-htmx-template --all-targets \
+            --no-default-features --features compio -- -D warnings
+
+  test:
+    name: Test (${{ matrix.runtime }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runtime: tokio
+            features: --features ws,cookie,multipart,compression,tls
+          - runtime: compio
+            features: --no-default-features --features compio-rt,view,ws,cookie,multipart,compression,tls
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.runtime }}
+      - run: cargo test -p monet ${{ matrix.features }}

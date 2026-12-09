@@ -29,7 +29,6 @@ impl From<todo::Model> for Todo {
     }
 }
 
-/// Options for a pool of up to `max` connections that creates the database file if needed.
 fn options(path: &str, max: u32) -> ConnectOptions {
     let mut options = ConnectOptions::new(format!("sqlite://{path}?mode=rwc"));
     options.max_connections(max).sqlx_logging(false);
@@ -83,6 +82,17 @@ impl Store {
             ..Default::default()
         };
         row.insert(&self.0).await?;
+        Ok(())
+    }
+
+    /// Adds a pending todo for each title in one statement, so either all are stored or none.
+    pub async fn add_many(&self, titles: Vec<String>) -> anyhow::Result<()> {
+        let rows = titles.into_iter().map(|title| todo::ActiveModel {
+            title: Set(title),
+            done: Set(false),
+            ..Default::default()
+        });
+        todo::Entity::insert_many(rows).exec(&self.0).await?;
         Ok(())
     }
 

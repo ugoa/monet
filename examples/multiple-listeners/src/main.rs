@@ -8,6 +8,8 @@ async fn hello(req: Request) -> String {
 }
 
 fn main() {
+    tracing_subscriber::fmt().init();
+
     let server = Server::new(|| Router::new().at("/", get(hello)))
         .bind("127.0.0.1:9527")
         .bind("[::1]:9527");

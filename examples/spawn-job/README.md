@@ -1,11 +1,15 @@
 # Spawn Jobs and Tasks
 
-Work that runs outside a request:
+Work outside a request:
 
-- `monet::block_on` migrates the database before the server starts.
-- Once every worker has started, four server jobs announce the version, warm up, send a heartbeat
-  every 5 seconds until the server stops, and report how long startup took. Watch stdout.
-- Handlers spawn background tasks with `worker.spawn`.
+- `monet::block_on` runs async setup, such as a migration, before the server starts.
+- A server job runs once every worker has started: a future, an async function, or one that takes
+  the `ShutdownHandle`. A graceful stop waits for it. Jobs run on the thread that calls `run`, so
+  they can borrow from `main` and needn't be `Send`.
+- A handler spawns a background task with `worker.spawn`: a future, or a closure that borrows the
+  worker's state. It runs on that worker after the response has gone out.
+
+monet logs each job and task as it starts and finishes.
 
 ## Usage
 
@@ -13,29 +17,12 @@ Work that runs outside a request:
 cargo run -p spawn-job
 ```
 
-The server listens on `127.0.0.1:9527`.
-
 ## Try it
 
-Each curl opens a connection, and connections go to the workers in turn. A task spawned by a
-handler runs on that worker, so check it over the same connection:
+A task runs on the worker that spawned it, so check its effect over the same connection:
 
 ```sh
-curl 127.0.0.1:9527/status
-curl 127.0.0.1:9527/fire                                      # stdout after 1s: plain task done
-curl 127.0.0.1:9527/refresh 127.0.0.1:9527/status             # cache warmed: false, 1 queued, 0 done
-curl --rate 1/s 127.0.0.1:9527/refresh 127.0.0.1:9527/status  # cache warmed: true, 1 queued, 1 done
+curl 127.0.0.1:9527/fire
+curl 127.0.0.1:9527/refresh 127.0.0.1:9527/status               # cache warmed: false
+curl --rate 1/s 127.0.0.1:9527/refresh 127.0.0.1:9527/status    # cache warmed: true
 ```
-
-## Server jobs
-
-A server job takes one of three forms. Each one runs on the thread that calls `run`, once every
-worker has started, so it needn't be `Send`:
-
-- A plain future: pass what calling the function returns, as in `.job(announce(version))`.
-- An async function without arguments: pass the function itself, as in `.job(warm_up)`.
-- An async function that takes the server's handle: pass the function itself, as in
-  `.job(heartbeat)`. A graceful stop waits for it.
-
-A closure may also borrow from `main`, as the one that reports how long startup took does. It
-needn't be `'static`, because `run` returns only once every job is done.
