@@ -3,8 +3,8 @@
   <p>
     <strong>Monet is a Rust based, share-nothing web framework with structured concurrency</strong>
   </p>
-
   <p>
+
 [![Crates.io](https://img.shields.io/crates/v/monet)](https://crates.io/crates/monet)
 ![MSRV](https://img.shields.io/badge/rustc-1.93+-ab6000.svg)
   </p>
