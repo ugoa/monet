@@ -19,6 +19,10 @@ pub enum AppError {
         error_target: String,
     },
 
+    /// An imported file that can't be read as a todo list.
+    #[error("{0}")]
+    InvalidFile(String),
+
     #[error("That todo no longer exists. Reload the page to see the current list.")]
     NotFound,
 
@@ -39,6 +43,7 @@ impl IntoResponse for AppError {
                 message,
                 error_target,
             } => return invalid(message, &error_target),
+            Self::InvalidFile(message) => return invalid(&message, "#import-error"),
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::Template(_) | Self::Store(_) => {
                 tracing::error!("{:#}", anyhow::Error::from(self));
@@ -55,7 +60,12 @@ impl IntoResponse for AppError {
 
 /// A 422 that htmx swaps into `error_target`, instead of into the target of the request, which
 /// stays unchanged. The page lets htmx swap a 422, while it leaves other errors to the banner.
-fn invalid(message: &'static str, error_target: &str) -> Response {
+fn invalid(message: &str, error_target: &str) -> Response {
     let headers = [("hx-retarget", error_target), ("hx-reswap", "innerHTML")];
-    (StatusCode::UNPROCESSABLE_ENTITY, headers, message).into_response()
+    (
+        StatusCode::UNPROCESSABLE_ENTITY,
+        headers,
+        message.to_owned(),
+    )
+        .into_response()
 }

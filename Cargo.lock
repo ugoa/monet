@@ -1446,7 +1446,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b9da4ef94fe6551507165b22e3685e13c3bb5fbcabb64d38615c80b44c85d2be"
 
 [[package]]
-name = "http2-tls"
+name = "http2"
 version = "0.0.0"
 dependencies = [
  "monet",

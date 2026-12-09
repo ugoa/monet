@@ -22,6 +22,14 @@ input[name="title"] {
   padding: 0.4rem;
 }
 
+.import {
+  margin-top: 0.5rem;
+}
+
+.import input {
+  flex: 1;
+}
+
 ul {
   list-style: none;
   padding: 0;

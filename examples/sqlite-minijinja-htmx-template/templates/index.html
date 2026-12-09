@@ -28,6 +28,15 @@
       <button>Add</button>
     </form>
     <p id="form-error" class="error" role="alert"></p>
+    {#- A file input needs `hx-encoding`, which sends the form as multipart/form-data. #}
+    <form class="import" hx-post="/import" hx-encoding="multipart/form-data"
+          hx-on::before-request="htmx.find('#import-error').textContent = ''"
+          hx-on::after-request="if (event.detail.xhr.status === 200) this.reset()">
+      <input type="file" name="file" accept=".txt,text/plain"
+             aria-label="Todo list file" required>
+      <button>Import</button>
+    </form>
+    <p id="import-error" class="error" role="alert"></p>
     {% include "todos.html" %}
   </main>
   <p id="banner" class="banner" role="alert" hidden></p>

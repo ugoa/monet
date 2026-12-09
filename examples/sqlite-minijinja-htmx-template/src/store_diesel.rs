@@ -116,6 +116,17 @@ impl Store {
         Ok(())
     }
 
+    /// Adds a pending todo for each title in one statement, so either all are stored or none.
+    pub async fn add_many(&self, titles: Vec<String>) -> anyhow::Result<()> {
+        let rows: Vec<_> = titles
+            .into_iter()
+            .map(|title| todos::title.eq(title))
+            .collect();
+        self.run(move |conn| diesel::insert_into(todos::table).values(rows).execute(conn))
+            .await?;
+        Ok(())
+    }
+
     pub async fn toggle(&self, id: i32) -> anyhow::Result<bool> {
         let changed = self
             .run(move |conn| {

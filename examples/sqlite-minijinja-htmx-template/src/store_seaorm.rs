@@ -86,6 +86,17 @@ impl Store {
         Ok(())
     }
 
+    /// Adds a pending todo for each title in one statement, so either all are stored or none.
+    pub async fn add_many(&self, titles: Vec<String>) -> anyhow::Result<()> {
+        let rows = titles.into_iter().map(|title| todo::ActiveModel {
+            title: Set(title),
+            done: Set(false),
+            ..Default::default()
+        });
+        todo::Entity::insert_many(rows).exec(&self.0).await?;
+        Ok(())
+    }
+
     pub async fn toggle(&self, id: i32) -> anyhow::Result<bool> {
         let Some(row) = todo::Entity::find_by_id(id).one(&self.0).await? else {
             return Ok(false);

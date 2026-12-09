@@ -9,7 +9,12 @@ mod store;
 mod store;
 
 use monet::{
-    Form, Path, Rendered, Request, Router, ServeDir, State, View, get, post, render, router::delete,
+    Form, Path, Rendered, Request, Router, ServeDir, State, View,
+    error::MultipartError,
+    get,
+    multipart::{MultipartForm, UploadedFile},
+    post, render,
+    router::delete,
 };
 use serde::{Deserialize, Serialize};
 use tracing_subscriber::EnvFilter;
@@ -30,6 +35,9 @@ const SCHEMA: &str = "create table if not exists todos (
 )";
 
 const MAX_TITLE_LEN: usize = 200;
+
+/// The most todos that one imported file can add.
+const MAX_IMPORT: usize = 500;
 
 #[derive(Debug, Serialize)]
 struct Todo {
@@ -67,6 +75,22 @@ fn valid_title(title: &str, error_target: String) -> Result<String, AppError> {
         message,
         error_target,
     })
+}
+
+/// Reads an imported todo list: each line is the title of a pending todo. Blank lines are
+/// skipped.
+fn parse_todo_list(text: &str) -> Result<Vec<String>, String> {
+    let titles: Vec<String> = text
+        .lines()
+        .map(str::trim)
+        .filter(|title| !title.is_empty())
+        .map(str::to_owned)
+        .collect();
+    match titles.len() {
+        0 => Err("The file has no todos.".to_owned()),
+        n if n > MAX_IMPORT => Err(format!("A file can have at most {MAX_IMPORT} todos.")),
+        _ => Ok(titles),
+    }
 }
 
 /// What the list templates show. Both `index.html` and `todos.html` take it, and `..list` in
@@ -140,6 +164,28 @@ async fn remove(req: Request, store: &Store) -> Result<Rendered, AppError> {
     render_list(store).await
 }
 
+#[derive(Deserialize)]
+struct ImportForm {
+    file: UploadedFile,
+}
+
+/// Adds every todo in an uploaded file. The file is checked as a whole first, so a bad line adds
+/// nothing.
+async fn import(req: Request, store: &Store) -> Result<Rendered, AppError> {
+    let form = req.into_multipart_form::<ImportForm>().await;
+    let MultipartForm(ImportForm { file }) = form.map_err(|err| match err {
+        MultipartError::TooLarge { limit } => {
+            AppError::InvalidFile(format!("The file can be at most {} KiB.", limit / 1024))
+        }
+        _ => AppError::InvalidFile("Choose a file to import.".to_owned()),
+    })?;
+    let text = std::str::from_utf8(&file.bytes)
+        .map_err(|_| AppError::InvalidFile("The file must be UTF-8 text.".to_owned()))?;
+    let titles = parse_todo_list(text).map_err(AppError::InvalidFile)?;
+    store.add_many(titles).await?;
+    render_list(store).await
+}
+
 async fn clear_completed(_req: Request, store: &Store) -> Result<Rendered, AppError> {
     store.clear_completed().await?;
     render_list(store).await
@@ -172,6 +218,7 @@ fn main() {
             .at("/todos/{id}/edit", get(edit))
             .at("/todos/{id}/toggle", post(toggle))
             .at("/completed", delete(clear_completed))
+            .at("/import", post(import))
             .serve_dir("/static", ServeDir::new(assets));
 
         (router, state)
