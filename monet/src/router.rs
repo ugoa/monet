@@ -117,7 +117,7 @@ impl Router {
 
     pub fn merge(mut self, other: Self) -> Self {
         match (self.has_custom_fallback(), other.has_custom_fallback()) {
-            (false, false) => self.fallback.merge(&other.fallback),
+            (false, false) => self.fallback = Chain::default(),
             (false, true) => self.fallback = other.fallback,
             (true, false) => (),
             (true, true) => {
@@ -196,6 +196,9 @@ impl Router {
         self
     }
 
+    /// Runs `mw` around each route that this router has now, and around its 404. A route added
+    /// later runs without it, and a `merge` drops it from the 404: see
+    /// [Middleware and unknown paths](Router#middleware-and-unknown-paths).
     pub fn wrap<M>(mut self, mw: impl IntoMiddleware<M>) -> Self {
         let mw: Rc<dyn Middleware> = Rc::new(mw.into_middleware());
 
@@ -214,6 +217,7 @@ impl Router {
         self
     }
 
+    /// Answers each path that matches no route, in place of the 404.
     pub fn fallback<M>(mut self, handler: impl IntoHandler<M>) -> Self {
         assert!(
             !self.has_custom_fallback(),

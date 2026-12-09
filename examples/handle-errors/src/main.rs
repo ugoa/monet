@@ -3,8 +3,8 @@ use std::io;
 use anyhow::Context;
 use http::StatusCode;
 use monet::{
-    BodyLimit, Form, IntoResponse, Json, JsonError, Path, Query, Rejection, Request, Response,
-    Router, get, post, response::Result,
+    BodyLimit, IntoResponse, Json, JsonError, Path, Rejection, Request, Response, Router, get,
+    post, response::Result,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -15,34 +15,10 @@ struct Signup {
     age: u8,
 }
 
+/// monet's errors carry their own status, so `?` is enough.
 async fn signup(req: Request) -> Result<String> {
     let Json(Signup { name, age }) = req.into_json().await?;
     Ok(format!("{name} is {age}\n"))
-}
-
-async fn signup_form(req: Request) -> Result<String> {
-    let Form(Signup { name, age }) = req.into_form().await?;
-    Ok(format!("{name} is {age}\n"))
-}
-
-#[derive(Deserialize)]
-struct Search {
-    page: u32,
-}
-
-async fn search(req: Request) -> Result<String> {
-    let Query(Search { page }) = req.query_params()?;
-    Ok(format!("page {page}\n"))
-}
-
-#[derive(Deserialize)]
-struct UserId {
-    id: u32,
-}
-
-async fn user(req: Request) -> Result<String> {
-    let Path(UserId { id }) = req.path()?;
-    Ok(format!("user {id}\n"))
 }
 
 async fn upload(req: Request) -> Result<String> {
@@ -50,24 +26,16 @@ async fn upload(req: Request) -> Result<String> {
     Ok(format!("stored {} bytes\n", body.len()))
 }
 
-enum AccountError {
-    NotFound(String),
-}
+/// An error of the app's own, which picks its response.
+struct NoAccount(String);
 
-impl IntoResponse for AccountError {
+impl IntoResponse for NoAccount {
     fn into_response(self) -> Response {
-        match self {
-            Self::NotFound(user) => (StatusCode::NOT_FOUND, format!("no account for {user}\n")),
-        }
-        .into_response()
-    }
-}
-
-fn find_balance(user: &str) -> std::result::Result<u64, AccountError> {
-    match user {
-        "alice" => Ok(42),
-        "bob" => Ok(0),
-        _ => Err(AccountError::NotFound(user.to_owned())),
+        (
+            StatusCode::NOT_FOUND,
+            format!("no account for {}\n", self.0),
+        )
+            .into_response()
     }
 }
 
@@ -78,15 +46,18 @@ struct Owner {
 
 async fn balance(req: Request) -> Result<String> {
     let Path(Owner { user }) = req.path()?;
-    let balance = find_balance(&user)?;
+    let balance = match user.as_str() {
+        "alice" => 42,
+        "bob" => 0,
+        _ => return Err(NoAccount(user).into()),
+    };
     if balance == 0 {
         return Err(StatusCode::PAYMENT_REQUIRED.into());
     }
     Ok(format!("{user} has {balance}\n"))
 }
 
-/// The app's own format for monet's errors. `Rejection` covers every one of them, so `?` works on
-/// any request method.
+/// The app's own format for every monet error.
 struct ApiError {
     status: StatusCode,
     message: String,
@@ -107,20 +78,9 @@ impl IntoResponse for ApiError {
     }
 }
 
-async fn api_signup(req: Request) -> std::result::Result<String, ApiError> {
+async fn api_signup(req: Request) -> Result<String, ApiError> {
     let Json(Signup { name, age }) = req.into_json().await?;
     Ok(format!("{name} is {age}\n"))
-}
-
-async fn strict_signup(req: Request) -> Response {
-    match req.into_json::<Signup>().await {
-        Ok(Json(Signup { name, age })) => format!("{name} is {age}\n").into_response(),
-        Err(JsonError::MissingContentType) => {
-            let msg = "send the signup as JSON, with `content-type: application/json`\n";
-            (StatusCode::UNSUPPORTED_MEDIA_TYPE, msg).into_response()
-        }
-        Err(err) => err.into_response(),
-    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -129,12 +89,8 @@ enum TransferError {
     Request(#[from] JsonError),
     #[error("no account named `{0}`")]
     UnknownAccount(String),
-    #[error("`{account}` has {balance}, which is less than {amount}")]
-    InsufficientFunds {
-        account: String,
-        balance: u64,
-        amount: u64,
-    },
+    #[error("`{0}` has less than {1}")]
+    InsufficientFunds(String, u64),
     #[error("the ledger is unavailable")]
     Ledger(#[from] io::Error),
 }
@@ -145,7 +101,7 @@ impl IntoResponse for TransferError {
             Self::Request(err) => return err.into_response(),
             Self::Ledger(_) => return AppError::from(self).into_response(),
             Self::UnknownAccount(_) => StatusCode::NOT_FOUND,
-            Self::InsufficientFunds { .. } => StatusCode::CONFLICT,
+            Self::InsufficientFunds(..) => StatusCode::CONFLICT,
         };
         (status, format!("{self}\n")).into_response()
     }
@@ -167,27 +123,19 @@ fn ledger_balance(account: &str) -> io::Result<Option<u64>> {
     }
 }
 
-async fn transfer(req: Request) -> std::result::Result<String, TransferError> {
+async fn transfer(req: Request) -> Result<String, TransferError> {
     let Json(Transfer { from, to, amount }) = req.into_json().await?;
     let unknown = |account: &str| TransferError::UnknownAccount(account.to_owned());
     let balance = ledger_balance(&from)?.ok_or_else(|| unknown(&from))?;
     ledger_balance(&to)?.ok_or_else(|| unknown(&to))?;
     if balance < amount {
-        return Err(TransferError::InsufficientFunds {
-            account: from,
-            balance,
-            amount,
-        });
+        return Err(TransferError::InsufficientFunds(from, amount));
     }
     Ok(format!("moved {amount} from {from} to {to}\n"))
 }
 
-/// A catch-all error: `?` turns any error into it, through `anyhow::Error`.
-///
-/// That includes monet's errors, which are usually the client's mistake, so `find_rejection`
-/// looks for one in the error and its causes and answers with its own response. Anything else
-/// isn't the client's fault: the client gets a bare 500, so no internal detail leaks, and the log
-/// gets the error with all its causes.
+/// Takes any error through anyhow. A monet error inside keeps its own response, and anything
+/// else is a bare 500, with the whole chain of causes in the log.
 struct AppError(anyhow::Error);
 
 impl<E: Into<anyhow::Error>> From<E> for AppError {
@@ -222,18 +170,12 @@ struct Year {
     year: u32,
 }
 
-async fn report(req: Request) -> std::result::Result<Response, AppError> {
-    // The context doesn't hide monet's error: the client still gets its 400.
+async fn report(req: Request) -> Result<Response, AppError> {
     let Path(Year { year }) = req.path().context("reading the year of the report")?;
     let Some(total) = load_report(year)? else {
         return Ok(StatusCode::NOT_FOUND.into_response());
     };
     Ok(format!("{year}: {total}\n").into_response())
-}
-
-async fn route_bug(req: Request) -> Result<String> {
-    let Path(UserId { id }) = req.path()?;
-    Ok(format!("user {id}\n"))
 }
 
 async fn panic(_req: Request) -> String {
@@ -247,24 +189,17 @@ fn main() {
         .init();
 
     monet::Server::new(|| {
+        let big = Router::new()
+            .at("/upload", post(upload))
+            .wrap(BodyLimit(16 * 1024 * 1024));
         Router::new()
             .at("/signup", post(signup))
-            .at("/signup-form", post(signup_form))
-            .at("/search", get(search))
-            .at("/users/{id}", get(user))
             .at("/upload", post(upload))
-            .nest(
-                "/big",
-                Router::new()
-                    .at("/upload", post(upload))
-                    .wrap(BodyLimit(16 * 1024 * 1024)),
-            )
+            .nest("/big", big)
             .at("/balance/{user}", get(balance))
             .at("/api/signup", post(api_signup))
-            .at("/strict-signup", post(strict_signup))
             .at("/transfer", post(transfer))
             .at("/reports/{year}", get(report))
-            .at("/route-bug", get(route_bug))
             .at("/panic", get(panic))
     })
     .bind("127.0.0.1:9527")

@@ -49,7 +49,6 @@ impl Store {
         Ok(Self(Arc::new(Mutex::new(open(path)?))))
     }
 
-    /// Runs `query` on the connection in compio's thread pool.
     async fn run<T, Q>(&self, query: Q) -> anyhow::Result<T>
     where
         T: Send + 'static,

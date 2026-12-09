@@ -19,7 +19,6 @@ pub enum AppError {
         error_target: String,
     },
 
-    /// An imported file that can't be read as a todo list.
     #[error("{0}")]
     InvalidFile(String),
 
@@ -58,8 +57,7 @@ impl IntoResponse for AppError {
     }
 }
 
-/// A 422 that htmx swaps into `error_target`, instead of into the target of the request, which
-/// stays unchanged. The page lets htmx swap a 422, while it leaves other errors to the banner.
+/// A 422 that htmx swaps into `error_target`, leaving the request's own target unchanged.
 fn invalid(message: &str, error_target: &str) -> Response {
     let headers = [("hx-retarget", error_target), ("hx-reswap", "innerHTML")];
     (

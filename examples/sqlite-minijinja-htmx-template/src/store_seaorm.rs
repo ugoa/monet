@@ -29,7 +29,6 @@ impl From<todo::Model> for Todo {
     }
 }
 
-/// Options for a pool of up to `max` connections that creates the database file if needed.
 fn options(path: &str, max: u32) -> ConnectOptions {
     let mut options = ConnectOptions::new(format!("sqlite://{path}?mode=rwc"));
     options.max_connections(max).sqlx_logging(false);

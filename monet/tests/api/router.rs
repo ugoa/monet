@@ -954,13 +954,17 @@ mod fallbacks {
     }
 
     #[test]
-    fn merge_without_fallbacks_keeps_the_404_middleware_in_either_order() {
+    fn merge_without_fallbacks_drops_the_404_middleware_in_either_order() {
         let wrapped = || Router::new().at("/a", get(page)).wrap(tag);
         let plain = || Router::new().at("/b", get(page));
         for client in [wrapped().merge(plain()), plain().merge(wrapped())].map(TestClient::new) {
-            assert_eq!(tagged(&client, "/nowhere"), (StatusCode::NOT_FOUND, true));
+            assert_eq!(tagged(&client, "/nowhere"), (StatusCode::NOT_FOUND, false));
+            assert_eq!(tagged(&client, "/a"), (StatusCode::OK, true));
             assert_eq!(tagged(&client, "/b"), (StatusCode::OK, false));
         }
+
+        let client = TestClient::new(wrapped().merge(plain()).wrap(tag));
+        assert_eq!(tagged(&client, "/nowhere"), (StatusCode::NOT_FOUND, true));
     }
 }
 

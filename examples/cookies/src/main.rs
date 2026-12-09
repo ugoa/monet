@@ -22,14 +22,12 @@ struct Session {
     expires: Instant,
 }
 
-/// The sessions by id, shared by all workers, because a client's next request can reach any of
-/// them. The cookie holds only the id, so a client can't change who it is logged in as.
+/// Shared by all workers. The cookie holds only the id, so a client can't change who it is.
 #[derive(Clone, Default)]
 struct Sessions(Arc<Mutex<HashMap<String, Session>>>);
 
 impl Sessions {
     fn create(&self, user: String) -> String {
-        // Anyone who guesses an id is logged in, so it must come from a secure random source.
         let mut bytes = [0; 16];
         getrandom::fill(&mut bytes).expect("the system has a random source");
         let id = format!("{:032x}", u128::from_ne_bytes(bytes));
@@ -42,8 +40,7 @@ impl Sessions {
         id
     }
 
-    /// The user that the request is logged in as. `Max-Age` only asks the browser to forget the
-    /// cookie, so the server checks the time too.
+    /// `Max-Age` only asks the browser to forget the cookie, so the server checks the time too.
     fn user(&self, req: &Request) -> Option<String> {
         let cookie = req.cookie(SESSION)?;
         let sessions = self.0.lock().unwrap();
@@ -53,7 +50,6 @@ impl Sessions {
 }
 
 async fn home(req: Request, sessions: &Sessions) -> Page {
-    // A client can send any value, so only a known one reaches the page.
     let theme = match req.cookie(THEME) {
         Some(theme) if theme.value() == "dark" => "dark",
         _ => "light",
@@ -73,7 +69,6 @@ struct Login {
     user: String,
 }
 
-/// A real app checks a password here.
 async fn login(req: Request, sessions: &Sessions) -> Result<Response> {
     let Form(Login { user }) = req.into_form().await?;
     if user.trim().is_empty() {
@@ -81,7 +76,6 @@ async fn login(req: Request, sessions: &Sessions) -> Result<Response> {
     }
     let id = sessions.create(user);
     let cookie = Cookie::build((SESSION, id))
-        // add `.secure(true)` when behind HTTPS
         .path("/")
         .http_only(true)
         .same_site(SameSite::Lax)
@@ -111,7 +105,7 @@ struct Preferences {
     theme: Theme,
 }
 
-/// A preference isn't a secret, so the cookie holds the value itself.
+/// Not a secret, so the cookie holds the value itself.
 async fn set_theme(req: Request) -> Result<impl IntoResponse> {
     let Form(Preferences { theme }) = req.into_form().await?;
     let value = match theme {

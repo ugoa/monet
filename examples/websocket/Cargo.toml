@@ -1,5 +1,5 @@
 [package]
-name = "unix-socket"
+name = "websocket"
 version = "0.0.0"
 edition = { workspace = true }
 publish = false
@@ -8,7 +8,8 @@ publish = false
 compio = ["monet/compio-rt"]
 
 [dependencies]
-monet = { workspace = true }
+monet = { workspace = true, features = ["ws"] }
+tokio = { version = "1.54.1", features = ["sync"] }
 tracing-subscriber = "0.3.23"
 
 [lints]

@@ -717,25 +717,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "custom-fallback"
-version = "0.0.0"
-dependencies = [
- "http",
- "monet",
- "serde",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "custom-shutdown-signal"
-version = "0.0.0"
-dependencies = [
- "libc",
- "monet",
- "tracing-subscriber",
-]
-
-[[package]]
 name = "darling"
 version = "0.20.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1324,7 +1305,6 @@ name = "graceful-shutdown"
 version = "0.0.0"
 dependencies = [
  "monet",
- "serde",
  "tracing-subscriber",
 ]
 
@@ -1446,16 +1426,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b9da4ef94fe6551507165b22e3685e13c3bb5fbcabb64d38615c80b44c85d2be"
 
 [[package]]
-name = "http2"
-version = "0.0.0"
-dependencies = [
- "monet",
- "rcgen",
- "rustls",
- "tracing-subscriber",
-]
-
-[[package]]
 name = "httparse"
 version = "1.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1468,10 +1438,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "df3b46402a9d5adb4c86a0cf463f42e19994e3ee891101b1841f30a545cb49a9"
 
 [[package]]
-name = "https-tls"
+name = "https-http2"
 version = "0.0.0"
 dependencies = [
  "monet",
+ "rcgen",
  "rustls",
  "tracing-subscriber",
 ]
@@ -1778,9 +1749,7 @@ checksum = "112b39cec0b298b6c1999fee3e31427f74f676e4cb9879ed1a121b43661a4154"
 name = "manage-state"
 version = "0.0.0"
 dependencies = [
- "http",
  "monet",
- "serde",
  "tracing-subscriber",
 ]
 
@@ -2364,23 +2333,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
-name = "response-compression"
-version = "0.0.0"
-dependencies = [
- "http",
- "monet",
- "serde",
- "tracing-subscriber",
-]
-
-[[package]]
 name = "return-response"
 version = "0.0.0"
 dependencies = [
- "bytes",
  "http",
  "monet",
- "serde",
  "serde_json",
  "tracing-subscriber",
 ]
@@ -3377,14 +3334,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ebc1c04c71510c7f702b52b7c350734c9ff1295c464a03335b00bb84fc54f853"
 
 [[package]]
-name = "unix-socket"
-version = "0.0.0"
-dependencies = [
- "monet",
- "tracing-subscriber",
-]
-
-[[package]]
 name = "untrusted"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3527,21 +3476,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "websocket-chat"
+name = "websocket"
 version = "0.0.0"
 dependencies = [
  "monet",
  "tokio",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "websocket-upgrade"
-version = "0.0.0"
-dependencies = [
- "monet",
- "tracing",
  "tracing-subscriber",
 ]
 

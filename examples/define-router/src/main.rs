@@ -1,42 +1,18 @@
 use http::StatusCode;
 use monet::{
-    Path, Request, Router, get, post,
+    Path, Request, Router, get,
     response::Result,
     router::{any, patch},
 };
 use serde::Deserialize;
 
-async fn read(_req: Request) -> &'static str {
-    "read"
-}
-
-async fn create(_req: Request) -> &'static str {
-    "create"
-}
-
-async fn remove(_req: Request) -> &'static str {
-    "remove"
-}
-
-async fn update(_req: Request) -> &'static str {
-    "update"
+async fn route(req: Request) -> String {
+    format!("{} {}\n", req.method(), req.uri().path())
 }
 
 async fn method_not_allowed(req: Request) -> (StatusCode, String) {
-    let msg = format!("{} is not allowed here", req.method());
+    let msg = format!("{} is not allowed here\n", req.method());
     (StatusCode::METHOD_NOT_ALLOWED, msg)
-}
-
-async fn anything(req: Request) -> String {
-    format!("any method works: {}", req.method())
-}
-
-async fn not_found(req: Request) -> (StatusCode, String) {
-    (StatusCode::NOT_FOUND, format!("no route for {}", req.uri()))
-}
-
-async fn hello(_req: Request) -> &'static str {
-    "hello from /public/hello"
 }
 
 #[derive(Deserialize)]
@@ -47,15 +23,7 @@ struct Post {
 
 async fn post_of_user(req: Request) -> Result<String> {
     let Path(Post { user_id, post_id }) = req.path()?;
-    Ok(format!("user {user_id}, post #{post_id}"))
-}
-
-async fn list_users(_req: Request) -> &'static str {
-    "all users"
-}
-
-async fn create_user(_req: Request) -> &'static str {
-    "user created"
+    Ok(format!("user {user_id}, post {post_id}\n"))
 }
 
 #[derive(Deserialize)]
@@ -65,7 +33,7 @@ struct File {
 
 async fn file(req: Request) -> Result<String> {
     let Path(File { path }) = req.path()?;
-    Ok(format!("file: {path}"))
+    Ok(format!("file {path}\n"))
 }
 
 #[derive(Deserialize)]
@@ -76,35 +44,40 @@ struct Proxy {
 
 async fn proxy(req: Request) -> Result<String> {
     let Path(Proxy { version, rest }) = req.path()?;
-    Ok(format!("api {version}, forward to /{rest}"))
+    Ok(format!("api {version}, forward to /{rest}\n"))
+}
+
+async fn api_not_found(req: Request) -> (StatusCode, String) {
+    (StatusCode::NOT_FOUND, format!("no API at {}\n", req.uri()))
+}
+
+async fn not_found(req: Request) -> (StatusCode, String) {
+    (
+        StatusCode::NOT_FOUND,
+        format!("no route for {}\n", req.uri()),
+    )
 }
 
 fn main() {
     tracing_subscriber::fmt().init();
 
-    monet::Server::new(move || {
+    monet::Server::new(|| {
+        let users = Router::new().at("/users", get(route).post(route));
+        let api = Router::new()
+            .at("/proxy/{*rest}", get(proxy))
+            .fallback(api_not_found);
+
         Router::new()
-            .at(
-                "/item",
-                get(read)
-                    .post(create)
-                    .delete(remove)
-                    .any(method_not_allowed),
-            )
-            .at("/item", patch(update))
-            .at("/anything", any(anything))
-            .nest("/public", Router::new().at("/hello", get(hello)))
+            .at("/item", get(route).post(route).any(method_not_allowed))
+            .at("/item", patch(route))
+            .at("/anything", any(route))
+            .at("/files/{*path}", get(file))
             .nest(
                 "/users/{user_id}",
                 Router::new().at("/posts/{post_id}", get(post_of_user)),
             )
-            .merge(Router::new().at("/users", get(list_users)))
-            .merge(Router::new().at("/users", post(create_user)))
-            .at("/files/{*path}", get(file))
-            .nest(
-                "/api/{version}",
-                Router::new().at("/proxy/{*rest}", get(proxy)),
-            )
+            .nest("/api/{version}", api)
+            .merge(users)
             .fallback(not_found)
     })
     .bind("127.0.0.1:9527")

@@ -1,9 +1,13 @@
-use std::{sync::Arc, time::Duration};
+use std::{env, sync::Arc, time::Duration};
 
 use monet::{
     Html, Request, Router, Server, get,
     rt::time::sleep,
-    rustls::{ServerConfig, crypto::ring, pki_types::PrivateKeyDer},
+    rustls::{
+        ServerConfig,
+        crypto::ring,
+        pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject},
+    },
 };
 
 async fn page(_req: Request) -> Html<&'static str> {
@@ -16,15 +20,29 @@ async fn slow(req: Request) -> String {
     format!("{:?} from port {port}\n", req.version())
 }
 
-fn tls_config() -> ServerConfig {
+/// The certificate in the PEM files that `TLS_CERT` and `TLS_KEY` name, or else a self-signed one.
+fn certificate() -> (Vec<CertificateDer<'static>>, PrivateKeyDer<'static>) {
+    if let (Ok(cert), Ok(key)) = (env::var("TLS_CERT"), env::var("TLS_KEY")) {
+        let chain = CertificateDer::pem_file_iter(&cert)
+            .and_then(|certs| certs.collect())
+            .unwrap_or_else(|e| panic!("cannot read {cert}: {e}"));
+        let key =
+            PrivateKeyDer::from_pem_file(&key).unwrap_or_else(|e| panic!("cannot read {key}: {e}"));
+        return (chain, key);
+    }
     let names = ["localhost", "127.0.0.1"].map(String::from);
     let certified = rcgen::generate_simple_self_signed(names).expect("the names are valid");
     let key = PrivateKeyDer::Pkcs8(certified.signing_key.serialize_der().into());
+    (vec![certified.cert.der().clone()], key)
+}
+
+fn tls_config() -> ServerConfig {
+    let (chain, key) = certificate();
     ServerConfig::builder_with_provider(Arc::new(ring::default_provider()))
         .with_safe_default_protocol_versions()
         .expect("ring supports the default TLS versions")
         .with_no_client_auth()
-        .with_single_cert(vec![certified.cert.der().clone()], key)
+        .with_single_cert(chain, key)
         .expect("the key matches the certificate")
 }
 

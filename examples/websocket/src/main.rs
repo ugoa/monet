@@ -10,37 +10,36 @@ use monet::{
     Request, Response, Router, State,
     fc::future::Race,
     get,
+    response::Result,
     websocket::{CloseCode, CloseFrame, Message, Utf8Bytes, WebSocket},
 };
 use tokio::sync::broadcast::{self, error::RecvError};
-use tracing::info;
 
-/// The room, which every worker shares. Each worker's state holds a clone of it.
+async fn echo(req: Request) -> Result<Response> {
+    let ws = req.into_websocket()?.keepalive(Duration::from_secs(10));
+    Ok(ws.on_upgrade(async |mut socket: WebSocket| {
+        while let Some(Ok(msg)) = socket.recv().await {
+            if (msg.is_text() || msg.is_binary()) && socket.send(msg).await.is_err() {
+                break;
+            }
+        }
+    }))
+}
+
+/// Shared by all workers: each worker's state holds a clone.
 #[derive(Clone)]
 struct Room {
-    /// The lines that the guests see, from every worker.
     lines: broadcast::Sender<Utf8Bytes>,
-    /// How many guests have come in, to give each one a name.
     guests: Arc<AtomicU32>,
 }
 
 impl Room {
-    fn new() -> Self {
-        // A guest that falls this many lines behind misses the oldest ones.
-        let (lines, _) = broadcast::channel(64);
-        Self {
-            lines,
-            guests: Arc::default(),
-        }
-    }
-
-    /// Sends a line to every guest. With no guest left, nobody gets it, which is fine.
     fn say(&self, line: String) {
         let _ = self.lines.send(line.into());
     }
 }
 
-/// The name of the worker that serves a socket. Each worker builds its own.
+/// Built by each worker for itself, so it needn't be `Send`.
 struct WorkerName(String);
 
 enum Event {
@@ -49,14 +48,12 @@ enum Event {
     ServerStopping,
 }
 
-async fn chat(req: Request) -> monet::response::Result<Response> {
+async fn chat(req: Request) -> Result<Response> {
     let ws = req.into_websocket()?;
     Ok(ws.on_upgrade(
         async |mut socket: WebSocket, room: &Room, worker: &WorkerName| {
             let name = format!("guest-{}", room.guests.fetch_add(1, Ordering::Relaxed) + 1);
-            // Subscribing before saying hello lets the guest see its own arrival.
             let mut lines = room.lines.subscribe();
-            info!("{name} joined");
             room.say(format!("{name} joined, served by {}", worker.0));
             loop {
                 let stopping = socket.server_stopping();
@@ -72,25 +69,15 @@ async fn chat(req: Request) -> monet::response::Result<Response> {
                     .await;
                 match event {
                     Event::FromGuest(Some(Message::Text(text))) => {
-                        room.say(format!("{name}: {text}"));
+                        room.say(format!("{name}: {text}"))
                     }
-                    // Pings, which are answered already, binary messages, and the guest's
-                    // `Close`, after which `recv` returns `None`.
-                    Event::FromGuest(Some(_)) => {}
-                    Event::FromGuest(None) => break,
+                    Event::FromGuest(Some(_)) | Event::FromRoom(Err(RecvError::Lagged(_))) => {}
                     Event::FromRoom(Ok(line)) => {
                         if socket.send(Message::Text(line)).await.is_err() {
                             break;
                         }
                     }
-                    Event::FromRoom(Err(RecvError::Lagged(missed))) => {
-                        let notice = format!("(you missed {missed} line(s))");
-                        if socket.send(Message::text(notice)).await.is_err() {
-                            break;
-                        }
-                    }
-                    // Every worker holds a sender, so the room never closes while sockets run.
-                    Event::FromRoom(Err(RecvError::Closed)) => break,
+                    Event::FromGuest(None) | Event::FromRoom(Err(RecvError::Closed)) => break,
                     Event::ServerStopping => {
                         let frame = CloseFrame {
                             code: CloseCode::Away,
@@ -101,23 +88,25 @@ async fn chat(req: Request) -> monet::response::Result<Response> {
                     }
                 }
             }
-            info!("{name} left");
             room.say(format!("{name} left"));
         },
     ))
 }
 
 fn main() {
-    tracing_subscriber::fmt().with_thread_ids(true).init();
+    tracing_subscriber::fmt().init();
 
-    let room = Room::new();
+    let room = Room {
+        lines: broadcast::channel(64).0,
+        guests: Arc::default(),
+    };
     let workers = AtomicU32::new(0);
     monet::Server::new(move || {
         let worker = WorkerName(format!(
             "worker {}",
-            workers.fetch_add(1, Ordering::Relaxed) + 1
+            workers.fetch_add(1, Ordering::Relaxed)
         ));
-        let router = Router::new().at("/chat", get(chat));
+        let router = Router::new().at("/echo", get(echo)).at("/chat", get(chat));
         (router, State::new().add(room.clone()).add(worker))
     })
     .bind("127.0.0.1:9527")

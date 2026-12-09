@@ -4,6 +4,9 @@ version = "0.0.0"
 edition = { workspace = true }
 publish = false
 
+[features]
+compio = ["monet/compio-rt"]
+
 [dependencies]
 monet = { workspace = true, features = ["compression"] }
 tracing-subscriber = "0.3.23"

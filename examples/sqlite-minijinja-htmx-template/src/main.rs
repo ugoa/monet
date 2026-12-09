@@ -21,13 +21,10 @@ use tracing_subscriber::EnvFilter;
 
 use crate::{error::AppError, store::Store};
 
-/// Puts the database in WAL mode, in which readers never wait for a writer. The mode is stored in
-/// the database file, so it is set once, before the workers open their connections. Changing it
-/// needs an exclusive lock, which a busy timeout can't wait for, so it would fail if workers
-/// opened their connections at the same time.
+/// WAL mode lets readers run beside a writer. It is stored in the file, so it is set once, before
+/// the workers connect: setting it needs an exclusive lock.
 const JOURNAL_MODE: &str = "pragma journal_mode = wal";
 
-/// The table that both stores use.
 const SCHEMA: &str = "create table if not exists todos (
     id integer primary key autoincrement,
     title text not null,
@@ -36,7 +33,6 @@ const SCHEMA: &str = "create table if not exists todos (
 
 const MAX_TITLE_LEN: usize = 200;
 
-/// The most todos that one imported file can add.
 const MAX_IMPORT: usize = 500;
 
 #[derive(Debug, Serialize)]
@@ -61,7 +57,7 @@ struct TitleForm {
     title: String,
 }
 
-/// Trims the title and checks it. `error_target` is the element that shows the error.
+/// `error_target` is the element that shows the error.
 fn valid_title(title: &str, error_target: String) -> Result<String, AppError> {
     let title = title.trim();
     let message = if title.is_empty() {
@@ -77,8 +73,7 @@ fn valid_title(title: &str, error_target: String) -> Result<String, AppError> {
     })
 }
 
-/// Reads an imported todo list: each line is the title of a pending todo. Blank lines are
-/// skipped.
+/// Each line that isn't blank is the title of a pending todo.
 fn parse_todo_list(text: &str) -> Result<Vec<String>, String> {
     let titles: Vec<String> = text
         .lines()
@@ -93,8 +88,7 @@ fn parse_todo_list(text: &str) -> Result<Vec<String>, String> {
     }
 }
 
-/// What the list templates show. Both `index.html` and `todos.html` take it, and `..list` in
-/// `render!` makes each field a variable, such as `{{ left }}`.
+/// `..list` in `render!` makes each field a template variable, such as `{{ left }}`.
 #[derive(Serialize)]
 struct TodoList {
     todos: Vec<Todo>,
@@ -169,8 +163,6 @@ struct ImportForm {
     file: UploadedFile,
 }
 
-/// Adds every todo in an uploaded file. The file is checked as a whole first, so a bad line adds
-/// nothing.
 async fn import(req: Request, store: &Store) -> Result<Rendered, AppError> {
     let form = req.into_multipart_form::<ImportForm>().await;
     let MultipartForm(ImportForm { file }) = form.map_err(|err| match err {
@@ -200,8 +192,7 @@ fn main() {
         .unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/todos.db").to_owned());
     monet::block_on(store::migrate(&db)).expect("should create the database");
 
-    // The templates are loaded once, and each worker shares them. Each worker opens its own
-    // connection to the database.
+    // The workers share the templates, and each opens its own database connection.
     let view = View::new(concat!(env!("CARGO_MANIFEST_DIR"), "/templates"));
     monet::Server::new(async move || {
         let store = Store::connect(&db)
