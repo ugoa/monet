@@ -145,18 +145,20 @@ pub(crate) fn run(jobs: impl ServerJobs, control: &Arc<Control>, timeout: Durati
         jobs.start(&shutdown, &mut started);
         let mut group = FutureGroup::new();
         for (job, location) in started {
-            info!(target: "monet::server::job", "server job from {location} started");
+            info!(target: "monet::server::job", at = %location, "server job started");
             let start = Instant::now();
             group.insert(async move {
                 match AssertUnwindSafe(job).catch_unwind().await {
                     Ok(()) => info!(
                         target: "monet::server::job",
-                        "server job from {location} finished in {:.1?}",
+                        at = %location,
+                        "server job finished in {:.1?}",
                         start.elapsed()
                     ),
                     Err(panic) => error!(
                         target: "monet::server::job",
-                        "server job from {location} panicked: {}",
+                        at = %location,
+                        "server job panicked: {}",
                         panic_message(&*panic)
                     ),
                 }

@@ -215,33 +215,19 @@ fn server_jobs_and_tasks_are_logged_with_where_they_were_started() {
     shutdown.start();
     running.join().unwrap();
 
-    let logs = wait_for_log("server job from");
-    let file = "monet/tests/logging.rs:";
-    for line in [
-        format!("INFO monet::server::job: server job from {file}"),
-        format!("INFO monet::worker::task: task 1 from {file}"),
+    let logs = wait_for_log("server job finished");
+    let location = "at=monet/tests/logging.rs:";
+    for message in [
+        "INFO monet::server::job: server job started ",
+        "INFO monet::server::job: server job finished in ",
+        "INFO monet::worker::task: task 1 started ",
+        "INFO monet::worker::task: task 1 finished in ",
+        "ERROR monet::worker::task: task 2 panicked: the task broke ",
     ] {
-        assert!(logs.contains(&line), "no {line:?} in:\n{logs}");
+        let line = logs.lines().find(|line| line.contains(message));
+        assert!(
+            line.is_some_and(|line| line.contains(location)),
+            "no {message:?} with its location in:\n{logs}"
+        );
     }
-    let finished = logs.lines().filter(|line| line.contains(" finished in "));
-    assert!(
-        finished
-            .clone()
-            .any(|line| line.contains("monet::server::job:")),
-        "{logs}"
-    );
-    assert!(
-        finished
-            .clone()
-            .any(|line| line.contains("monet::worker::task:")),
-        "{logs}"
-    );
-    let panicked = logs
-        .lines()
-        .find(|line| line.contains("panicked: the task broke"));
-    let panicked = panicked.unwrap_or_else(|| panic!("no panic line in:\n{logs}"));
-    assert!(
-        panicked.contains("ERROR monet::worker::task: task ") && panicked.contains(file),
-        "{logs}"
-    );
 }

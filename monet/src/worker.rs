@@ -108,18 +108,20 @@ impl Queue {
         for (make, location) in queued {
             let task = make(state);
             let id = NEXT_TASK_ID.fetch_add(1, Ordering::Relaxed);
-            info!(target: "monet::worker::task", "task {id} from {location} started");
+            info!(target: "monet::worker::task", at = %location, "task {id} started");
             let start = Instant::now();
             tasks.insert(Box::pin(async move {
                 match AssertUnwindSafe(task).catch_unwind().await {
                     Ok(()) => info!(
                         target: "monet::worker::task",
-                        "task {id} from {location} finished in {:.1?}",
+                        at = %location,
+                        "task {id} finished in {:.1?}",
                         start.elapsed()
                     ),
                     Err(panic) => error!(
                         target: "monet::worker::task",
-                        "task {id} from {location} panicked: {}",
+                        at = %location,
+                        "task {id} panicked: {}",
                         panic_message(&*panic)
                     ),
                 }
