@@ -5,8 +5,8 @@
   </p>
 
   <p>
-    [![Crates.io](https://img.shields.io/crates/v/monet)](https://crates.io/crates/monet)
-    ![MSRV](https://img.shields.io/badge/rustc-1.93+-ab6000.svg)
+[![Crates.io](https://img.shields.io/crates/v/monet)](https://crates.io/crates/monet)
+![MSRV](https://img.shields.io/badge/rustc-1.93+-ab6000.svg)
   </p>
 </div>
 
