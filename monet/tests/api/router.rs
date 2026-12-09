@@ -309,7 +309,7 @@ mod state {
     ($($name:ident),+) => { $(struct $name(u32);)+ };
 }
     #[rustfmt::skip]
-numbered_states!(P1, P2, P3, P4, P5, P6, P7, P8, P9, P10, P11, P12, P13, P14, P15, P16, P17, P18, P19, P20, P21, P22, P23);
+numbered_states!(P1, P2, P3, P4, P5, P6, P7, P8, P9, P10, P11, P12);
 
     fn numbered_states() -> State {
         State::new()
@@ -325,17 +325,6 @@ numbered_states!(P1, P2, P3, P4, P5, P6, P7, P8, P9, P10, P11, P12, P13, P14, P1
             .add(P10(10))
             .add(P11(11))
             .add(P12(12))
-            .add(P13(13))
-            .add(P14(14))
-            .add(P15(15))
-            .add(P16(16))
-            .add(P17(17))
-            .add(P18(18))
-            .add(P19(19))
-            .add(P20(20))
-            .add(P21(21))
-            .add(P22(22))
-            .add(P23(23))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -353,41 +342,9 @@ numbered_states!(P1, P2, P3, P4, P5, P6, P7, P8, P9, P10, P11, P12, P13, P14, P1
         p10: &P10,
         p11: &P11,
         p12: &P12,
-        p13: &P13,
-        p14: &P14,
-        p15: &P15,
-        p16: &P16,
-        p17: &P17,
-        p18: &P18,
-        p19: &P19,
-        p20: &P20,
-        p21: &P21,
-        p22: &P22,
-        p23: &P23,
     ) -> String {
-        let sum = p1.0
-            + p2.0
-            + p3.0
-            + p4.0
-            + p5.0
-            + p6.0
-            + p7.0
-            + p8.0
-            + p9.0
-            + p10.0
-            + p11.0
-            + p12.0
-            + p13.0
-            + p14.0
-            + p15.0
-            + p16.0
-            + p17.0
-            + p18.0
-            + p19.0
-            + p20.0
-            + p21.0
-            + p22.0
-            + p23.0;
+        let sum =
+            p1.0 + p2.0 + p3.0 + p4.0 + p5.0 + p6.0 + p7.0 + p8.0 + p9.0 + p10.0 + p11.0 + p12.0;
         sum.to_string()
     }
 
@@ -395,17 +352,6 @@ numbered_states!(P1, P2, P3, P4, P5, P6, P7, P8, P9, P10, P11, P12, P13, P14, P1
     async fn sum_of_all_backwards(
         req: Request,
         next: Next<'_>,
-        p23: &P23,
-        p22: &P22,
-        p21: &P21,
-        p20: &P20,
-        p19: &P19,
-        p18: &P18,
-        p17: &P17,
-        p16: &P16,
-        p15: &P15,
-        p14: &P14,
-        p13: &P13,
         p12: &P12,
         p11: &P11,
         p10: &P10,
@@ -419,29 +365,8 @@ numbered_states!(P1, P2, P3, P4, P5, P6, P7, P8, P9, P10, P11, P12, P13, P14, P1
         p2: &P2,
         p1: &P1,
     ) -> Response {
-        let sum = p1.0
-            + p2.0
-            + p3.0
-            + p4.0
-            + p5.0
-            + p6.0
-            + p7.0
-            + p8.0
-            + p9.0
-            + p10.0
-            + p11.0
-            + p12.0
-            + p13.0
-            + p14.0
-            + p15.0
-            + p16.0
-            + p17.0
-            + p18.0
-            + p19.0
-            + p20.0
-            + p21.0
-            + p22.0
-            + p23.0;
+        let sum =
+            p1.0 + p2.0 + p3.0 + p4.0 + p5.0 + p6.0 + p7.0 + p8.0 + p9.0 + p10.0 + p11.0 + p12.0;
         let mut resp = next.run(req).await;
         resp.headers_mut()
             .insert("x-sum", HeaderValue::from_str(&sum.to_string()).unwrap());
@@ -449,7 +374,7 @@ numbered_states!(P1, P2, P3, P4, P5, P6, P7, P8, P9, P10, P11, P12, P13, P14, P1
     }
 
     #[test]
-    fn a_handler_and_a_middleware_can_take_23_states() {
+    fn a_handler_and_a_middleware_can_take_12_states() {
         let router = Router::new()
             .at("/sum", get(sum_of_all))
             .wrap(sum_of_all_backwards);
@@ -457,8 +382,8 @@ numbered_states!(P1, P2, P3, P4, P5, P6, P7, P8, P9, P10, P11, P12, P13, P14, P1
 
         monet::block_on(async {
             let resp = client.get("/sum").await;
-            assert_eq!(resp.headers().get("x-sum").unwrap(), "276");
-            assert_eq!(text(resp).await, "276");
+            assert_eq!(resp.headers().get("x-sum").unwrap(), "78");
+            assert_eq!(text(resp).await, "78");
         });
     }
 }

@@ -134,7 +134,7 @@ pub struct StateTask<T>(PhantomData<fn() -> T>);
 #[diagnostic::on_unimplemented(
     message = "`{Self}` can't be used as a background task",
     label = "not a task",
-    note = "a task is a future (`async {{ .. }}`), or an async closure that takes up to 23 states, \
+    note = "a task is a future (`async {{ .. }}`), or an async closure that takes up to 12 states, \
             each as `&T`, in any order: `async |db: &Db, cfg: &Config| {{ .. }}`",
     note = "a state parameter needs its type written out, like `|db: &Db|`"
 )]

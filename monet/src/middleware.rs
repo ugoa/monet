@@ -42,7 +42,7 @@ pub struct WithState<T>(PhantomData<fn() -> T>);
     message = "`{Self}` can't be used as a middleware",
     label = "not a middleware",
     note = "a middleware is an `async fn` whose parameters are the `Request`, the `Next<'_>`, and \
-            then up to 23 states, each as `&T` in any order; or a type that implements \
+            then up to 12 states, each as `&T` in any order; or a type that implements \
             `Middleware`"
 )]
 pub trait IntoMiddleware<M>: 'static {

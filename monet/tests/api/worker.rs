@@ -147,10 +147,10 @@ macro_rules! numbered_states {
     ($($name:ident),+) => { $(struct $name(Cell<u32>);)+ };
 }
 #[rustfmt::skip]
-numbered_states!(S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12, S13, S14, S15, S16, S17, S18, S19, S20, S21, S22, S23);
+numbered_states!(S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12);
 
 #[test]
-fn a_task_can_take_23_states_in_any_order() {
+fn a_task_can_take_12_states_in_any_order() {
     monet::block_on(async {
         let client = client(
             State::new()
@@ -165,34 +165,12 @@ fn a_task_can_take_23_states_in_any_order() {
                 .add(S9(Cell::new(0)))
                 .add(S10(Cell::new(0)))
                 .add(S11(Cell::new(0)))
-                .add(S12(Cell::new(0)))
-                .add(S13(Cell::new(0)))
-                .add(S14(Cell::new(0)))
-                .add(S15(Cell::new(0)))
-                .add(S16(Cell::new(0)))
-                .add(S17(Cell::new(0)))
-                .add(S18(Cell::new(0)))
-                .add(S19(Cell::new(0)))
-                .add(S20(Cell::new(0)))
-                .add(S21(Cell::new(0)))
-                .add(S22(Cell::new(0)))
-                .add(S23(Cell::new(0))),
+                .add(S12(Cell::new(0))),
         );
         let worker = client.state().expect::<Worker>();
 
         worker.spawn(
-            async |s23: &S23,
-                   s22: &S22,
-                   s21: &S21,
-                   s20: &S20,
-                   s19: &S19,
-                   s18: &S18,
-                   s17: &S17,
-                   s16: &S16,
-                   s15: &S15,
-                   s14: &S14,
-                   s13: &S13,
-                   s12: &S12,
+            async |s12: &S12,
                    s11: &S11,
                    s10: &S10,
                    s9: &S9,
@@ -216,17 +194,6 @@ fn a_task_can_take_23_states_in_any_order() {
                 s10.0.set(10);
                 s11.0.set(11);
                 s12.0.set(12);
-                s13.0.set(13);
-                s14.0.set(14);
-                s15.0.set(15);
-                s16.0.set(16);
-                s17.0.set(17);
-                s18.0.set(18);
-                s19.0.set(19);
-                s20.0.set(20);
-                s21.0.set(21);
-                s22.0.set(22);
-                s23.0.set(23);
             },
         );
 
@@ -243,18 +210,7 @@ fn a_task_can_take_23_states_in_any_order() {
             + client.state().expect::<S9>().0.get()
             + client.state().expect::<S10>().0.get()
             + client.state().expect::<S11>().0.get()
-            + client.state().expect::<S12>().0.get()
-            + client.state().expect::<S13>().0.get()
-            + client.state().expect::<S14>().0.get()
-            + client.state().expect::<S15>().0.get()
-            + client.state().expect::<S16>().0.get()
-            + client.state().expect::<S17>().0.get()
-            + client.state().expect::<S18>().0.get()
-            + client.state().expect::<S19>().0.get()
-            + client.state().expect::<S20>().0.get()
-            + client.state().expect::<S21>().0.get()
-            + client.state().expect::<S22>().0.get()
-            + client.state().expect::<S23>().0.get();
-        assert_eq!(sum, 276);
+            + client.state().expect::<S12>().0.get();
+        assert_eq!(sum, 78);
     });
 }

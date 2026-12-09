@@ -297,7 +297,7 @@ impl WebSocketUpgrade {
     /// handler's response; once it is sent, `callback` runs with the WebSocket, on the worker that
     /// served the request. The callback needn't be `Send`.
     ///
-    /// The callback takes the socket, then up to 23 of the worker's states, each as `&T`, in any
+    /// The callback takes the socket, then up to 12 of the worker's states, each as `&T`, in any
     /// order, as a handler does: `async |socket: WebSocket, rooms: &Rooms| { .. }`. Every
     /// parameter needs its type written out, the socket's too.
     ///
@@ -615,7 +615,7 @@ pub struct StateCallback<T>(PhantomData<fn() -> T>);
 #[diagnostic::on_unimplemented(
     message = "`{Self}` can't be used as a WebSocket callback",
     label = "not a WebSocket callback",
-    note = "a WebSocket callback is an async closure that takes the `WebSocket`, then up to 23 \
+    note = "a WebSocket callback is an async closure that takes the `WebSocket`, then up to 12 \
             states, each as `&T`, in any order: `async |socket: WebSocket, db: &Db| {{ .. }}`",
     note = "every parameter needs its type written out, the socket's too"
 )]
