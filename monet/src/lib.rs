@@ -44,6 +44,10 @@ pub use ::compio as rt;
 pub use ::cookie;
 #[cfg(feature = "tls")]
 pub use ::rustls;
+// `tls` turns on tokio-rustls for every runtime, since a dependency can't need two features at
+// once, but only the tokio runtime uses it.
+#[cfg(all(feature = "tls", feature = "compio-rt"))]
+use tokio_rustls as _;
 pub use ::futures_concurrency as fc;
 pub use ::futures_util::stream;
 

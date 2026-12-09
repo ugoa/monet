@@ -17,7 +17,6 @@ use crate::{
 };
 
 pub trait Middleware: Any {
-    #[must_use]
     fn transform<'a>(&'a self, request: Request, next: Next<'a>) -> ResponseFut<'a>;
 
     /// Adds the states that this middleware takes, which a worker checks when it starts.
