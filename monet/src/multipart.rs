@@ -1,5 +1,31 @@
 //! Forms sent as `multipart/form-data`.
 //!
+//! [`Request::into_multipart_form`] reads the whole form into one struct, files included:
+//!
+//! ```
+//! use monet::{
+//!     Request,
+//!     multipart::{MultipartForm, UploadedFile},
+//!     response::Result,
+//! };
+//!
+//! #[derive(serde::Deserialize)]
+//! struct Profile {
+//!     name: String,
+//!     avatar: UploadedFile,
+//!     photos: Vec<UploadedFile>,
+//! }
+//!
+//! async fn save(req: Request) -> Result<String> {
+//!     let MultipartForm(profile) = req.into_multipart_form::<Profile>().await?;
+//!     let size = profile.avatar.bytes.len();
+//!     Ok(format!("{}: {size} bytes, {} photos", profile.name, profile.photos.len()))
+//! }
+//! ```
+//!
+//! [`Request::into_multipart`] reads the fields one at a time instead, so a large file can be read
+//! chunk by chunk:
+//!
 //! ```
 //! use monet::{Request, response::Result};
 //!
@@ -36,12 +62,16 @@ use crate::{
     middleware::body_limit::{BodyLimit, DEFAULT_BODY_LIMIT},
 };
 
+mod form;
+
+pub use self::form::{MultipartForm, UploadedFile};
+
 #[derive(Debug)]
 pub struct Multipart(multer::Multipart<'static>);
 
 #[derive(Debug)]
 pub struct Field<'a> {
-    // `None` only once a method that consumes the field has taken it.
+    // `None` only after it is being taken and consumed
     inner: Option<multer::Field<'static>>,
     _form: PhantomData<&'a mut Multipart>,
 }
@@ -66,8 +96,7 @@ impl Request {
         if self.body.size_hint().lower() > limit {
             return Err(MultipartError::TooLarge { limit });
         }
-        // `multer` asks for a `Send` stream, but a body never leaves the worker that serves its
-        // connection, so the wrapper never sees another thread.
+        // `multer` asks for a `Send` stream, but monet body is non-Send, hence the wrapping.
         let stream = SendWrapper::new(BodyDataStream::new(self.body));
         let constraints = Constraints::new().size_limit(SizeLimit::new().whole_stream(limit));
         Ok(Multipart(multer::Multipart::with_constraints(
@@ -79,7 +108,6 @@ impl Request {
 }
 
 impl Multipart {
-    /// The next field, or `None` after the last one.
     pub async fn next_field(&mut self) -> Result<Option<Field<'_>>, MultipartError> {
         let field = self.0.next_field().await.map_err(MultipartError::from)?;
         Ok(field.map(|inner| Field {

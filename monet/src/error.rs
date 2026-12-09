@@ -174,6 +174,9 @@ pub enum MultipartError {
     TooLarge { limit: u64 },
     #[error("Failed to read the multipart form: {0}")]
     Malformed(#[source] multer::Error),
+    /// The form was read, but doesn't fit the type of `into_multipart_form`.
+    #[error("Failed to deserialize the multipart form into the target type: {0}")]
+    Data(#[source] serde_path_to_error::Error<serde::de::value::Error>),
 }
 
 #[cfg(feature = "multipart")]
@@ -194,6 +197,7 @@ impl MultipartError {
             Self::MissingContentType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
             Self::TooLarge { .. } => StatusCode::PAYLOAD_TOO_LARGE,
             Self::Malformed(_) => StatusCode::BAD_REQUEST,
+            Self::Data(_) => StatusCode::UNPROCESSABLE_ENTITY,
         }
     }
 }

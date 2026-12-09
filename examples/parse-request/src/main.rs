@@ -1,6 +1,8 @@
 use http::StatusCode;
 use monet::{
-    Form, IntoResponse, Json, Next, Path, Query, Request, Response, Router, get, post,
+    Form, IntoResponse, Json, Next, Path, Query, Request, Response, Router, get,
+    multipart::{MultipartForm, UploadedFile},
+    post,
     response::Result,
 };
 use serde::{Deserialize, Serialize};
@@ -61,7 +63,7 @@ async fn form(req: Request) -> Result<String> {
 /// A `multipart/form-data` body, which a browser sends for a form with a file. The fields come one
 /// at a time, and a file is read chunk by chunk, so a large one needn't fit in memory. The whole
 /// body is limited like any other, to 2 MiB unless `BodyLimit` says otherwise.
-async fn multipart_upload(req: Request) -> Result<String> {
+async fn multipart(req: Request) -> Result<String> {
     let mut form = req.into_multipart()?;
     let mut lines = Vec::new();
     while let Some(mut field) = form.next_field().await? {
@@ -78,6 +80,29 @@ async fn multipart_upload(req: Request) -> Result<String> {
         }
     }
     Ok(lines.join("\n"))
+}
+
+#[derive(Deserialize)]
+struct Album {
+    title: String,
+    cover: UploadedFile,
+    photos: Vec<UploadedFile>,
+}
+
+/// The same kind of body, read into one struct. The files are read into memory, within the same
+/// limit.
+async fn multipart_form(req: Request) -> Result<String> {
+    let MultipartForm(Album {
+        title,
+        cover,
+        photos,
+    }) = req.into_multipart_form().await?;
+    let size = cover.bytes.len();
+    let count = photos.len();
+    Ok(format!(
+        "{title}: the cover {} ({size} bytes), {count} photo(s)",
+        cover.file_name
+    ))
 }
 
 #[derive(Deserialize, Serialize)]
@@ -123,7 +148,8 @@ fn main() {
             .at("/headers", get(headers))
             .at("/cookies", get(cookies))
             .at("/form", post(form))
-            .at("/upload", post(multipart_upload))
+            .at("/upload", post(multipart))
+            .at("/album", post(multipart_form))
             .at("/json", post(json))
             .at("/bytes", post(bytes))
             .merge(Router::new().at("/me", get(me)).wrap(authenticate))

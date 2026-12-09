@@ -22,6 +22,9 @@ curl -b 'theme=dark; lang=en' 127.0.0.1:9527/cookies
 curl -d 'name=alice&email=a@b.c' 127.0.0.1:9527/form
 curl -F title=holiday -F photo=@Cargo.toml 127.0.0.1:9527/upload
 curl -i -d 'title=holiday' 127.0.0.1:9527/upload         # 415: not a multipart form
+curl -F title=holiday -F cover=@Cargo.toml -F photos=@README.md -F photos=@Cargo.toml \
+    127.0.0.1:9527/album
+curl -i -F title=holiday 127.0.0.1:9527/album           # 422: missing field `cover`
 curl -H 'content-type: application/json' -d '{"email":"a@b.c","password":"x"}' 127.0.0.1:9527/json
 curl -d 'raw bytes' 127.0.0.1:9527/bytes
 

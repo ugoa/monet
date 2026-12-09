@@ -1,5 +1,11 @@
 use http::{StatusCode, header};
-use monet::{BodyLimit, IntoResponse, Request, body::Body, error::MultipartError};
+use monet::{
+    BodyLimit, IntoResponse, Request,
+    body::Body,
+    error::MultipartError,
+    multipart::{MultipartForm, UploadedFile},
+};
+use serde::{Deserialize, de::DeserializeOwned};
 
 const FORM: &str = "--X\r\n\
     Content-Disposition: form-data; name=\"title\"\r\n\r\n\
@@ -68,4 +74,132 @@ fn a_form_over_the_body_limit_is_rejected() {
     let err = req.into_multipart().unwrap_err();
     assert!(matches!(err, MultipartError::TooLarge { limit: 16 }));
     assert_eq!(err.into_response().status(), StatusCode::PAYLOAD_TOO_LARGE);
+}
+
+fn text(name: &str, value: &str) -> String {
+    format!("--X\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n")
+}
+
+fn file(name: &str, file_name: &str, content_type: &str, data: &str) -> String {
+    format!(
+        "--X\r\nContent-Disposition: form-data; name=\"{name}\"; filename=\"{file_name}\"\r\n\
+         Content-Type: {content_type}\r\n\r\n{data}\r\n"
+    )
+}
+
+fn read_form<T: DeserializeOwned>(parts: &[String]) -> Result<T, MultipartError> {
+    let body = parts.concat() + "--X--\r\n";
+    let req = http::Request::post("/")
+        .header(header::CONTENT_TYPE, "multipart/form-data; boundary=X")
+        .body(Body::from(body))
+        .unwrap();
+    monet::block_on(Request::from(req).into_multipart_form::<T>()).map(|MultipartForm(form)| form)
+}
+
+#[derive(Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum Role {
+    Admin,
+    Member,
+}
+
+#[derive(Debug, Deserialize)]
+struct Profile {
+    name: String,
+    age: u8,
+    role: Role,
+    tags: Vec<String>,
+    nickname: Option<String>,
+    bio: Option<String>,
+    avatar: UploadedFile,
+    photos: Vec<UploadedFile>,
+    cover: Option<UploadedFile>,
+}
+
+#[test]
+fn one_struct_takes_the_text_fields_and_the_files() {
+    let profile: Profile = read_form(&[
+        text("name", "Ann"),
+        text("age", "42"),
+        text("role", "admin"),
+        text("tags", "rust"),
+        text("tags", "web"),
+        text("bio", ""),
+        file("avatar", "me.png", "image/png", "PNG"),
+        file("photos", "a.jpg", "image/jpeg", "A"),
+        file("photos", "b.jpg", "image/jpeg", "BB"),
+        // A file input that the user left empty.
+        file("cover", "", "application/octet-stream", ""),
+    ])
+    .unwrap();
+
+    assert_eq!(profile.name, "Ann");
+    assert_eq!(profile.age, 42);
+    assert_eq!(profile.role, Role::Admin);
+    assert_eq!(profile.tags, ["rust", "web"]);
+    assert_eq!(profile.nickname, None);
+    assert_eq!(profile.bio, None);
+    assert_eq!(profile.avatar.file_name, "me.png");
+    assert_eq!(profile.avatar.content_type.as_deref(), Some("image/png"));
+    assert_eq!(profile.avatar.bytes, "PNG");
+    let photos: Vec<_> = profile
+        .photos
+        .iter()
+        .map(|p| (&*p.file_name, p.bytes.len()))
+        .collect();
+    assert_eq!(photos, [("a.jpg", 1), ("b.jpg", 2)]);
+    assert!(profile.cover.is_none());
+}
+
+#[test]
+fn a_form_that_doesnt_fit_the_struct_is_rejected_naming_the_field() {
+    #[derive(Debug, Deserialize)]
+    #[allow(dead_code)]
+    struct Signup {
+        name: String,
+        age: u8,
+        avatar: UploadedFile,
+    }
+    let avatar = || file("avatar", "me.png", "image/png", "PNG");
+    let cases = [
+        (vec![text("name", "Ann"), avatar()], "missing field `age`"),
+        (
+            vec![text("name", "Ann"), text("age", "old"), avatar()],
+            "age: can't parse \"old\"",
+        ),
+        (
+            vec![
+                text("name", "Ann"),
+                text("age", "1"),
+                text("avatar", "me.png"),
+            ],
+            "avatar: invalid type: string \"me.png\", expected struct UploadedFile",
+        ),
+        (
+            vec![
+                file("name", "n.txt", "text/plain", "Ann"),
+                text("age", "1"),
+                avatar(),
+            ],
+            "name: invalid type: a file, expected a string",
+        ),
+        (
+            vec![
+                text("name", "Ann"),
+                text("name", "Bob"),
+                text("age", "1"),
+                avatar(),
+            ],
+            "name: expected one value, but the form has 2",
+        ),
+    ];
+    for (parts, expected) in cases {
+        let err = read_form::<Signup>(&parts).unwrap_err();
+        assert!(matches!(err, MultipartError::Data(_)), "{err}");
+        assert!(err.to_string().contains(expected), "{err}");
+        assert_eq!(
+            err.into_response().status(),
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+    }
 }
