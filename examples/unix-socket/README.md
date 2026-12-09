@@ -28,4 +28,3 @@ A reverse proxy forwards to the socket instead of a port, for example with nginx
 proxy_pass http://unix:/tmp/monet.sock;
 ```
 
-To choose who may connect, put the socket in a directory that only those users can enter.
