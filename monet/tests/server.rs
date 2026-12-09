@@ -24,7 +24,7 @@ fn router_and_state_are_an_app_in_either_order() {
 #[test]
 #[should_panic(expected = "cannot resolve the address passed to `bind`")]
 fn bind_panics_for_an_address_that_does_not_resolve() {
-    let _ = monet::Server::new(|| Router::new()).bind("127.0.0.1:no-port");
+    let _ = monet::Server::new(Router::new).bind("127.0.0.1:no-port");
 }
 
 #[test]

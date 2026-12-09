@@ -40,6 +40,10 @@ impl State {
         Self::default()
     }
 
+    #[expect(
+        clippy::should_implement_trait,
+        reason = "a builder method, not `std::ops::Add`"
+    )]
     pub fn add<T: 'static>(mut self, value: T) -> Self {
         let name = type_name::<T>();
         let slot = Slot {

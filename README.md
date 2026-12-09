@@ -5,6 +5,7 @@
   </p>
   <p>
 
+[![CI](https://github.com/ugoa/monet/actions/workflows/ci.yml/badge.svg)](https://github.com/ugoa/monet/actions/workflows/ci.yml)
 [![Crates.io](https://img.shields.io/crates/v/monet)](https://crates.io/crates/monet)
 ![MSRV](https://img.shields.io/badge/rustc-1.93+-ab6000.svg)
   </p>

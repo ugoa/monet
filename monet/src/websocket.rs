@@ -63,6 +63,10 @@ use hyper::{
     upgrade::{OnUpgrade, Upgraded},
 };
 use thiserror::Error as ThisError;
+pub use async_tungstenite::tungstenite::{
+    Bytes, Error, Message, Utf8Bytes,
+    protocol::{CloseFrame, frame::coding::CloseCode},
+};
 
 use crate::{
     Request, ShutdownHandle, State,
@@ -71,11 +75,6 @@ use crate::{
     response::{IntoResponse, Response},
     state::StateType,
     worker::Queue,
-};
-
-pub use async_tungstenite::tungstenite::{
-    Bytes, Error, Message, Utf8Bytes,
-    protocol::{CloseFrame, frame::coding::CloseCode},
 };
 
 /// Why [`Request::into_websocket`] failed.
