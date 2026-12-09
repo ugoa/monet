@@ -19,7 +19,7 @@ env:
   RUSTFMT_TOOLCHAIN: "nightly-2026-11-18"
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
-  FEATURES: ws,cookie,multipart,compression,tls
+  FEATURES: view,ws,cookie,multipart,compression,tls
 
 jobs:
   format:
@@ -63,7 +63,7 @@ jobs:
         if: matrix.runtime == 'compio'
         run: |
           cargo clippy -p monet --all-targets --no-default-features \
-            --features compio-rt,view,$FEATURES -- -D warnings
+            --features compio-rt,$FEATURES -- -D warnings
           cargo clippy --workspace --exclude monet --exclude sqlite-minijinja-htmx-template \
             --all-targets --features compio -- -D warnings
           cargo clippy -p sqlite-minijinja-htmx-template --all-targets \
@@ -77,7 +77,7 @@ jobs:
       matrix:
         include:
           - runtime: tokio
-            features: --features ws,cookie,multipart,compression,tls
+            features: --features view,ws,cookie,multipart,compression,tls
           - runtime: compio
             features: --no-default-features --features compio-rt,view,ws,cookie,multipart,compression,tls
     steps:
@@ -98,7 +98,7 @@ jobs:
       matrix:
         include:
           - runtime: tokio
-            features: --features ws,cookie,multipart,compression,tls
+            features: --features view,ws,cookie,multipart,compression,tls
           - runtime: compio
             features: --no-default-features --features compio-rt,view,ws,cookie,multipart,compression,tls
     steps:

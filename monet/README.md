@@ -33,8 +33,6 @@ what you choose to share between workers needs an `Arc`. A handler can run sever
 that borrow the same state, a background task can borrow its worker's state, a server job can
 borrow locals from `main`, and a graceful shutdown waits for all of them before it exits.
 
-[post]: https://emschwartz.me/async-rust-can-be-a-pleasure-to-work-with-without-send-sync-static
-
 ```rust
 use std::cell::Cell;
 
@@ -77,8 +75,19 @@ To run on compio instead of tokio:
 monet = { version = "0.4", default-features = false, features = ["compio-rt"] }
 ```
 
-Optional features: `ws`, `cookie`, `multipart`, `compression`, `http2`, `tls`, and `view` for
-templates, which is on by default.
+## Features
+
+- `tokio-rt`: runs monet on tokio, and is on by default.
+- `compio-rt`: runs monet on compio, which uses io_uring on Linux.
+- `ws`: upgrades a request to a WebSocket with `req.into_websocket()`.
+- `cookie`: reads request cookies with `req.cookie(name)`
+- `multipart`: reads `multipart/form-data` field by field with `into_multipart`, or into a struct
+  with `into_multipart_form`.
+- `compression`: adds the `Compression` middleware, which compresses responses with Brotli,
+  Zstandard, gzip or deflate.
+- `http2`: serves HTTP/2 next to HTTP/1.1, including HTTP/2 without TLS (h2c).
+- `tls`: serves HTTPS with rustls through `bind_tls`, and turns on `http2`.
+- `view`: renders Jinja templates with `View`, `Page` and `render!`, built on minijinja.
 
 ## Examples
 

@@ -1,4 +1,4 @@
-//! HTML pages and other text from Jinja templates, with the `view` feature, which is on by default.
+//! HTML pages and other text from Jinja templates, with the `view` feature.
 //!
 //! A [`View`] loads every template in a directory. Add it to the state in the app factory, and
 //! [`render!`](crate::render) renders a page with it, from any handler, middleware or task. The

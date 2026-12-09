@@ -10,7 +10,7 @@ repository = "https://github.com/ugoa/monet"
 readme = "../README.md"
 
 [features]
-default = ["tokio-rt", "view"]
+default = ["tokio-rt"]
 tokio-rt = ["dep:tokio", "dep:hyper-util"]
 compio-rt = ["dep:compio", "dep:send_wrapper"]
 ws = ["dep:async-tungstenite"]
