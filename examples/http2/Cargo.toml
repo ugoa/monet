@@ -1,5 +1,5 @@
 [package]
-name = "http2-tls"
+name = "http2"
 version = "0.0.0"
 edition = { workspace = true }
 publish = false
