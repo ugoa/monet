@@ -29,6 +29,8 @@ fn tls_config() -> ServerConfig {
 }
 
 fn main() {
+    tracing_subscriber::fmt().init();
+
     Server::new(|| Router::new().at("/", get(page)).at("/slow/{n}", get(slow)))
         .bind_tls("127.0.0.1:9443", tls_config())
         .bind("127.0.0.1:9527")

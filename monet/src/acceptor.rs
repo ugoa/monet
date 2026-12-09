@@ -17,9 +17,12 @@ use mio::{Events, Interest, Poll, Token, Waker, event::Source, net::TcpListener}
 #[cfg(unix)]
 use mio::net::UnixListener;
 use socket2::{Domain, Protocol, SockRef, Socket, Type};
-use tracing::{error, trace};
+use tracing::{error, info};
 
-use crate::shutdown::{Control, ShutdownHandle, SignalGuard, watch_signals};
+use crate::{
+    runtime,
+    shutdown::{Control, ShutdownHandle, SignalGuard, watch_signals},
+};
 
 const BACKLOG: i32 = 1024;
 const WAKE: Token = Token(usize::MAX);
@@ -133,14 +136,19 @@ fn accept_tcp(listener: &TcpListener) -> io::Result<TcpStream> {
     Ok(stream)
 }
 
-impl fmt::Debug for Listener {
+/// The address as a URL, for the log line that the server writes when it starts.
+impl fmt::Display for Listener {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let addr = |listener: &TcpListener| match listener.local_addr() {
+            Ok(addr) => addr.to_string(),
+            Err(_) => "an unknown address".to_owned(),
+        };
         match self {
-            Self::Tcp(listener) => write!(f, "{:?}", listener.local_addr()),
+            Self::Tcp(listener) => write!(f, "http://{}", addr(listener)),
             #[cfg(unix)]
-            Self::Unix(_, path) => write!(f, "{}", path.display()),
+            Self::Unix(_, path) => write!(f, "unix:{}", path.display()),
             #[cfg(feature = "tls")]
-            Self::Tls(listener, _) => write!(f, "{:?} with TLS", listener.local_addr()),
+            Self::Tls(listener, _) => write!(f, "https://{}", addr(listener)),
         }
     }
 }
@@ -197,6 +205,7 @@ impl Acceptor {
         let started = ready_rx.iter().take(n).count();
         if started < n {
             error!(
+                target: "monet::server",
                 "{} of {n} workers failed to start; shutting down",
                 n - started
             );
@@ -204,11 +213,20 @@ impl Acceptor {
             return None;
         }
 
+        for listener in &listeners {
+            info!(target: "monet::server", "listening on {listener}");
+        }
+        let hint = if signals {
+            "; press Ctrl+C to stop"
+        } else {
+            ""
+        };
+        info!(target: "monet::server", "started {n} worker(s) on {}{hint}", runtime::NAME);
         control.ready.fire();
 
         let guard = signals.then(|| watch_signals(control));
         if let Err(e) = self.accept(&mut listeners, control) {
-            error!("cannot accept connections: {e}");
+            error!(target: "monet::server", "cannot accept connections: {e}");
         }
         guard
     }
@@ -221,7 +239,6 @@ impl Acceptor {
         for (key, listener) in listeners.iter_mut().enumerate() {
             poll.registry()
                 .register(listener.source(), Token(key), Interest::READABLE)?;
-            trace!("Accepting connections on {listener:?}");
         }
 
         let mut events = Events::with_capacity(listeners.len() + 1);
@@ -262,7 +279,7 @@ impl Acceptor {
                                     | io::ErrorKind::Interrupted
                             ) => {}
                         Err(e) => {
-                            error!("accept error: {e}");
+                            error!(target: "monet::server", "accept error: {e}");
                             thread::sleep(Duration::from_millis(500));
                             failed.push(key);
                             break;

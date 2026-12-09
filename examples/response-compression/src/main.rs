@@ -38,6 +38,8 @@ async fn image(_req: Request) -> Response {
 }
 
 fn main() {
+    tracing_subscriber::fmt().init();
+
     monet::Server::new(|| {
         Router::new()
             .at("/report", get(report))

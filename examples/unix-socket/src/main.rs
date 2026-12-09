@@ -2,6 +2,8 @@
 fn main() {
     use monet::{Request, Router, get};
 
+    tracing_subscriber::fmt().init();
+
     async fn hello(req: Request) -> String {
         format!(
             "hello over a Unix socket; peer address: {:?}\n",

@@ -122,3 +122,126 @@ fn a_5xx_rejection_is_logged_as_an_error_while_a_4xx_stays_quiet() {
     assert!(logs.contains("ERROR monet::rejection"), "{logs}");
     assert!(!logs.contains("status=400"), "{logs}");
 }
+
+#[test]
+fn each_request_is_logged_without_its_query() {
+    capture_logs();
+    async fn crash(_req: Request) -> &'static str {
+        panic!("the handler broke")
+    }
+    thread::spawn(|| {
+        Server::new(|| {
+            Router::new()
+                .at("/", get(|_req: Request| async { "home" }))
+                .at("/crash", get(crash))
+        })
+        .bind(("127.0.0.1", 39689))
+        .workers(1)
+        .disable_signals()
+        .run()
+    });
+    for path in ["/?token=secret", "/nowhere", "/crash"] {
+        let mut stream = connect(39689);
+        let request = format!("GET {path} HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n");
+        stream.write_all(request.as_bytes()).unwrap();
+        let _ = stream.read_to_end(&mut Vec::new());
+    }
+
+    let logs = wait_for_log("GET /crash 500");
+    for line in ["GET / 200", "GET /nowhere 404", "GET /crash 500"] {
+        assert!(
+            logs.contains(&format!("INFO monet::request: {line} ")),
+            "{logs}"
+        );
+    }
+    assert!(!logs.contains("secret"), "{logs}");
+}
+
+#[test]
+fn the_server_logs_when_it_starts_and_stops() {
+    capture_logs();
+    let server = Server::new(|| Router::new().at("/", get(|_req: Request| async { "home" })))
+        .bind(("127.0.0.1", 39690))
+        .workers(1)
+        .disable_signals();
+    let shutdown = server.shutdown_handle();
+    let running = thread::spawn(|| server.run());
+    let mut stream = connect(39690);
+    stream
+        .write_all(b"GET / HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n")
+        .unwrap();
+    let _ = stream.read_to_end(&mut Vec::new());
+    shutdown.start();
+    running.join().unwrap();
+
+    let logs = wait_for_log("monet::server: stopped\n");
+    let lines = [
+        "monet::server: listening on http://127.0.0.1:39690\n",
+        "monet::server: started 1 worker(s) on ",
+        "monet::server: stopped accepting connections; waiting up to 30s",
+        "monet::server: stopped\n",
+    ];
+    let mut rest = logs.as_str();
+    for line in lines {
+        let at = rest
+            .find(line)
+            .unwrap_or_else(|| panic!("no {line:?} in order:\n{logs}"));
+        rest = &rest[at + line.len()..];
+    }
+    assert!(!logs.contains("press Ctrl+C"), "{logs}");
+}
+
+#[test]
+fn server_jobs_and_tasks_are_logged_with_where_they_were_started() {
+    capture_logs();
+    async fn start_tasks(_req: Request, worker: &monet::Worker) -> &'static str {
+        worker.spawn(async || {});
+        worker.spawn(async || panic!("the task broke"));
+        "started"
+    }
+    let server = Server::new(|| Router::new().at("/", get(start_tasks)))
+        .bind(("127.0.0.1", 39691))
+        .workers(1)
+        .disable_signals()
+        .job(async || {});
+    let shutdown = server.shutdown_handle();
+    let running = thread::spawn(|| server.run());
+    let mut stream = connect(39691);
+    stream
+        .write_all(b"GET / HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n")
+        .unwrap();
+    let _ = stream.read_to_end(&mut Vec::new());
+    wait_for_log("the task broke");
+    shutdown.start();
+    running.join().unwrap();
+
+    let logs = wait_for_log("server job from");
+    let file = "monet/tests/logging.rs:";
+    for line in [
+        format!("INFO monet::server::job: server job from {file}"),
+        format!("INFO monet::worker::task: task 1 from {file}"),
+    ] {
+        assert!(logs.contains(&line), "no {line:?} in:\n{logs}");
+    }
+    let finished = logs.lines().filter(|line| line.contains(" finished in "));
+    assert!(
+        finished
+            .clone()
+            .any(|line| line.contains("monet::server::job:")),
+        "{logs}"
+    );
+    assert!(
+        finished
+            .clone()
+            .any(|line| line.contains("monet::worker::task:")),
+        "{logs}"
+    );
+    let panicked = logs
+        .lines()
+        .find(|line| line.contains("panicked: the task broke"));
+    let panicked = panicked.unwrap_or_else(|| panic!("no panic line in:\n{logs}"));
+    assert!(
+        panicked.contains("ERROR monet::worker::task: task ") && panicked.contains(file),
+        "{logs}"
+    );
+}

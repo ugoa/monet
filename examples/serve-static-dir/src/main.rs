@@ -44,6 +44,8 @@ async fn health(_req: Request) -> &'static str {
 }
 
 fn main() {
+    tracing_subscriber::fmt().init();
+
     monet::Server::new(|| {
         // A single-page app: every path that isn't a file gets `index.html`, and the app's own
         // code reads the path.

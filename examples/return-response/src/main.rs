@@ -166,6 +166,8 @@ async fn builder(_req: Request) -> http::Response<String> {
 }
 
 fn main() {
+    tracing_subscriber::fmt().init();
+
     let view = View::new(concat!(env!("CARGO_MANIFEST_DIR"), "/templates"));
     monet::Server::new(move || {
         let router = Router::new()

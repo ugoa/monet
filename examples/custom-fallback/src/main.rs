@@ -36,6 +36,8 @@ async fn proxy(req: Request) -> String {
 }
 
 fn main() {
+    tracing_subscriber::fmt().init();
+
     monet::Server::new(move || {
         Router::new()
             .at("/item", get(read).any(warn_invalid_method))

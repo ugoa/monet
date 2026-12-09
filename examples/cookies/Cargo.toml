@@ -9,6 +9,7 @@ compio = ["monet/compio-rt"]
 
 [dependencies]
 monet = { workspace = true, features = ["cookie"] }
+tracing-subscriber = "0.3.23"
 http = { workspace = true }
 serde = { workspace = true }
 getrandom = "0.4"

@@ -5,6 +5,7 @@ use std::{
     marker::PhantomData,
     net::{SocketAddr, ToSocketAddrs},
     num::NonZeroUsize,
+    panic::Location,
     pin::Pin,
     sync::{Arc, mpsc},
     thread,
@@ -13,7 +14,7 @@ use std::{
 
 use futures_concurrency::future::Race;
 use futures_util::FutureExt;
-use tracing::{debug, trace};
+use tracing::{debug, info, trace};
 
 use crate::{
     Router, acceptor,
@@ -349,6 +350,7 @@ where
     /// closure without arguments, or one that takes the server's `&ShutdownHandle`. Jobs run on the
     /// thread that calls `run`, so they needn't be `Send` or `'static`, and a graceful stop waits
     /// for them.
+    #[track_caller]
     pub fn job<J, K>(self, job: J) -> Server<F, A, M, (B, Job<J, K>)>
     where
         J: ServerJob<K>,
@@ -362,7 +364,7 @@ where
             shutdown_signal: self.shutdown_signal,
             shutdown_timeout: self.shutdown_timeout,
             connections: self.connections,
-            jobs: (self.jobs, Job(job, PhantomData)),
+            jobs: (self.jobs, Job(job, Location::caller(), PhantomData)),
             _marker: PhantomData,
         }
     }
@@ -383,7 +385,6 @@ where
         let app_factory = async move || factory.build().await;
 
         let listeners: Vec<_> = self.listen.iter().map(Listen::bind).collect();
-        trace!("Listening on {listeners:?}");
         let socket_files: Vec<_> = listeners
             .iter()
             .filter_map(acceptor::Listener::socket_file)
@@ -395,6 +396,10 @@ where
                 let stopped = shutdown.started();
                 let signal = signal();
                 if runtime::block_on((signal.map(|_| true), stopped.map(|_| false)).race()) {
+                    info!(
+                        target: "monet::server",
+                        "the shutdown signal fired; stopping gracefully"
+                    );
                     shutdown.start();
                 }
             });
@@ -417,6 +422,7 @@ where
         for path in socket_files {
             let _ = std::fs::remove_file(path);
         }
+        info!(target: "monet::server", "stopped");
     }
 }
 
@@ -446,13 +452,15 @@ fn spawn_workers<R, F, B>(
     let (ready_tx, ready_rx) = mpsc::channel();
 
     let _signals = thread::scope(|scope| {
-        for (core_id, inbox) in core_ids.into_iter().zip(inboxes) {
+        for (id, (core_id, inbox)) in core_ids.into_iter().zip(inboxes).enumerate() {
             let factory = Arc::clone(factory);
             let ready_tx = ready_tx.clone();
 
-            scope.spawn(move || {
+            let thread = thread::Builder::new().name(format!("monet-worker-{id}"));
+            let spawned = thread.spawn_scoped(scope, move || {
                 trace!(
-                    "Starting Worker thread on core {:?}",
+                    target: "monet::worker",
+                    "worker {id} starts on core {:?}",
                     core_id.map(|core| core.id)
                 );
 
@@ -460,12 +468,14 @@ fn spawn_workers<R, F, B>(
                     && !core_affinity::set_for_current(core_id)
                 {
                     debug!(
+                        target: "monet::worker",
                         "Cannot pin worker thread to core {}, it will run unpinned on any CPU",
                         core_id.id
                     );
                 }
 
                 worker::run(
+                    id,
                     async move { factory().await },
                     inbox,
                     ready_tx,
@@ -473,10 +483,22 @@ fn spawn_workers<R, F, B>(
                     connections,
                 );
             });
+            spawned.expect("cannot start a worker thread");
         }
         drop(ready_tx);
 
-        let accept = move || acceptor.run(listeners, ready_rx, &shutdown.control, shutdown.signals);
+        let accept = move || {
+            let guard = acceptor.run(listeners, ready_rx, &shutdown.control, shutdown.signals);
+            let control = &shutdown.control;
+            if control.draining.has_fired() && !control.forced.has_fired() {
+                info!(
+                    target: "monet::server",
+                    "stopped accepting connections; waiting up to {:?} for open ones and tasks",
+                    shutdown.timeout
+                );
+            }
+            guard
+        };
         if jobs.is_empty() {
             return accept();
         }

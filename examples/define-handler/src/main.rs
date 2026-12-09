@@ -31,6 +31,8 @@ impl Handler for Version {
 }
 
 fn main() {
+    tracing_subscriber::fmt().init();
+
     monet::Server::new(|| {
         let router = Router::new()
             .at("/", get(hello))

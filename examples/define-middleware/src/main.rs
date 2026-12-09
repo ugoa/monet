@@ -142,6 +142,8 @@ async fn panics(_req: Request) -> String {
 }
 
 fn main() {
+    tracing_subscriber::fmt().init();
+
     monet::Server::new(|| {
         let order = Router::new()
             .at("/order", get(handler))

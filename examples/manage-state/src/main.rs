@@ -142,6 +142,8 @@ mod metrics {
 }
 
 fn main() {
+    tracing_subscriber::fmt().init();
+
     let all_visits = Visits::default();
     let kv = Arc::new(RwLock::new(HashMap::new()));
 

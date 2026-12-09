@@ -4,12 +4,15 @@ use std::{
     convert::Infallible,
     future::Future,
     marker::PhantomData,
-    panic::AssertUnwindSafe,
+    panic::{AssertUnwindSafe, Location},
     pin::{Pin, pin},
     rc::Rc,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     task::{Context, Poll, Waker},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use futures::{
@@ -29,6 +32,9 @@ use crate::{
     stream::StreamExt,
 };
 
+/// Numbers the background tasks of all workers, so that the log lines of one task can be matched.
+static NEXT_TASK_ID: AtomicU64 = AtomicU64::new(1);
+
 pub(crate) type TaskFut<'a> = Pin<Box<dyn Future<Output = ()> + 'a>>;
 
 type Task = Box<dyn for<'a> FnOnce(&'a State) -> TaskFut<'a>>;
@@ -37,7 +43,7 @@ pub struct Worker(pub(crate) Rc<Queue>);
 
 #[derive(Default)]
 pub(crate) struct Queue {
-    tasks: RefCell<Vec<Task>>,
+    tasks: RefCell<Vec<(Task, &'static Location<'static>)>>,
     waker: RefCell<Option<Waker>>,
     state: RefCell<Vec<(TypeId, &'static str)>>,
 }
@@ -48,11 +54,12 @@ impl Worker {
         (Self(Rc::clone(&queue)), queue)
     }
 
+    #[track_caller]
     pub fn spawn<M>(&self, task: impl IntoTask<M>) {
         let PendingTask { run, needs } = task.into_task();
         self.0.check_state("spawn", &needs);
 
-        self.0.tasks.borrow_mut().push(run);
+        self.0.tasks.borrow_mut().push((run, Location::caller()));
         let waker = self.0.waker.borrow().clone();
         if let Some(waker) = waker {
             waker.wake();
@@ -98,11 +105,23 @@ impl Queue {
         *self.waker.borrow_mut() = Some(cx.waker().clone());
 
         let queued = std::mem::take(&mut *self.tasks.borrow_mut());
-        for make in queued {
+        for (make, location) in queued {
             let task = make(state);
+            let id = NEXT_TASK_ID.fetch_add(1, Ordering::Relaxed);
+            info!(target: "monet::worker::task", "task {id} from {location} started");
+            let start = Instant::now();
             tasks.insert(Box::pin(async move {
-                if AssertUnwindSafe(task).catch_unwind().await.is_err() {
-                    tracing::error!("a background task panicked");
+                match AssertUnwindSafe(task).catch_unwind().await {
+                    Ok(()) => info!(
+                        target: "monet::worker::task",
+                        "task {id} from {location} finished in {:.1?}",
+                        start.elapsed()
+                    ),
+                    Err(panic) => error!(
+                        target: "monet::worker::task",
+                        "task {id} from {location} panicked: {}",
+                        panic_message(&*panic)
+                    ),
                 }
             }));
         }
@@ -197,6 +216,7 @@ macro_rules! impl_task {
 all_states!(impl_task);
 
 pub fn run<R>(
+    id: usize,
     init: impl Future<Output = R>,
     mut inbox: acceptor::Inbox,
     ready_tx: std::sync::mpsc::Sender<()>,
@@ -230,6 +250,7 @@ pub fn run<R>(
         let mut deadline: Option<Pin<Box<dyn Future<Output = ()>>>> = None;
         let mut forced = pin!(shutdown.control.forced.wait());
 
+        debug!(target: "monet::worker", "worker {id} is ready");
         let _ = ready_tx.send(());
         drop(ready_tx);
 
@@ -282,8 +303,9 @@ pub fn run<R>(
                     connections.insert(AssertUnwindSafe(conn).catch_unwind());
                 }
                 Event::AcceptorStopped => {
-                    info!(
-                        "Draining {} connection(s) and {} task(s)",
+                    debug!(
+                        target: "monet::worker",
+                        "worker {id} is draining {} connection(s) and {} task(s)",
                         connections.len(),
                         tasks.len()
                     );
@@ -317,6 +339,7 @@ pub fn run<R>(
     };
 
     runtime::block_on(app);
+    debug!(target: "monet::worker", "worker {id} stopped");
 }
 
 async fn next_event(
@@ -375,7 +398,7 @@ async fn serve(
         #[cfg(feature = "ws")]
         let upgraded = &upgraded;
         async move {
-            let (method, uri) = (req.method().clone(), req.uri().clone());
+            let (method, uri, start) = (req.method().clone(), req.uri().clone(), Instant::now());
             #[cfg(feature = "ws")]
             let (mut req, slot) = crate::websocket::SocketSlot::attach(req, state);
             #[cfg(not(feature = "ws"))]
@@ -386,6 +409,14 @@ async fn serve(
                 .catch_unwind()
                 .await
                 .unwrap_or_else(|panic| handler_panicked(&method, &uri, panic));
+            // The query is left out, as it often holds tokens or other private data.
+            info!(
+                target: "monet::request",
+                "{method} {} {} {:.1?}",
+                uri.path(),
+                response.status().as_u16(),
+                start.elapsed()
+            );
             // An HTTP/2 socket is a stream of the connection, and runs beside its other requests.
             #[cfg(feature = "ws")]
             if let Some(task) = slot.and_then(|slot| slot.take()) {
@@ -517,7 +548,7 @@ fn report_closed(closed: std::thread::Result<hyper::Result<()>>) {
     }
 }
 
-fn panic_message(panic: &(dyn std::any::Any + Send)) -> &str {
+pub(crate) fn panic_message(panic: &(dyn std::any::Any + Send)) -> &str {
     panic
         .downcast_ref::<&str>()
         .copied()

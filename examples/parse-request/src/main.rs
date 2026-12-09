@@ -140,6 +140,8 @@ async fn me(req: Request) -> String {
 }
 
 fn main() {
+    tracing_subscriber::fmt().init();
+
     monet::Server::new(|| {
         Router::new()
             .at("/path/{id}/{name}", get(path))

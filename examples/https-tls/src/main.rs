@@ -30,6 +30,8 @@ fn certificate() -> (Vec<CertificateDer<'static>>, PrivateKeyDer<'static>) {
 }
 
 fn main() {
+    tracing_subscriber::fmt().init();
+
     let (chain, key) = certificate();
     // With no `alpn_protocols` set, monet offers HTTP/2 and HTTP/1.1.
     let config = ServerConfig::builder_with_provider(Arc::new(ring::default_provider()))

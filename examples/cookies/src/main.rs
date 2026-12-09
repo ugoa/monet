@@ -126,6 +126,8 @@ async fn set_theme(req: Request) -> Result<impl IntoResponse> {
 }
 
 fn main() {
+    tracing_subscriber::fmt().init();
+
     let sessions = Sessions::default();
     let view = View::new(concat!(env!("CARGO_MANIFEST_DIR"), "/templates"));
 

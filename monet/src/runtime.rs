@@ -15,10 +15,16 @@ use self::compio as imp;
 
 #[cfg(all(feature = "tokio-rt", not(feature = "compio-rt")))]
 mod tokio;
+pub(crate) use imp::{Connection, connection, fs, sleep, timer};
+
 #[cfg(all(feature = "tokio-rt", not(feature = "compio-rt")))]
 use self::tokio as imp;
 
-pub(crate) use imp::{Connection, connection, fs, sleep, timer};
+pub(crate) const NAME: &str = if cfg!(feature = "compio-rt") {
+    "compio"
+} else {
+    "tokio"
+};
 
 /// The HTTP version that a connection speaks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

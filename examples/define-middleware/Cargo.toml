@@ -6,6 +6,7 @@ publish = false
 
 [dependencies]
 monet = { workspace = true }
+tracing-subscriber = "0.3.23"
 http = { workspace = true }
 
 [lints]

@@ -90,6 +90,8 @@ async fn heartbeat(shutdown: &ShutdownHandle) {
 }
 
 fn main() {
+    tracing_subscriber::fmt().init();
+
     let started = Instant::now();
 
     let (schema, version) = monet::block_on((migrate(), load_version()).join());

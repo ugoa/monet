@@ -10,6 +10,7 @@ compio = ["monet/compio-rt"]
 [dependencies]
 # `tls` turns on `http2` too. For HTTP/2 without TLS only, `http2` is enough.
 monet = { workspace = true, features = ["tls"] }
+tracing-subscriber = "0.3.23"
 rcgen = "0.14.11"
 rustls = { version = "0.23.27", default-features = false, features = ["ring"] }
 

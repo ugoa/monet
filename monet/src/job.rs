@@ -1,24 +1,32 @@
 use std::{
-    future::Future, marker::PhantomData, panic::AssertUnwindSafe, pin::Pin, sync::Arc,
-    time::Duration,
+    future::Future,
+    marker::PhantomData,
+    panic::{AssertUnwindSafe, Location},
+    pin::Pin,
+    sync::Arc,
+    time::{Duration, Instant},
 };
 
 use futures_concurrency::{future::FutureGroup, prelude::*};
 use futures_util::{FutureExt, StreamExt};
-use tracing::{error, warn};
+use tracing::{error, info, warn};
 
 use crate::{
     runtime,
     shutdown::{Control, ShutdownHandle},
+    worker::panic_message,
 };
 
 type JobFut<'h> = Pin<Box<dyn Future<Output = ()> + 'h>>;
+
+/// A started job, and where the application passed it to `Server::job`.
+type Started<'h> = (JobFut<'h>, &'static Location<'static>);
 
 #[doc(hidden)]
 pub trait ServerJobs {
     fn is_empty(&self) -> bool;
 
-    fn start<'h>(self, shutdown: &'h ShutdownHandle, jobs: &mut Vec<JobFut<'h>>)
+    fn start<'h>(self, shutdown: &'h ShutdownHandle, jobs: &mut Vec<Started<'h>>)
     where
         Self: 'h;
 }
@@ -28,7 +36,7 @@ impl ServerJobs for () {
         true
     }
 
-    fn start<'h>(self, _shutdown: &'h ShutdownHandle, _jobs: &mut Vec<JobFut<'h>>)
+    fn start<'h>(self, _shutdown: &'h ShutdownHandle, _jobs: &mut Vec<Started<'h>>)
     where
         Self: 'h,
     {
@@ -44,18 +52,22 @@ where
         false
     }
 
-    fn start<'h>(self, shutdown: &'h ShutdownHandle, jobs: &mut Vec<JobFut<'h>>)
+    fn start<'h>(self, shutdown: &'h ShutdownHandle, jobs: &mut Vec<Started<'h>>)
     where
         Self: 'h,
     {
-        let (before, Job(job, _)) = self;
+        let (before, Job(job, location, _)) = self;
         before.start(shutdown, jobs);
-        jobs.push(job.start(shutdown));
+        jobs.push((job.start(shutdown), location));
     }
 }
 
 #[doc(hidden)]
-pub struct Job<J, K>(pub(crate) J, pub(crate) PhantomData<fn() -> K>);
+pub struct Job<J, K>(
+    pub(crate) J,
+    pub(crate) &'static Location<'static>,
+    pub(crate) PhantomData<fn() -> K>,
+);
 
 #[doc(hidden)]
 pub struct FutureForm;
@@ -132,16 +144,27 @@ pub(crate) fn run(jobs: impl ServerJobs, control: &Arc<Control>, timeout: Durati
         let mut started = Vec::new();
         jobs.start(&shutdown, &mut started);
         let mut group = FutureGroup::new();
-        for job in started {
-            group.insert(AssertUnwindSafe(job).catch_unwind());
+        for (job, location) in started {
+            info!(target: "monet::server::job", "server job from {location} started");
+            let start = Instant::now();
+            group.insert(async move {
+                match AssertUnwindSafe(job).catch_unwind().await {
+                    Ok(()) => info!(
+                        target: "monet::server::job",
+                        "server job from {location} finished in {:.1?}",
+                        start.elapsed()
+                    ),
+                    Err(panic) => error!(
+                        target: "monet::server::job",
+                        "server job from {location} panicked: {}",
+                        panic_message(&*panic)
+                    ),
+                }
+            });
         }
 
         let done = async {
-            while let Some(result) = group.next().await {
-                if result.is_err() {
-                    error!("a server job panicked");
-                }
-            }
+            while group.next().await.is_some() {}
             End::Done
         };
         let deadline = async {
@@ -155,10 +178,13 @@ pub(crate) fn run(jobs: impl ServerJobs, control: &Arc<Control>, timeout: Durati
         let left = group.len();
         match end {
             End::Done => {}
-            End::Timeout => {
-                warn!("The shutdown timeout has passed: dropping {left} server job(s)")
+            End::Timeout => warn!(
+                target: "monet::server::job",
+                "The shutdown timeout has passed: dropping {left} server job(s)"
+            ),
+            End::Forced => {
+                warn!(target: "monet::server::job", "Stopping now: dropping {left} server job(s)")
             }
-            End::Forced => warn!("Stopping now: dropping {left} server job(s)"),
         }
     });
 }

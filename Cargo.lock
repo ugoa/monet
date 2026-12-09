@@ -599,6 +599,7 @@ dependencies = [
  "http",
  "monet",
  "serde",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -722,6 +723,7 @@ dependencies = [
  "http",
  "monet",
  "serde",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -812,6 +814,7 @@ name = "define-handler"
 version = "0.0.0"
 dependencies = [
  "monet",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -820,6 +823,7 @@ version = "0.0.0"
 dependencies = [
  "http",
  "monet",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -829,6 +833,7 @@ dependencies = [
  "http",
  "monet",
  "serde",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -1447,6 +1452,7 @@ dependencies = [
  "monet",
  "rcgen",
  "rustls",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -1467,6 +1473,7 @@ version = "0.0.0"
 dependencies = [
  "monet",
  "rustls",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -1765,6 +1772,7 @@ dependencies = [
  "http",
  "monet",
  "serde",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -1919,6 +1927,7 @@ name = "multiple-listeners"
 version = "0.0.0"
 dependencies = [
  "monet",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -2077,6 +2086,7 @@ dependencies = [
  "http",
  "monet",
  "serde",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -2351,6 +2361,7 @@ dependencies = [
  "http",
  "monet",
  "serde",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -2362,6 +2373,7 @@ dependencies = [
  "monet",
  "serde",
  "serde_json",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -2696,6 +2708,7 @@ dependencies = [
  "http",
  "monet",
  "serde",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -2812,6 +2825,7 @@ name = "spawn-job"
 version = "0.0.0"
 dependencies = [
  "monet",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -3358,6 +3372,7 @@ name = "unix-socket"
 version = "0.0.0"
 dependencies = [
  "monet",
+ "tracing-subscriber",
 ]
 
 [[package]]

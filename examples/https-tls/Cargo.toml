@@ -9,6 +9,7 @@ compio = ["monet/compio-rt"]
 
 [dependencies]
 monet = { workspace = true, features = ["tls"] }
+tracing-subscriber = "0.3.23"
 # The crypto provider of monet's `rustls`. An app picks one, `ring` or `aws_lc_rs`.
 rustls = { version = "0.23.27", default-features = false, features = ["ring"] }
 
