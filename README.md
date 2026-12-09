@@ -1,6 +1,7 @@
 # Monet
 
 [![Crates.io](https://img.shields.io/crates/v/monet)](https://crates.io/crates/monet)
+![MSRV](https://img.shields.io/badge/rustc-1.93+-ab6000.svg)
 
 monet is a Rust based, thread-per-core web framework with structured concurrency, built on [hyper](https://hyper.rs).
 It support both [tokio](https://tokio.rs) and [compio](https://github.com/compio-rs/compio) runtime, and use
