@@ -11,6 +11,12 @@ permissions:
   contents: read
 
 env:
+  # Pinned, so a new release can't fail a pull request with new lints. Bump them on purpose.
+  RUST_TOOLCHAIN: "1.100.1"
+  # The oldest Rust that monet builds on: `rust-version` in Cargo.toml and the README badge.
+  MSRV: "1.95"
+  # rustfmt.toml uses unstable options, which only nightly rustfmt reads.
+  RUSTFMT_TOOLCHAIN: "nightly-2026-11-18"
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
   FEATURES: ws,cookie,multipart,compression,tls
@@ -21,9 +27,9 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      # rustfmt.toml uses unstable options, which only nightly rustfmt reads.
-      - uses: dtolnay/rust-toolchain@nightly
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: ${{ env.RUSTFMT_TOOLCHAIN }}
           components: rustfmt
       - run: cargo fmt --all --check
 
@@ -36,8 +42,9 @@ jobs:
         runtime: [tokio, compio]
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
           components: clippy
       - uses: Swatinem/rust-cache@v2
         with:
@@ -75,8 +82,31 @@ jobs:
             features: --no-default-features --features compio-rt,view,ws,cookie,multipart,compression,tls
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.runtime }}
       - run: cargo test -p monet ${{ matrix.features }}
+
+  msrv:
+    name: MSRV (${{ matrix.runtime }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runtime: tokio
+            features: --features ws,cookie,multipart,compression,tls
+          - runtime: compio
+            features: --no-default-features --features compio-rt,view,ws,cookie,multipart,compression,tls
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.MSRV }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: msrv-${{ matrix.runtime }}
+      - run: cargo check -p monet ${{ matrix.features }}
