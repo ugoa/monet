@@ -1,4 +1,4 @@
-//! Forms sent as `multipart/form-data`, which browsers use for forms that upload files.
+//! Forms sent as `multipart/form-data`.
 //!
 //! ```
 //! use monet::{Request, response::Result};
@@ -36,14 +36,9 @@ use crate::{
     middleware::body_limit::{BodyLimit, DEFAULT_BODY_LIMIT},
 };
 
-/// The fields of a `multipart/form-data` body, read one at a time, in the order the client sent
-/// them. The whole body is limited by [`BodyLimit`], 2 MiB by default, like any other body.
 #[derive(Debug)]
 pub struct Multipart(multer::Multipart<'static>);
 
-/// One field of a [`Multipart`] form: a value, or a file with its name and type. Read it with
-/// [`bytes`](Self::bytes) or [`text`](Self::text), or chunk by chunk with
-/// [`chunk`](Self::chunk), before asking for the next field.
 #[derive(Debug)]
 pub struct Field<'a> {
     // `None` only once a method that consumes the field has taken it.
@@ -103,18 +98,14 @@ impl Field<'_> {
         self.inner.take().expect(NEVER_FAIL)
     }
 
-    /// The field's name in the form.
     pub fn name(&self) -> Option<&str> {
         self.inner().name()
     }
 
-    /// The name of the uploaded file, as the client gave it. It can be anything, so don't use it
-    /// as a path without checking it.
     pub fn file_name(&self) -> Option<&str> {
         self.inner().file_name()
     }
 
-    /// The field's `Content-Type`, such as `image/png` for an uploaded image.
     pub fn content_type(&self) -> Option<&str> {
         self.inner().content_type().map(AsRef::as_ref)
     }
@@ -123,18 +114,15 @@ impl Field<'_> {
         self.inner().headers()
     }
 
-    /// Reads the whole field.
     pub async fn bytes(self) -> Result<Bytes, MultipartError> {
         Ok(self.take().bytes().await?)
     }
 
-    /// Reads the whole field as UTF-8 text.
     pub async fn text(self) -> Result<String, MultipartError> {
         Ok(self.take().text().await?)
     }
 
-    /// The next chunk of the field, or `None` at its end. It lets a large upload be written out
-    /// as it arrives.
+    /// The next chunk of the field, or `None` at its end.
     pub async fn chunk(&mut self) -> Result<Option<Bytes>, MultipartError> {
         Ok(self.inner.as_mut().expect(NEVER_FAIL).chunk().await?)
     }
