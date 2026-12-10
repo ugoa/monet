@@ -15,7 +15,7 @@ use http::Version;
 use http_body_util::{BodyExt, Full};
 use hyper::body::Bytes;
 use hyper_util::rt::{TokioExecutor, TokioIo};
-use monet::{Request, Router, Server, ShutdownHandle, get, post};
+use monet::{Request, Router, Server, ShutdownHandle, router::{get, post}};
 use rustls::{
     ClientConfig, RootCertStore, ServerConfig,
     crypto::ring,

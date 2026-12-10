@@ -1,3 +1,5 @@
+#![doc = include_str!("docs/router.md")]
+
 use core::panic;
 use std::{
     any::Any,
@@ -22,6 +24,7 @@ use crate::{
 
 type RouteId = usize;
 
+/// Maps request paths to handlers. The [module docs](crate::router) give an overview.
 #[derive(Debug, Default)]
 pub struct Router {
     matcher: matchit::Router<RouteId>,
@@ -69,11 +72,12 @@ impl Router {
                     }
                 }
             },
-            Endpoint::NestFallback(chain) => &chain,
+            Endpoint::NestFallback(chain) => chain,
         };
         Box::pin(Next::new(chain, state).run(req))
     }
 
+    /// Adds a route at `path`, as [Adding routes](crate::router#adding-routes) explains.
     pub fn at(self, path: &str, route: Route) -> Self {
         self.insert(path, Endpoint::Route(route))
     }
@@ -115,6 +119,8 @@ impl Router {
         self
     }
 
+    /// Combines the routes of `other` with this router, as
+    /// [Merging routers](crate::router#merging-routers) explains.
     pub fn merge(mut self, other: Self) -> Self {
         match (self.has_custom_fallback(), other.has_custom_fallback()) {
             (false, false) => self.fallback = Chain::default(),
@@ -134,6 +140,7 @@ impl Router {
         self
     }
 
+    /// Mounts `other` under `prefix`, as [Nesting routers](crate::router#nesting-routers) explains.
     pub fn nest(mut self, prefix: &str, other: Self) -> Self {
         assert!(prefix.starts_with('/'));
         assert!(prefix.len() > 1);
@@ -174,6 +181,8 @@ impl Router {
         self
     }
 
+    /// Serves the files of a directory under `prefix`, as
+    /// [Serving files](crate::router#serving-files) explains.
     pub fn serve_dir(mut self, prefix: &str, serve_dir: ServeDir) -> Self {
         assert!(prefix.starts_with('/'));
 
@@ -196,9 +205,8 @@ impl Router {
         self
     }
 
-    /// Runs `mw` around each route that this router has now, and around its 404. A route added
-    /// later runs without it, and a `merge` drops it from the 404: see
-    /// [Middleware and unknown paths](Router#middleware-and-unknown-paths).
+    /// Runs middleware around the routes added so far, as [Middleware](crate::router#middleware)
+    /// explains.
     pub fn wrap<M>(mut self, mw: impl IntoMiddleware<M>) -> Self {
         let mw: Rc<dyn Middleware> = Rc::new(mw.into_middleware());
 
@@ -217,7 +225,8 @@ impl Router {
         self
     }
 
-    /// Answers each path that matches no route, in place of the 404.
+    /// Sets the handler for paths that match no route, as [Fallback](crate::router#fallback)
+    /// explains.
     pub fn fallback<M>(mut self, handler: impl IntoHandler<M>) -> Self {
         assert!(
             !self.has_custom_fallback(),

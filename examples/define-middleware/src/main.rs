@@ -1,5 +1,5 @@
 use http::{HeaderValue, StatusCode};
-use monet::{IntoResponse, Next, Request, Response, Router, State, get};
+use monet::{IntoResponse, Next, Request, Response, Router, State, router::get};
 
 async fn handler(_req: Request) -> &'static str {
     println!("handler");

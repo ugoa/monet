@@ -1881,7 +1881,7 @@ async fn if_modified_since_304_includes_etag() {
 
 mod mounted {
     use http::{HeaderMap, StatusCode, header};
-    use monet::{Response, Router, ServeDir, ServeFile, State, get, test_util::TestClient};
+    use monet::{Response, Router, ServeDir, ServeFile, State, router::get, test_util::TestClient};
 
     use super::{TEST_FILES_DIR, async_test, body_into_text};
 

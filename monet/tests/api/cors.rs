@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use http::{Method, StatusCode, header};
-use monet::{Cors, Request, Response, Router, get, test_util::TestClient};
+use monet::{Cors, Request, Response, Router, router::get, test_util::TestClient};
 
 async fn hello(_req: Request) -> &'static str {
     "hello"

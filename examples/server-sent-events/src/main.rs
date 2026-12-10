@@ -3,7 +3,9 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use monet::{Body, Html, Request, Response, Router, Sse, get, rt::time::sleep, sse::Event, stream};
+use monet::{
+    Body, Html, Request, Response, Router, Sse, router::get, rt::time::sleep, sse::Event, stream,
+};
 
 const PAGE: &str = r#"<!doctype html>
 <title>Server-sent events</title>

@@ -1,27 +1,4 @@
-//! HTML pages and other text from Jinja templates, with the `view` feature.
-//!
-//! A [`View`] loads every template in a directory. Add it to the state in the app factory, take it
-//! as a `&View` parameter, like any other state, and [`View::render`] renders a page with it. The
-//! templates use the Jinja syntax that [minijinja](https://docs.rs/minijinja) implements, with
-//! `{% extends %}`, `{% include %}`, blocks, macros, loops and filters:
-//!
-//! ```no_run
-//! use monet::{Page, Request, Router, Server, State, View, context, get};
-//!
-//! async fn hello(req: Request, view: &View) -> Page {
-//!     let name = req.uri().query().unwrap_or("world");
-//!     view.render("hello.html", context! { name })
-//! }
-//!
-//! // Loaded once, before the server starts, and shared by every worker.
-//! let view = View::new("templates");
-//! Server::new(move || {
-//!     let router = Router::new().at("/", get(hello));
-//!     (router, State::new().add(view.clone()))
-//! })
-//! .bind("127.0.0.1:8080")
-//! .run();
-//! ```
+#![doc = include_str!("docs/view.md")]
 
 use std::{collections::BTreeMap, fs, path::Path, sync::Arc};
 
@@ -64,28 +41,7 @@ impl IntoResponse for Rendered {
     }
 }
 
-/// The templates of an app, loaded from a directory and ready to render.
-///
-/// Add it to the state in the app factory, and render with [`render`](Self::render). Cloning it is
-/// cheap, and the clones share the templates, so it can be built once and added to every worker's
-/// state.
-///
-/// A template is named by its path in the directory, with `/` between folders, such as
-/// `index.html` or `partials/nav.html`; those are the names that `render`, `{% extends %}` and
-/// `{% include %}` take.
-///
-/// The name also decides the content type, and whether values are escaped. The last extension with
-/// a known type counts, so `home.html.j2` is the same as `home.html`, and a name without one is
-/// HTML:
-///
-/// | Name | Content type | Values |
-/// |---|---|---|
-/// | `login.html`, `login.j2`, `login` | `text/html` | escaped |
-/// | `sitemap.xml`, `feed.rss`, `logo.svg` | the XML type of the extension | escaped |
-/// | `robots.txt`, `users.csv` | the type of the extension | as they are |
-///
-/// Escaping makes text from users safe to show; the `safe` filter marks a value that is already
-/// HTML. An included template is escaped by its own name, not by that of the page.
+#[doc = include_str!("docs/view/view.md")]
 #[derive(Clone, Debug)]
 pub struct View(Arc<Environment<'static>>);
 
@@ -219,34 +175,7 @@ impl ContextBuilder {
     }
 }
 
-/// Collects the variables of a template, for [`View::render`]:
-///
-/// - a name alone, such as `todos`, passes the variable of that name;
-/// - `name: value` passes any value under that name;
-/// - `..value` passes the fields of a struct, or the entries of a map, as variables. A named
-///   variable wins over a field of the same name, as in Rust's struct update syntax.
-///
-/// Each value can be anything that implements `Serialize`. The macro borrows the values, so they
-/// can still be used after it:
-///
-/// ```no_run
-/// use monet::{Page, Request, View, context};
-///
-/// #[derive(serde::Serialize)]
-/// struct Profile {
-///     name: String,
-///     posts: u32,
-/// }
-///
-/// async fn profile(_req: Request, view: &View) -> Page {
-///     let profile = Profile { name: "ann".into(), posts: 3 };
-///     let tags = vec!["rust", "web"];
-///     // The template sees `{{ name }}`, `{{ posts }}`, `{{ tags }}` and `{{ title }}`.
-///     let page = view.render("profile.html", context! { tags, title: "Profile", ..profile });
-///     println!("rendered {} with {} tags", profile.name, tags.len());
-///     page
-/// }
-/// ```
+#[doc = include_str!("docs/view/context.md")]
 #[macro_export]
 macro_rules! context {
     ($($vars:tt)*) => {

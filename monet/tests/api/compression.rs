@@ -3,7 +3,7 @@ use std::io::Read;
 use http::{StatusCode, header};
 use http_body_util::BodyExt;
 use monet::{
-    Body, Compression, Request, Response, Router, get, response::IntoResponse, stream,
+    Body, Compression, Request, Response, Router, response::IntoResponse, router::get, stream,
     test_util::TestClient,
 };
 

@@ -1,6 +1,6 @@
 //! The benchmark endpoints on monet, on tokio or, with the `compio` feature, on compio.
 
-use monet::{Json, Path, Request, Router, Server, get, post, response::Result};
+use monet::{Json, Path, Request, Router, Server, response::Result, router::{get, post}};
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize)]
@@ -28,7 +28,7 @@ async fn user(req: Request) -> Result<String> {
     Ok(format!("user {id}"))
 }
 
-async fn echo(req: Request) -> Result<monet::body::Body> {
+async fn echo(req: Request) -> Result<monet::Body> {
     Ok(req.into_bytes().await?.into())
 }
 

@@ -1,3 +1,5 @@
+#![doc = include_str!("docs/lib.md")]
+
 #[macro_use]
 mod macros;
 
@@ -40,6 +42,7 @@ pub mod multipart;
 #[cfg(feature = "ws")]
 pub mod websocket;
 
+#[doc(inline)]
 pub use crate::{
     body::Body,
     error::{
@@ -50,7 +53,7 @@ pub use crate::{
     middleware::{IntoMiddleware, Middleware, body_limit::BodyLimit, cors::Cors, timeout::Timeout},
     request::{Extensions, Parts, Request},
     response::{ErrorResponse, IntoResponse, Response, ResponseFut},
-    router::{Next, Router, get, post},
+    router::{Next, Router},
     runtime::block_on,
     serve_dir::{ServeDir, ServeFile},
     server::{AppFactory, Bound, IntoApp, IsBound, ListenAddr, Server, Unbound},
@@ -65,12 +68,15 @@ pub use crate::{
 pub use ::cookie;
 
 #[cfg(feature = "compression")]
+#[doc(inline)]
 pub use crate::middleware::compression::Compression;
 
 #[cfg(unix)]
+#[doc(inline)]
 pub use crate::runtime::signal;
 
 #[cfg(feature = "view")]
+#[doc(inline)]
 pub use crate::{
     error::RenderError,
     view::{Context, Page, Rendered, View},

@@ -203,21 +203,7 @@ where
     F: AppFactory<M>,
     B: ServerJobs,
 {
-    /// Listens on a TCP address. If `addr` resolves to several addresses, as `"localhost:9527"`
-    /// does to `127.0.0.1` and `::1`, the server listens on the first one that it can bind.
-    ///
-    /// Each call adds an address, and the server serves all of them, together with the sockets of
-    /// [`bind_unix`](Self::bind_unix). Bind `127.0.0.1` and `::1` separately, for example, to accept clients on both IPv4 and IPv6. The server fails to start if any of them can't be
-    /// bound.
-    ///
-    /// With the `http2` feature, a client that opens the connection with HTTP/2's preface gets
-    /// HTTP/2 without TLS (h2c), and any other gets HTTP/1.1. Clients that know that the server
-    /// speaks HTTP/2 do that, such as gRPC clients and proxies that are set up for it; browsers
-    /// use HTTP/2 only over TLS, through `bind_tls`.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `addr` can't be resolved.
+    #[doc = include_str!("docs/server/bind.md")]
     pub fn bind<A2>(mut self, addr: A2) -> Server<F, Bound, M, B>
     where
         A2: ListenAddr,
@@ -227,29 +213,7 @@ where
         self.into_bound()
     }
 
-    /// Listens on a TCP address for HTTPS: each connection starts with a TLS handshake, with the
-    /// certificate and the settings of `config`. The address resolves as for [`bind`](Self::bind),
-    /// and each call adds a listener in the same way, so a server can serve HTTPS on one port and
-    /// plain HTTP on another.
-    ///
-    /// The client and the server pick the HTTP version during the handshake, from the protocols
-    /// in `config.alpn_protocols`: a client that offers HTTP/2, as browsers do, gets HTTP/2, and
-    /// any other gets HTTP/1.1. If the list is empty, the server offers HTTP/2 and HTTP/1.1, in
-    /// that order. Set it to `[b"http/1.1".to_vec()]` to serve only HTTP/1.1. WebSockets need
-    /// HTTP/1.1, and browsers open a separate HTTP/1.1 connection for them.
-    ///
-    /// A handshake must finish within the [`header_read_timeout`](Self::header_read_timeout).
-    /// One that fails or takes longer closes its connection, and the server logs it at the debug
-    /// level, since clients that reject a certificate cause it too.
-    ///
-    /// `config` comes from the [`rustls`] that monet re-exports, which needs a
-    /// crypto provider: enable `rustls`'s `aws_lc_rs` or `ring` feature in the app, or build the
-    /// configuration with `ServerConfig::builder_with_provider`. The `tls` example shows how to
-    /// load a certificate and its key from PEM files.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `addr` can't be resolved.
+    #[doc = include_str!("docs/server/bind_tls.md")]
     #[cfg(feature = "tls")]
     pub fn bind_tls<A2>(
         mut self,
@@ -267,15 +231,7 @@ where
         self.into_bound()
     }
 
-    /// Listens on a Unix socket at `path`. A reverse proxy on the same machine can reach the
-    /// server through the socket's file, and the file's permissions decide who else can. Requests
-    /// that arrive on it have no [`peer_addr`](crate::Request::peer_addr).
-    ///
-    /// Each call adds a socket, and the server serves all of them, together with the addresses of
-    /// [`bind`](Self::bind). A socket file that a stopped server left behind is replaced. The
-    /// server fails to start if another server is listening on `path`, or if `path` is a file
-    /// that isn't a socket. It removes the socket file when it stops. With the `http2` feature, it
-    /// serves HTTP/2 to clients that open with its preface, as [`bind`](Self::bind) does.
+    #[doc = include_str!("docs/server/bind_unix.md")]
     #[cfg(unix)]
     pub fn bind_unix(mut self, path: impl Into<PathBuf>) -> Server<F, Bound, M, B> {
         self.listen.push(Listen::Unix(path.into()));

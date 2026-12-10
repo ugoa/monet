@@ -1,3 +1,5 @@
+#![doc = include_str!("docs/response.md")]
+
 use std::{borrow::Cow, fmt::Display, pin::Pin};
 
 use bytes::{BufMut, Bytes, BytesMut};

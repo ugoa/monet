@@ -1,5 +1,7 @@
 use http::{StatusCode, header};
-use monet::{Html, IntoResponse, Json, Page, Redirect, Request, Router, State, View, context, get};
+use monet::{
+    Html, IntoResponse, Json, Page, Redirect, Request, Router, State, View, context, router::get,
+};
 use serde_json::{Value, json};
 
 async fn str(_req: Request) -> &'static str {

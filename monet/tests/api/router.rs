@@ -10,7 +10,7 @@ fn send(req: TestRequest<'_>) -> (StatusCode, String) {
 
 mod basic {
     use http::{HeaderValue, StatusCode};
-    use monet::{Next, Request, Response, Router, get, post};
+    use monet::{Next, Request, Response, Router, router::{get, post}};
 
     #[test]
     #[should_panic(expected = "Cannot add two handlers that both handle `GET`")]
@@ -90,9 +90,8 @@ mod state {
 
     use http::HeaderValue;
     use monet::{
-        Middleware, Next, Request, Response, Router, ServeDir, State, StateType, get,
-        response::ResponseFut,
-        router::any,
+        Middleware, Next, Request, Response, Router, ServeDir, State, StateType, response::ResponseFut,
+        router::{any, get},
         test_util::{TestClient, text},
     };
 
@@ -475,7 +474,8 @@ numbered_states!(P1, P2, P3, P4, P5, P6, P7, P8, P9, P10, P11, P12);
 mod path_errors {
     use http::StatusCode;
     use monet::{
-        Body, IntoResponse, Next, Path, Request, Response, Router, ServeDir, get, router::any,
+        Body, IntoResponse, Next, Path, Request, Response, Router, ServeDir,
+        router::{any, get},
         test_util::TestClient,
     };
     use serde::Deserialize;
@@ -598,11 +598,7 @@ mod path_errors {
 
 mod fallbacks {
     use http::StatusCode;
-    use monet::{
-        Request, Router, get,
-        router::{any, post},
-        test_util::{TestClient, TestRequest},
-    };
+    use monet::{Request, Router, router::{any, get, post}, test_util::{TestClient, TestRequest}};
 
     use super::send;
 
@@ -976,8 +972,8 @@ mod rejections {
     use http_body_util::StreamBody;
     use monet::{
         Body, BodyLimit, Form, IntoResponse, Json, JsonError, Path, Rejection, Request, Router,
-        get, post,
         response::Result,
+        router::{get, post},
         test_util::{TestClient, TestRequest, text},
     };
     use serde::Deserialize;

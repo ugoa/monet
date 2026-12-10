@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use monet::{Path, PathError, Request, Router, ShutdownHandle, Worker, get, rt::time::sleep};
+use monet::{Path, PathError, Request, Router, ShutdownHandle, Worker, router::get, rt::time::sleep};
 use serde::Deserialize;
 use tracing_subscriber::EnvFilter;
 

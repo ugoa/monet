@@ -9,10 +9,9 @@ mod store;
 mod store;
 
 use monet::{
-    Form, Path, Rendered, Request, Router, ServeDir, State, View, context, get,
+    Form, Path, Rendered, Request, Router, ServeDir, State, View, context,
     multipart::{MultipartError, MultipartForm, UploadedFile},
-    post,
-    router::delete,
+    router::{delete, get, post},
 };
 use serde::{Deserialize, Serialize};
 use tracing_subscriber::EnvFilter;

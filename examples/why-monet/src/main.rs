@@ -4,7 +4,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use monet::{Request, Router, ShutdownHandle, State, Worker, fc::prelude::*, get, rt::time::sleep};
+use monet::{
+    Request, Router, ShutdownHandle, State, Worker, fc::prelude::*, router::get, rt::time::sleep,
+};
 
 /// Each worker builds its own, so a plain `Cell` is enough.
 #[derive(Default)]

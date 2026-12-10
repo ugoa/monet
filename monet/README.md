@@ -36,7 +36,7 @@ borrow locals from `main`, and a graceful shutdown waits for all of them before 
 ```rust
 use std::cell::Cell;
 
-use monet::{Request, Router, State, get};
+use monet::{Request, Router, State, router::get};
 
 #[derive(Default)]
 struct Visits(Cell<u64>);

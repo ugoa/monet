@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use monet::{Body, Request, Router, Server, get, test_util::TestClient};
+use monet::{Body, Request, Router, Server, router::get, test_util::TestClient};
 use tracing_subscriber::fmt::MakeWriter;
 
 static LOGS: Mutex<Vec<u8>> = Mutex::new(Vec::new());

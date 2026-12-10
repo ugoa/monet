@@ -6,7 +6,7 @@
 //! runtime the test starts, such as [`block_on`](crate::block_on).
 //!
 //! ```
-//! use monet::{Request, Router, State, get, test_util::TestClient};
+//! use monet::{Request, Router, State, router::get, test_util::TestClient};
 //!
 //! struct Greeting(&'static str);
 //!
@@ -24,7 +24,7 @@
 //! and a body before it's awaited:
 //!
 //! ```
-//! # use monet::{Request, Router, post, test_util::TestClient};
+//! # use monet::{Request, Router, router::post, test_util::TestClient};
 //! let router = Router::new().at("/echo", post(async |req: Request| req.into_bytes().await.unwrap()));
 //! let client = TestClient::new(router);
 //! monet::block_on(async {

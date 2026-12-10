@@ -3,8 +3,9 @@ use std::io;
 use anyhow::Context;
 use http::StatusCode;
 use monet::{
-    BodyLimit, IntoResponse, Json, JsonError, Path, Rejection, Request, Response, Router, get,
-    post, response::Result,
+    BodyLimit, IntoResponse, Json, JsonError, Path, Rejection, Request, Response, Router,
+    response::Result,
+    router::{get, post},
 };
 use serde::Deserialize;
 use serde_json::json;

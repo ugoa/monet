@@ -8,8 +8,8 @@ use http::StatusCode;
 use monet::{
     Form, IntoResponse, Page, Redirect, Request, Response, Router, State, View, context,
     cookie::{self, Cookie, SameSite},
-    get, post,
     response::Result,
+    router::{get, post},
 };
 use serde::Deserialize;
 

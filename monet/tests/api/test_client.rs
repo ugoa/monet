@@ -1,10 +1,7 @@
 use std::cell::Cell;
 
 use http::{Method, StatusCode};
-use monet::{
-    Request, Router, State, Worker, get, post,
-    test_util::{TestClient, text},
-};
+use monet::{Request, Router, State, Worker, router::{get, post}, test_util::{TestClient, text}};
 
 struct Hits(Cell<u32>);
 

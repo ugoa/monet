@@ -10,6 +10,9 @@ repository = "https://github.com/ugoa/monet"
 readme = "README.md"
 exclude = ["tests"]
 
+[package.metadata.docs.rs]
+features = ["view", "ws", "cookie", "multipart", "compression", "tls"]
+
 [features]
 default = ["tokio-rt"]
 tokio-rt = ["dep:tokio", "dep:hyper-util"]
@@ -86,5 +89,7 @@ rcgen = "0.14.11"
 rustls = { version = "0.23.27", default-features = false, features = ["std", "tls12", "ring"] }
 tokio = { version = "1.54.1", features = ["rt", "net", "time", "macros", "io-util"] }
 tokio-rustls = { version = "0.26.4", default-features = false, features = ["tls12"] }
+
 [lints]
 workspace = true
+

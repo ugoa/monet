@@ -1,24 +1,4 @@
-//! Server-sent events: a response that sends the client events, one at a time, for as long as it
-//! stays open. A browser reads them with `EventSource`, and reconnects on its own when the stream
-//! ends.
-//!
-//! ```
-//! use std::time::Duration;
-//!
-//! use monet::{Request, Sse, rt::time::sleep, sse::Event, stream};
-//!
-//! async fn countdown(_req: Request) -> Sse {
-//!     let events = stream::unfold(3, async |n| {
-//!         sleep(Duration::from_secs(1)).await;
-//!         (n > 0).then(|| (Event::new().event("tick").data(n.to_string()), n - 1))
-//!     });
-//!     Sse::new(events).keep_alive(Duration::from_secs(15))
-//! }
-//! ```
-//!
-//! An event stream ends when the server starts a graceful stop, so that open pages don't keep
-//! the stop waiting until its timeout. Browsers then reconnect, to this server once it is back or
-//! to another one.
+#![doc = include_str!("docs/sse.md")]
 
 use std::{
     convert::Infallible,

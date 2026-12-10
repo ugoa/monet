@@ -48,7 +48,7 @@ mod accepting {
         time::{Duration, Instant},
     };
 
-    use monet::{Request, Router, Server, State, get};
+    use monet::{Request, Router, Server, State, router::get};
 
     async fn who(_req: Request) -> String {
         format!("{:?}", thread::current().id())
@@ -274,9 +274,7 @@ mod stopping {
     };
 
     use monet::{
-        Request, Router, Server, ShutdownHandle, Sse, Worker, get,
-        rt::time::sleep,
-        sse::Event,
+        Request, Router, Server, ShutdownHandle, Sse, Worker, router::get, rt::time::sleep, sse::Event,
         stream::{self, StreamExt},
     };
 
@@ -618,7 +616,7 @@ mod job {
         time::{Duration, Instant},
     };
 
-    use monet::{Request, Router, Server, ShutdownHandle, get, rt::time::sleep};
+    use monet::{Request, Router, Server, ShutdownHandle, router::get, rt::time::sleep};
 
     use super::accepting::{connect, get_and_close};
 
@@ -819,7 +817,7 @@ mod unix_socket {
         time::{Duration, Instant},
     };
 
-    use monet::{Request, Router, Server, ShutdownHandle, get};
+    use monet::{Request, Router, Server, ShutdownHandle, router::get};
 
     async fn peer(req: Request) -> String {
         format!("peer: {:?}", req.peer_addr())
@@ -965,7 +963,7 @@ mod unix_socket {
 mod view {
     use std::{fs, thread};
 
-    use monet::{Page, Request, Router, Server, State, View, context, get};
+    use monet::{Page, Request, Router, Server, State, View, context, router::get};
 
     use super::accepting::{connect, get_and_close};
 

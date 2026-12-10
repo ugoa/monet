@@ -15,7 +15,7 @@ use http::Version;
 use http_body_util::{BodyExt, Empty};
 use hyper::body::Bytes;
 use hyper_util::rt::{TokioExecutor, TokioIo};
-use monet::{Request, Router, Server, ShutdownHandle, get};
+use monet::{Request, Router, Server, ShutdownHandle, router::get};
 
 /// Lets the `/wait` handler wait until a test opens the gate.
 struct Gate {

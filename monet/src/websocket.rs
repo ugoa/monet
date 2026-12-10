@@ -1,40 +1,4 @@
-//! WebSockets, behind the `ws` feature.
-//!
-//! A handler checks the handshake with [`Request::into_websocket`], and answers with the response
-//! that [`WebSocketUpgrade::on_upgrade`] returns. Once that response is sent, the connection is a
-//! WebSocket, and the callback runs on the worker that served the request.
-//!
-//! With the `http2` feature, a client may also open a WebSocket over HTTP/2 (RFC 8441), with a
-//! `CONNECT` request that monet routes as a `GET`. The socket is then one stream of the connection,
-//! which keeps serving other requests beside it.
-//!
-//! ```no_run
-//! use monet::{
-//!     Request, Response,
-//!     response::Result,
-//!     websocket::{Message, WebSocket},
-//! };
-//!
-//! async fn echo(req: Request) -> Result<Response> {
-//!     Ok(req.into_websocket()?.on_upgrade(async |mut socket: WebSocket| {
-//!         while let Some(Ok(msg)) = socket.recv().await {
-//!             if let Message::Text(_) | Message::Binary(_) = msg {
-//!                 if socket.send(msg).await.is_err() {
-//!                     break;
-//!                 }
-//!             }
-//!         }
-//!     }))
-//! }
-//! ```
-//!
-//! The callback can also borrow the worker's state, as a handler does. The callback can wait for
-//! the server to stop with [`WebSocket::server_stopping`], and end the socket with
-//! [`WebSocket::close`].
-//!
-//! Browsers let any website open a WebSocket to any server, with the user's cookies, so a socket
-//! that relies on cookies should check where the page came from with
-//! [`WebSocketUpgrade::allowed_origins`].
+#![doc = include_str!("docs/websocket.md")]
 
 use std::{
     cell::Cell,

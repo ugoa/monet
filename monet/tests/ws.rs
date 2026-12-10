@@ -13,9 +13,7 @@ use std::{
 };
 
 use monet::{
-    Request, Response, Router, Server, State, get,
-    response::Result,
-    stream::StreamExt,
+    Request, Response, Router, Server, State, response::Result, router::get, stream::StreamExt,
     websocket::{CloseCode, CloseFrame, Error, Message, WebSocket},
 };
 use tungstenite::{ClientRequestBuilder, client::IntoClientRequest};

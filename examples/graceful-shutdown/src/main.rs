@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use monet::{Request, Router, ShutdownHandle, get, rt::time::sleep};
+use monet::{Request, Router, ShutdownHandle, router::get, rt::time::sleep};
 
 async fn slow(_req: Request) -> &'static str {
     sleep(Duration::from_secs(5)).await;

@@ -10,8 +10,8 @@ use http::{StatusCode, header};
 use serde::Serialize;
 use monet::{
     Context, IntoResponse, Page, Rendered, Request, Router, State, View, Worker, block_on, context,
-    get, post,
     response::Result,
+    router::{get, post},
     test_util::{TestClient, text},
 };
 

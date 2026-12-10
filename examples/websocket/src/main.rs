@@ -7,10 +7,7 @@ use std::{
 };
 
 use monet::{
-    Request, Response, Router, State,
-    fc::future::Race,
-    get,
-    response::Result,
+    Request, Response, Router, State, fc::future::Race, response::Result, router::get,
     websocket::{CloseCode, CloseFrame, Message, Utf8Bytes, WebSocket},
 };
 use tokio::sync::broadcast::{self, error::RecvError};
