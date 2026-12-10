@@ -578,7 +578,7 @@ mod path_errors {
         }
         let client = TestClient::new(
             Router::new()
-                .serve_dir("/static", ServeDir::new("test-files"))
+                .serve_dir("/static", ServeDir::new("tests/data"))
                 .wrap(matched_path),
         );
         assert_eq!(send(client.get("/static/index.html")).1, "None");

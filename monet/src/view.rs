@@ -277,7 +277,7 @@ mod tests {
 
     #[test]
     fn clones_share_the_templates() {
-        let view = View::new("test-files/foo");
+        let view = View::new("tests/data/foo");
         let clone = view.clone();
         assert!(Arc::ptr_eq(&view.0, &clone.0));
     }

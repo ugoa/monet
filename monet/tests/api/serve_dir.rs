@@ -38,7 +38,7 @@ const EXPECTED_CONTENT_PREFIX: &str = "Test file";
 /// Root of the repository, relative to the working directory of the test binary.
 const REPO_ROOT: &str = "..";
 /// Directory containing test fixture files.
-const TEST_FILES_DIR: &str = "./test-files";
+const TEST_FILES_DIR: &str = "./tests/data";
 /// Path to the repository README, used as a large test fixture.
 const README_PATH: &str = "../README.md";
 
@@ -506,7 +506,7 @@ async fn empty_directory_without_index_no_information_leak() {
     let svc = ServeDir::new(REPO_ROOT).append_index_html_on_directories(false);
 
     let req = Request::builder()
-        .uri("/test-files")
+        .uri("/monet/tests/data")
         .body(Body::empty())
         .unwrap();
     let res = svc.oneshot(req).await.unwrap();
@@ -1338,7 +1338,7 @@ async fn reject_percent_encoded_windows_drive_prefixed_path() {
 // Accept-Encoding: identity should not cause extension stripping
 #[async_test]
 async fn identity_encoding_does_not_strip_extension() {
-    let svc = ServeDir::new("./test-files");
+    let svc = ServeDir::new("./tests/data");
 
     let req = Request::builder()
         .uri("/extensionless_precompressed.foobar")
@@ -1352,7 +1352,7 @@ async fn identity_encoding_does_not_strip_extension() {
 
 #[async_test]
 async fn identity_encoding_does_not_strip_extension_head_request() {
-    let svc = ServeDir::new("./test-files");
+    let svc = ServeDir::new("./tests/data");
 
     let req = Request::builder()
         .uri("/extensionless_precompressed.foobar")

@@ -13,7 +13,7 @@ use super::serve_dir::{Oneshot, TempFile, alphabet, async_test};
 const EXPECTED_CONTENT_PREFIX: &str = "Test file";
 
 /// Directory containing test fixture files.
-const TEST_FILES_DIR: &str = "./test-files";
+const TEST_FILES_DIR: &str = "./tests/data";
 
 #[async_test]
 async fn basic() {

@@ -8,6 +8,7 @@ description = "`monet` is a share-nothing (aka. thread-per-core) web framework w
 license = "MIT"
 repository = "https://github.com/ugoa/monet"
 readme = "README.md"
+exclude = ["tests"]
 
 [features]
 default = ["tokio-rt"]
