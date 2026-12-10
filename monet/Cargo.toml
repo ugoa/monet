@@ -7,7 +7,7 @@ rust-version = { workspace = true }
 description = "`monet` is a share-nothing (aka. thread-per-core) web framework with structured concurrency"
 license = "MIT"
 repository = "https://github.com/ugoa/monet"
-readme = "../README.md"
+readme = "README.md"
 
 [features]
 default = ["tokio-rt"]

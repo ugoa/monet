@@ -1,25 +1,27 @@
 #[macro_use]
 mod macros;
 
-mod acceptor;
+pub mod router;
 pub mod body;
-pub mod error;
 pub mod handler;
-mod job;
 pub mod middleware;
 pub mod request;
 pub mod response;
-pub mod router;
-mod runtime;
+pub mod state;
+pub mod error;
 pub mod serve_dir;
 pub mod server;
-mod shutdown;
 pub mod sse;
-pub mod state;
+
 #[doc(hidden)]
 pub mod test_util;
+
+mod runtime;
+mod acceptor;
+mod job;
 mod worker;
 mod wrappers;
+mod shutdown;
 
 #[cfg(feature = "cookie")]
 mod cookies;
@@ -36,25 +38,6 @@ pub mod multipart;
 #[cfg(feature = "ws")]
 pub mod websocket;
 
-#[cfg(all(feature = "tokio-rt", not(feature = "compio-rt")))]
-pub use ::tokio as rt;
-#[cfg(feature = "compio-rt")]
-pub use ::compio as rt;
-#[cfg(feature = "cookie")]
-pub use ::cookie;
-#[cfg(feature = "tls")]
-pub use ::rustls;
-// `tls` turns on tokio-rustls for every runtime, since a dependency can't need two features at
-// once, but only the tokio runtime uses it.
-#[cfg(all(feature = "tls", feature = "compio-rt"))]
-use tokio_rustls as _;
-pub use ::futures_concurrency as fc;
-pub use ::futures_util::stream;
-
-#[cfg(feature = "compression")]
-pub use crate::middleware::compression::Compression;
-#[cfg(unix)]
-pub use crate::runtime::signal;
 pub use crate::{
     error::{
         BodyError, BoxError, BytesError, FormError, JsonError, PathError, QueryError, Rejection,
@@ -73,10 +56,36 @@ pub use crate::{
     worker::Worker,
     wrappers::{Form, Html, Json, Path, Query, Redirect},
 };
+
+#[cfg(feature = "cookie")]
+pub use ::cookie;
+
+#[cfg(feature = "compression")]
+pub use crate::middleware::compression::Compression;
+
+#[cfg(unix)]
+pub use crate::runtime::signal;
+
 #[cfg(feature = "view")]
 pub use crate::{
     error::RenderError,
     view::{Context, Page, Rendered, View},
 };
+
+#[cfg(feature = "tls")]
+pub use ::rustls;
+
+#[cfg(all(feature = "tokio-rt", not(feature = "compio-rt")))]
+pub use ::tokio as rt;
+
+#[cfg(feature = "compio-rt")]
+pub use ::compio as rt;
+
+#[cfg(all(feature = "tls", feature = "compio-rt"))]
+use tokio_rustls as _;
+
+pub use ::futures_concurrency as fc;
+
+pub use ::futures_util::stream;
 
 pub(crate) const NEVER_FAIL: &str = "Shall never fail. File a bug if it does";
