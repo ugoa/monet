@@ -76,7 +76,7 @@ pub use crate::{
 #[cfg(feature = "view")]
 pub use crate::{
     error::RenderError,
-    view::{Page, Rendered, View},
+    view::{Context, Page, Rendered, View},
 };
 
 pub(crate) const NEVER_FAIL: &str = "Shall never fail. File a bug if it does";

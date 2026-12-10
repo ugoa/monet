@@ -9,11 +9,10 @@ use std::{
 use http::{StatusCode, header};
 use serde::Serialize;
 use monet::{
-    IntoResponse, Page, Rendered, Request, Router, State, View, Worker, block_on, context, get,
-    post,
+    Context, IntoResponse, Page, Rendered, Request, Router, State, View, Worker, block_on, context,
+    get, post,
     response::Result,
     test_util::{TestClient, text},
-    view::Context,
 };
 
 /// A directory of templates that's removed at the end of the test.
