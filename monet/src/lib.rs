@@ -14,6 +14,7 @@ mod serve_dir;
 mod server;
 mod state;
 
+#[cfg(feature = "__private")]
 #[doc(hidden)]
 pub mod test_util;
 

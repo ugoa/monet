@@ -1,5 +1,5 @@
 //! Testing an app without starting a server. It is for monet's own tests, and not part of the
-//! public API: it is `pub` only because the tests in `monet/tests` use it.
+//! public API: the tests in `monet/tests` turn it on with the `__private` feature.
 //!
 //! A [`TestClient`] sends requests straight to a router, with the state that a worker would give
 //! it, so a test needs no port and no client. It runs on the test's own thread, on whichever
