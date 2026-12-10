@@ -57,11 +57,11 @@ impl Router {
         let method = req.method();
 
         let chain = match endpoint {
-            Endpoint::Route(route) => match route.map.get(method) {
+            Endpoint::Route(route) => match route.methods.get(method) {
                 Some(chain) => chain,
                 None => {
                     if method == Method::HEAD
-                        && let Some(chain) = route.map.get(&Method::GET)
+                        && let Some(chain) = route.methods.get(&Method::GET)
                     {
                         chain
                     } else {
@@ -69,7 +69,7 @@ impl Router {
                     }
                 }
             },
-            Endpoint::NestFallback(chain) => chain,
+            Endpoint::NestFallback(chain) => &chain,
         };
         Box::pin(Next::new(chain, state).run(req))
     }
@@ -205,7 +205,7 @@ impl Router {
         self.routes.iter_mut().for_each(|endpoint| match endpoint {
             Endpoint::Route(route) => {
                 route
-                    .map
+                    .methods
                     .values_mut()
                     .chain([&mut route.any])
                     .for_each(|chain| chain.push(Rc::clone(&mw)));
@@ -236,7 +236,7 @@ impl Router {
     pub fn validate(&self, state: &State) -> Result<(), String> {
         let mut problems = Vec::new();
         let chains = self.routes.iter().flat_map(|endpoint| match endpoint {
-            Endpoint::Route(route) => route.map.values().chain([&route.any]).collect(),
+            Endpoint::Route(route) => route.methods.values().chain([&route.any]).collect(),
             Endpoint::NestFallback(chain) => vec![chain],
         });
         for chain in chains.chain([&self.fallback]) {
@@ -308,7 +308,7 @@ enum Endpoint {
 
 #[derive(Debug, Clone)]
 pub struct Route {
-    map: HashMap<Method, Chain>,
+    methods: HashMap<Method, Chain>,
     any: Chain,
 }
 
@@ -316,7 +316,7 @@ impl Default for Route {
     fn default() -> Self {
         let default_fallback = MethodNotAllowed("".to_string());
         Self {
-            map: HashMap::new(),
+            methods: HashMap::new(),
             any: Chain::new(Rc::new(default_fallback)),
         }
     }
@@ -457,7 +457,7 @@ impl Route {
     }
 
     pub fn register<M>(mut self, handler: impl IntoHandler<M>, method: Method) -> Self {
-        match self.map.entry(method.clone()) {
+        match self.methods.entry(method.clone()) {
             Entry::Vacant(e) => e.insert(Chain::new(Rc::new(handler.into_handler()))),
             Entry::Occupied(_) => {
                 panic!(
@@ -476,8 +476,8 @@ impl Route {
 
     fn merge(&mut self, other: Route) {
         self.merge_fallback(&other);
-        other.map.iter().for_each(|(method, chain)| {
-            match self.map.entry(method.clone()) {
+        other.methods.iter().for_each(|(method, chain)| {
+            match self.methods.entry(method.clone()) {
                 Entry::Vacant(e) => e.insert(chain.clone()),
                 Entry::Occupied(_) => {
                     panic!("Cannot add two handlers that both handle `{method}`")
@@ -500,8 +500,8 @@ impl Route {
             Method::CONNECT,
         ];
 
-        let mut methods: Vec<&Method> = self.map.keys().collect();
-        if self.map.contains_key(&Method::GET) && !self.map.contains_key(&Method::HEAD) {
+        let mut methods: Vec<&Method> = self.methods.keys().collect();
+        if self.methods.contains_key(&Method::GET) && !self.methods.contains_key(&Method::HEAD) {
             methods.push(&Method::HEAD);
         }
         methods.sort_by_key(|method| {
