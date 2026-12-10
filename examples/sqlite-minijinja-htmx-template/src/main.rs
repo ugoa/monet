@@ -9,10 +9,8 @@ mod store;
 mod store;
 
 use monet::{
-    Form, Path, Rendered, Request, Router, ServeDir, State, View, context,
-    error::MultipartError,
-    get,
-    multipart::{MultipartForm, UploadedFile},
+    Form, Path, Rendered, Request, Router, ServeDir, State, View, context, get,
+    multipart::{MultipartError, MultipartForm, UploadedFile},
     post,
     router::delete,
 };

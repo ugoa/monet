@@ -5,12 +5,7 @@
 //! ```
 //! use std::time::Duration;
 //!
-//! use monet::{
-//!     Request,
-//!     rt::time::sleep,
-//!     sse::{Event, Sse},
-//!     stream,
-//! };
+//! use monet::{Request, Sse, rt::time::sleep, sse::Event, stream};
 //!
 //! async fn countdown(_req: Request) -> Sse {
 //!     let events = stream::unfold(3, async |n| {

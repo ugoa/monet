@@ -9,14 +9,9 @@ use flate2::bufread::{DeflateDecoder, GzDecoder};
 use http::{Method, Request, StatusCode, header, header::ALLOW};
 use http_body::Body as HttpBody;
 use http_body_util::BodyExt;
+use monet::{Body, Handler, IntoResponse, Response, ServeDir, ServeFile, State};
 #[cfg(not(feature = "compio-rt"))]
 pub(super) use tokio::test as async_test;
-use monet::{
-    Handler, IntoResponse, Response,
-    body::Body,
-    serve_dir::{ServeDir, ServeFile},
-    state::State,
-};
 
 pub(super) trait Oneshot {
     async fn oneshot(self, req: Request<Body>) -> Result<Response, Infallible>;
@@ -1886,11 +1881,7 @@ async fn if_modified_since_304_includes_etag() {
 
 mod mounted {
     use http::{HeaderMap, StatusCode, header};
-    use monet::{
-        Response, Router, State, get,
-        serve_dir::{ServeDir, ServeFile},
-        test_util::TestClient,
-    };
+    use monet::{Response, Router, ServeDir, ServeFile, State, get, test_util::TestClient};
 
     use super::{TEST_FILES_DIR, async_test, body_into_text};
 

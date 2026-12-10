@@ -58,13 +58,13 @@ use send_wrapper::SendWrapper;
 
 use crate::{
     NEVER_FAIL, Request,
-    error::MultipartError,
     middleware::body_limit::{BodyLimit, DEFAULT_BODY_LIMIT},
 };
 
 mod form;
 
 pub use self::form::{MultipartForm, UploadedFile};
+pub use crate::error::MultipartError;
 
 #[derive(Debug)]
 pub struct Multipart(multer::Multipart<'static>);

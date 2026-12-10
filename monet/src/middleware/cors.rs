@@ -20,7 +20,7 @@ use crate::{Middleware, Next, Request, ResponseFut, error::reject, response::Int
 /// use std::time::Duration;
 ///
 /// use http::{Method, header};
-/// use monet::{Request, Router, get, middleware::cors::Cors, post};
+/// use monet::{Cors, Request, Router, get, post};
 ///
 /// async fn items(_req: Request) -> &'static str {
 ///     "[]"

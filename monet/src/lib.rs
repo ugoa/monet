@@ -2,16 +2,17 @@
 mod macros;
 
 pub mod router;
-pub mod body;
-pub mod handler;
-pub mod middleware;
-pub mod request;
 pub mod response;
-pub mod state;
-pub mod error;
-pub mod serve_dir;
-pub mod server;
 pub mod sse;
+
+mod body;
+mod error;
+mod handler;
+mod middleware;
+mod request;
+mod serve_dir;
+mod server;
+mod state;
 
 #[doc(hidden)]
 pub mod test_util;
@@ -39,20 +40,22 @@ pub mod multipart;
 pub mod websocket;
 
 pub use crate::{
+    body::Body,
     error::{
         BodyError, BoxError, BytesError, FormError, JsonError, PathError, QueryError, Rejection,
         find_rejection,
     },
-    handler::Handler,
-    middleware::{Middleware, body_limit::BodyLimit, cors::Cors, timeout::Timeout},
-    request::Request,
+    handler::{Handler, IntoHandler},
+    middleware::{IntoMiddleware, Middleware, body_limit::BodyLimit, cors::Cors, timeout::Timeout},
+    request::{Extensions, Parts, Request},
     response::{ErrorResponse, IntoResponse, Response, ResponseFut},
     router::{Next, Router, get, post},
     runtime::block_on,
     serve_dir::{ServeDir, ServeFile},
-    server::{Bound, IntoApp, ListenAddr, Server, Unbound},
+    server::{AppFactory, Bound, IntoApp, IsBound, ListenAddr, Server, Unbound},
     shutdown::ShutdownHandle,
-    state::State,
+    sse::Sse,
+    state::{State, StateType},
     worker::Worker,
     wrappers::{Form, Html, Json, Path, Query, Redirect},
 };
@@ -75,12 +78,13 @@ pub use crate::{
 #[cfg(feature = "tls")]
 pub use ::rustls;
 
+#[cfg(feature = "compio-rt")]
+pub use ::compio as rt;
 #[cfg(all(feature = "tokio-rt", not(feature = "compio-rt")))]
 pub use ::tokio as rt;
 
-#[cfg(feature = "compio-rt")]
-pub use ::compio as rt;
-
+// `tls` turns on tokio-rustls for both runtimes, but only the tokio one uses it. This keeps
+// cargo's `unused_dependencies` lint quiet on compio.
 #[cfg(all(feature = "tls", feature = "compio-rt"))]
 use tokio_rustls as _;
 

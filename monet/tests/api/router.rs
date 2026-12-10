@@ -90,10 +90,9 @@ mod state {
 
     use http::HeaderValue;
     use monet::{
-        Middleware, Next, Request, Response, Router, ServeDir, State, get,
+        Middleware, Next, Request, Response, Router, ServeDir, State, StateType, get,
         response::ResponseFut,
         router::any,
-        state::StateType,
         test_util::{TestClient, text},
     };
 
@@ -475,11 +474,11 @@ numbered_states!(P1, P2, P3, P4, P5, P6, P7, P8, P9, P10, P11, P12);
 
 mod path_errors {
     use http::StatusCode;
-    use serde::Deserialize;
     use monet::{
-        IntoResponse, Next, Path, Request, Response, Router, ServeDir, body::Body, get,
-        router::any, test_util::TestClient,
+        Body, IntoResponse, Next, Path, Request, Response, Router, ServeDir, get, router::any,
+        test_util::TestClient,
     };
+    use serde::Deserialize;
 
     use super::send;
 
@@ -975,14 +974,13 @@ mod rejections {
     use http::{HeaderValue, StatusCode, header::CONTENT_TYPE};
     use http_body::Frame;
     use http_body_util::StreamBody;
-    use serde::Deserialize;
     use monet::{
-        BodyLimit, Form, IntoResponse, Json, JsonError, Path, Rejection, Request, Router,
-        body::Body,
+        Body, BodyLimit, Form, IntoResponse, Json, JsonError, Path, Rejection, Request, Router,
         get, post,
         response::Result,
         test_util::{TestClient, TestRequest, text},
     };
+    use serde::Deserialize;
 
     #[derive(Deserialize)]
     struct Signup {

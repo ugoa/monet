@@ -5,7 +5,7 @@ use flate2::bufread::{DeflateDecoder, GzDecoder};
 use http::{Method, Request, StatusCode, header};
 use http_body_util::BodyExt;
 use mime::Mime;
-use monet::{ServeFile, body::Body};
+use monet::{Body, ServeFile};
 
 use super::serve_dir::{Oneshot, TempFile, alphabet, async_test};
 

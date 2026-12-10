@@ -25,7 +25,7 @@ use crate::{Middleware, Next, Request, Response, ResponseFut, body::Body, error:
 /// chunk, and each chunk is sent as soon as it's compressed.
 ///
 /// ```
-/// use monet::{Request, Router, get, middleware::compression::Compression};
+/// use monet::{Compression, Request, Router, get};
 ///
 /// async fn report(_req: Request) -> String {
 ///     "a long report ".repeat(1000)

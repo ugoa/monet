@@ -1,9 +1,8 @@
+use http::{StatusCode, header};
 use monet::{
-    IntoResponse, Request,
-    body::Body,
+    Body, IntoResponse, Request,
     cookie::{Cookie, SameSite, time::Duration},
 };
-use http::{StatusCode, header};
 
 fn request(cookies: &[&str]) -> Request {
     let mut req = http::Request::get("/");

@@ -2,7 +2,7 @@ use std::io;
 
 use bytes::Bytes;
 use http_body_util::BodyExt;
-use monet::{body::Body, stream};
+use monet::{Body, stream};
 
 #[test]
 fn a_stream_body_sends_each_chunk_and_ends_early_on_an_error() {

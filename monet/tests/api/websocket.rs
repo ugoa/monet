@@ -1,5 +1,5 @@
 use http::{Method, StatusCode};
-use monet::{Request, body::Body};
+use monet::{Body, Request};
 
 fn handshake(method: Method, headers: &[(&'static str, &str)]) -> Request {
     let mut req = http::Request::builder().method(method).uri("/ws");
