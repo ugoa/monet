@@ -147,9 +147,10 @@ async fn log(req: Request, next: Next<'_>) -> Response {
 let app = Router::new().at("/dashboard", get(dashboard)).wrap(log);
 ```
 
-monet comes with [`Cors`], [`Timeout`], [`BodyLimit`] and, with the `compression` feature,
-[`Compression`]. A type that implements [`Middleware`] works as well, which is how a library can
-ship its own middleware.
+monet comes with [`Cors`](middleware::Cors), [`Timeout`](middleware::Timeout),
+[`BodyLimit`](middleware::BodyLimit) and, with the `compression` feature,
+[`Compression`](middleware::Compression). A type that implements [`Middleware`] works as well,
+which is how a library can ship its own middleware. The [`middleware`] module covers each of them.
 
 # Background work
 
@@ -190,7 +191,7 @@ stops it right away. [`Server::shutdown_timeout`], [`Server::shutdown_signal`] a
 - `cookie`: reads request cookies with `Request::cookie`, and re-exports the `cookie` crate to
   build new ones.
 - `multipart`: reads `multipart/form-data` uploads, see [`multipart`].
-- `compression`: adds the [`Compression`] middleware.
+- `compression`: adds the [`Compression`](middleware::Compression) middleware.
 - `http2`: serves HTTP/2 next to HTTP/1.1.
 - `tls`: serves HTTPS with rustls through [`Server::bind_tls`], and turns on `http2`.
 - `view`: renders Jinja templates, see [`view`].

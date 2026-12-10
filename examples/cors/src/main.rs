@@ -5,8 +5,8 @@ use std::{
 
 use http::{Method, StatusCode, header};
 use monet::{
-    Cors, Html, IntoResponse, Json, Next, Request, Response, Router, State, response::Result,
-    router::get,
+    Html, IntoResponse, Json, Next, Request, Response, Router, State, middleware::Cors,
+    response::Result, router::get,
 };
 use serde::{Deserialize, Serialize};
 

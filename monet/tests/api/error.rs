@@ -2,7 +2,7 @@ use std::{error::Error as StdError, io};
 
 use anyhow::Context;
 use http::StatusCode;
-use monet::{BytesError, JsonError, PathError, Rejection, find_rejection};
+use monet::error::{BytesError, JsonError, PathError, Rejection, find_rejection};
 
 fn status_of(err: &(dyn StdError + 'static)) -> Option<StatusCode> {
     find_rejection(err).map(|resp| resp.status())

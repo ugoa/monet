@@ -37,7 +37,7 @@ async fn hello(req: Request) -> String {
 
 /// Runs a server, and returns its handle and a channel that receives once `run` returns.
 fn serve(
-    server: impl FnOnce(Server<fn() -> Router>) -> Server<fn() -> Router, monet::Bound>,
+    server: impl FnOnce(Server<fn() -> Router>) -> Server<fn() -> Router, monet::test_util::Bound>,
 ) -> (ShutdownHandle, mpsc::Receiver<()>) {
     fn router() -> Router {
         Router::new().at("/", get(hello)).at(

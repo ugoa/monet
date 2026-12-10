@@ -105,7 +105,7 @@ fn a_panic_in_a_response_body_is_logged() {
 #[test]
 fn a_5xx_rejection_is_logged_as_an_error_while_a_4xx_stays_quiet() {
     capture_logs();
-    async fn id(req: Request) -> Result<String, monet::PathError> {
+    async fn id(req: Request) -> Result<String, monet::error::PathError> {
         Ok(req.path::<u32>()?.0.to_string())
     }
     let client = TestClient::new(

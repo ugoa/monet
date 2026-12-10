@@ -6,11 +6,11 @@ mod macros;
 pub mod router;
 pub mod response;
 pub mod sse;
+pub mod middleware;
+pub mod error;
 
 mod body;
-mod error;
 mod handler;
-mod middleware;
 mod request;
 mod serve_dir;
 mod server;
@@ -45,18 +45,14 @@ pub mod websocket;
 #[doc(inline)]
 pub use crate::{
     body::Body,
-    error::{
-        BodyError, BoxError, BytesError, FormError, JsonError, PathError, QueryError, Rejection,
-        find_rejection,
-    },
     handler::{Handler, IntoHandler},
-    middleware::{IntoMiddleware, Middleware, body_limit::BodyLimit, cors::Cors, timeout::Timeout},
+    middleware::Middleware,
     request::{Extensions, Parts, Request},
     response::{ErrorResponse, IntoResponse, Response, ResponseFut},
     router::{Next, Router},
     runtime::block_on,
     serve_dir::{ServeDir, ServeFile},
-    server::{AppFactory, Bound, IntoApp, IsBound, ListenAddr, Server, Unbound},
+    server::Server,
     shutdown::ShutdownHandle,
     sse::Sse,
     state::{State, StateType},
@@ -67,20 +63,13 @@ pub use crate::{
 #[cfg(feature = "cookie")]
 pub use ::cookie;
 
-#[cfg(feature = "compression")]
-#[doc(inline)]
-pub use crate::middleware::compression::Compression;
-
 #[cfg(unix)]
 #[doc(inline)]
 pub use crate::runtime::signal;
 
 #[cfg(feature = "view")]
 #[doc(inline)]
-pub use crate::{
-    error::RenderError,
-    view::{Context, Page, Rendered, View},
-};
+pub use crate::view::{Context, Page, Rendered, View};
 
 #[cfg(feature = "tls")]
 pub use ::rustls;

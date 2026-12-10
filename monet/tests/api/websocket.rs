@@ -101,7 +101,7 @@ fn an_upgrade_error_found_in_an_error_chain_keeps_its_headers() {
         .err()
         .unwrap();
     let err: Box<dyn std::error::Error + Send + Sync> = err.into();
-    let resp = monet::find_rejection(&*err).unwrap();
+    let resp = monet::error::find_rejection(&*err).unwrap();
     assert_eq!(resp.status(), StatusCode::UPGRADE_REQUIRED);
     assert_eq!(resp.headers()["sec-websocket-version"], "13");
     assert_eq!(resp.headers()["upgrade"], "websocket");

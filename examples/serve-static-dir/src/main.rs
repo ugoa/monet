@@ -1,5 +1,8 @@
 use http::StatusCode;
-use monet::{Compression, Path, Request, Router, ServeDir, ServeFile, response::Result, router::get};
+use monet::{
+    Path, Request, Router, ServeDir, ServeFile, middleware::Compression, response::Result,
+    router::get,
+};
 use serde::Deserialize;
 
 const PUBLIC: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/public");

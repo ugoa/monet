@@ -1,4 +1,7 @@
-use monet::{AppFactory, IntoApp, Router, State};
+use monet::{
+    Router, State,
+    test_util::{AppFactory, IntoApp},
+};
 
 struct Config(&'static str);
 
@@ -274,7 +277,10 @@ mod stopping {
     };
 
     use monet::{
-        Request, Router, Server, ShutdownHandle, Sse, Worker, router::get, rt::time::sleep, sse::Event,
+        Request, Router, Server, ShutdownHandle, Sse, Worker,
+        router::get,
+        rt::time::sleep,
+        sse::Event,
         stream::{self, StreamExt},
     };
 

@@ -11,7 +11,8 @@ use http_body::{Body as _, Frame};
 
 use crate::{Middleware, Next, Request, Response, ResponseFut, body::Body, error::BodyError};
 
-#[doc = include_str!("../docs/middleware/compression.md")]
+/// Compresses the responses of the routes it wraps, as
+/// [Compression](crate::middleware#compression) explains.
 #[derive(Clone, Debug)]
 pub struct Compression {
     min_size: u64,

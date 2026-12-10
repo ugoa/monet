@@ -48,11 +48,14 @@ use http::{HeaderName, HeaderValue, Method};
 use http_body_util::BodyExt;
 
 use crate::{
-    IntoApp, Request, Response, ResponseFut, Router, ShutdownHandle, State, Worker,
+    Request, Response, ResponseFut, Router, ShutdownHandle, State, Worker,
     body::Body,
     shutdown::Control,
     worker::{Queue, TaskFut},
 };
+
+/// Server types that the tests in `monet/tests` name, which the crate root does not export.
+pub use crate::server::{AppFactory, Bound, IntoApp};
 
 /// Sends requests to an app's router, as a worker of a running server would.
 ///

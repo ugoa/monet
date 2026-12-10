@@ -1,5 +1,8 @@
 use http::StatusCode;
-use monet::{FormError, IntoResponse, PathError, QueryError, RenderError, Response};
+use monet::{
+    IntoResponse, Response,
+    error::{FormError, PathError, QueryError, RenderError},
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum AppError {

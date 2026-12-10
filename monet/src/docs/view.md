@@ -44,7 +44,7 @@ To use a rendered template outside of a response, such as for the body of an ema
 [`Rendered::into_string`] gives the text:
 
 ```rust
-use monet::{RenderError, View, context};
+use monet::{View, context, error::RenderError};
 
 fn welcome_mail(view: &View, name: &str) -> Result<String, RenderError> {
     Ok(view.render("welcome.txt", context! { name })?.into_string())

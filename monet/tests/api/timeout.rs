@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use http::StatusCode;
-use monet::{Request, Router, Timeout, router::get, test_util::TestClient};
+use monet::{Request, Router, middleware::Timeout, router::get, test_util::TestClient};
 
 async fn slow(_req: Request) -> &'static str {
     monet::rt::time::sleep(Duration::from_secs(5)).await;

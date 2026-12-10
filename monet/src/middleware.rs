@@ -1,8 +1,10 @@
-pub mod body_limit;
+#![doc = include_str!("docs/middleware.md")]
+
+pub(crate) mod body_limit;
 #[cfg(feature = "compression")]
-pub mod compression;
-pub mod cors;
-pub mod timeout;
+pub(crate) mod compression;
+pub(crate) mod cors;
+pub(crate) mod timeout;
 
 use std::{
     any::{Any, type_name},
@@ -16,6 +18,11 @@ use crate::{
     state::StateType,
 };
 
+#[cfg(feature = "compression")]
+pub use self::compression::Compression;
+pub use self::{body_limit::BodyLimit, cors::Cors, timeout::Timeout};
+
+/// Runs around requests, as [Writing middleware](crate::middleware#writing-middleware) explains.
 pub trait Middleware: Any {
     fn transform<'a>(&'a self, request: Request, next: Next<'a>) -> ResponseFut<'a>;
 

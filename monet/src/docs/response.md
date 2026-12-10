@@ -87,9 +87,9 @@ async fn add(req: Request) -> Result<String> {
 }
 ```
 
-Each error type that monet returns, such as [`JsonError`](crate::JsonError) or
-[`PathError`](crate::PathError), already knows its status code and message. Your own error types
-work the same way once they implement [`IntoResponse`].
+Each error type that monet returns, such as [`JsonError`](crate::error::JsonError) or
+[`PathError`](crate::error::PathError), already knows its status code and message. Your own error
+types work the same way once they implement [`IntoResponse`].
 
 # Your own types
 

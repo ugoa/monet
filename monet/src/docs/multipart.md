@@ -60,10 +60,10 @@ async fn upload(req: Request) -> Result<String> {
 # Size limit
 
 A form may be at most 2 MiB by default, and a larger one fails with a `413 Payload Too Large`. The
-[`BodyLimit`](crate::BodyLimit) middleware sets another limit for the routes it wraps:
+[`BodyLimit`](crate::middleware::BodyLimit) middleware sets another limit for the routes it wraps:
 
 ```rust
-use monet::{BodyLimit, Request, Router, router::post};
+use monet::{Request, Router, middleware::BodyLimit, router::post};
 # async fn upload(_req: Request) {}
 
 let app = Router::new()

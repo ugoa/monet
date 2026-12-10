@@ -1,3 +1,5 @@
+#![doc = include_str!("docs/error.md")]
+
 use std::{error::Error as StdError, fmt};
 
 use http::StatusCode;

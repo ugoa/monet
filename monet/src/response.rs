@@ -9,7 +9,11 @@ use http::{
 };
 use serde::Serialize;
 
-use crate::{BoxError, Form, Html, Json, Redirect, body::Body, error::reject};
+use crate::{
+    Form, Html, Json, Redirect,
+    body::Body,
+    error::{BoxError, reject},
+};
 
 pub type Response<T = Body> = HttpResponse<T>;
 

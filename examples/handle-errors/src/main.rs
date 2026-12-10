@@ -3,7 +3,9 @@ use std::io;
 use anyhow::Context;
 use http::StatusCode;
 use monet::{
-    BodyLimit, IntoResponse, Json, JsonError, Path, Rejection, Request, Response, Router,
+    IntoResponse, Json, Path, Request, Response, Router,
+    error::{JsonError, Rejection},
+    middleware::BodyLimit,
     response::Result,
     router::{get, post},
 };
@@ -147,7 +149,7 @@ impl<E: Into<anyhow::Error>> From<E> for AppError {
 
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
-        monet::find_rejection(self.0.as_ref()).unwrap_or_else(|| {
+        monet::error::find_rejection(self.0.as_ref()).unwrap_or_else(|| {
             tracing::error!("{:#}", self.0);
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
         })

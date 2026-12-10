@@ -10,7 +10,10 @@ fn send(req: TestRequest<'_>) -> (StatusCode, String) {
 
 mod basic {
     use http::{HeaderValue, StatusCode};
-    use monet::{Next, Request, Response, Router, router::{get, post}};
+    use monet::{
+        Next, Request, Response, Router,
+        router::{get, post},
+    };
 
     #[test]
     #[should_panic(expected = "Cannot add two handlers that both handle `GET`")]
@@ -90,7 +93,8 @@ mod state {
 
     use http::HeaderValue;
     use monet::{
-        Middleware, Next, Request, Response, Router, ServeDir, State, StateType, response::ResponseFut,
+        Middleware, Next, Request, Response, Router, ServeDir, State, StateType,
+        response::ResponseFut,
         router::{any, get},
         test_util::{TestClient, text},
     };
@@ -598,7 +602,11 @@ mod path_errors {
 
 mod fallbacks {
     use http::StatusCode;
-    use monet::{Request, Router, router::{any, get, post}, test_util::{TestClient, TestRequest}};
+    use monet::{
+        Request, Router,
+        router::{any, get, post},
+        test_util::{TestClient, TestRequest},
+    };
 
     use super::send;
 
@@ -971,7 +979,9 @@ mod rejections {
     use http_body::Frame;
     use http_body_util::StreamBody;
     use monet::{
-        Body, BodyLimit, Form, IntoResponse, Json, JsonError, Path, Rejection, Request, Router,
+        Body, Form, IntoResponse, Json, Path, Request, Router,
+        error::{JsonError, Rejection},
+        middleware::BodyLimit,
         response::Result,
         router::{get, post},
         test_util::{TestClient, TestRequest, text},
