@@ -235,8 +235,6 @@ pub fn run<R>(
         }
         let (worker, queue) = Worker::new();
         let state = state.add(worker);
-        #[cfg(feature = "view")]
-        crate::view::enter(state.get::<crate::View>().cloned());
 
         if let Err(message) = router.validate(&state) {
             panic!("{message}");

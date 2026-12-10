@@ -961,18 +961,17 @@ mod unix_socket {
     }
 }
 
-/// `render!` finds the `View` in the state of the worker that runs the handler.
 #[cfg(feature = "view")]
 mod view {
     use std::{fs, thread};
 
-    use monet::{Page, Request, Router, Server, State, View, get, render};
+    use monet::{Page, Request, Router, Server, State, View, context, get};
 
     use super::accepting::{connect, get_and_close};
 
-    async fn hello(_req: Request) -> Page {
+    async fn hello(_req: Request, view: &View) -> Page {
         let worker = format!("{:?}", thread::current().id());
-        render!("hello.html", worker)
+        view.render("hello.html", context! { worker })
     }
 
     #[test]

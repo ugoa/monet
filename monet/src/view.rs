@@ -1,16 +1,16 @@
 //! HTML pages and other text from Jinja templates, with the `view` feature.
 //!
-//! A [`View`] loads every template in a directory. Add it to the state in the app factory, and
-//! [`render!`](crate::render) renders a page with it, from any handler, middleware or task. The
+//! A [`View`] loads every template in a directory. Add it to the state in the app factory, take it
+//! as a `&View` parameter, like any other state, and [`View::render`] renders a page with it. The
 //! templates use the Jinja syntax that [minijinja](https://docs.rs/minijinja) implements, with
 //! `{% extends %}`, `{% include %}`, blocks, macros, loops and filters:
 //!
 //! ```no_run
-//! use monet::{Page, Request, Router, Server, State, View, get, render};
+//! use monet::{Page, Request, Router, Server, State, View, context, get};
 //!
-//! async fn hello(req: Request) -> Page {
+//! async fn hello(req: Request, view: &View) -> Page {
 //!     let name = req.uri().query().unwrap_or("world");
-//!     render!("hello.html", name)
+//!     view.render("hello.html", context! { name })
 //! }
 //!
 //! // Loaded once, before the server starts, and shared by every worker.
@@ -23,7 +23,7 @@
 //! .run();
 //! ```
 
-use std::{cell::RefCell, collections::BTreeMap, fs, path::Path, sync::Arc};
+use std::{collections::BTreeMap, fs, path::Path, sync::Arc};
 
 use http::{HeaderValue, header::CONTENT_TYPE};
 use mime::Mime;
@@ -34,10 +34,7 @@ use minijinja::{
 use serde::Serialize;
 use walkdir::WalkDir;
 
-use crate::{
-    IntoResponse, NEVER_FAIL, Response, ResponseFut,
-    error::{RenderError, RenderErrorKind},
-};
+use crate::{IntoResponse, NEVER_FAIL, Response, error::RenderError};
 
 pub type Page = Result<Rendered, RenderError>;
 
@@ -69,12 +66,12 @@ impl IntoResponse for Rendered {
 
 /// The templates of an app, loaded from a directory and ready to render.
 ///
-/// Add it to the state in the app factory, and [`render!`](crate::render) uses it. Cloning it is
+/// Add it to the state in the app factory, and render with [`render`](Self::render). Cloning it is
 /// cheap, and the clones share the templates, so it can be built once and added to every worker's
 /// state.
 ///
 /// A template is named by its path in the directory, with `/` between folders, such as
-/// `index.html` or `partials/nav.html`; those are the names that `render!`, `{% extends %}` and
+/// `index.html` or `partials/nav.html`; those are the names that `render`, `{% extends %}` and
 /// `{% include %}` take.
 ///
 /// The name also decides the content type, and whether values are escaped. The last extension with
@@ -149,9 +146,9 @@ impl View {
         Self(Arc::new(env))
     }
 
-    fn render(&self, name: &str, ctx: Value) -> Page {
+    pub fn render(&self, name: &str, vars: Context) -> Page {
         let template = self.0.get_template(name).map_err(RenderError::template)?;
-        let text = template.render(ctx).map_err(RenderError::template)?;
+        let text = template.render(vars.0).map_err(RenderError::template)?;
         Ok(Rendered {
             text,
             content_type: content_type(name),
@@ -188,35 +185,18 @@ impl Default for View {
     }
 }
 
-thread_local! {
-    /// The `View` in the state of the worker that runs on this thread, which `render!` uses.
-    static CURRENT: RefCell<Option<View>> = const { RefCell::new(None) };
-}
+/// The variables that [`context!`](crate::context) collects, for [`View::render`].
+#[derive(Clone, Debug)]
+pub struct Context(Value);
 
-/// Makes `view` the one that `render!` uses on this thread.
-pub(crate) fn enter(view: Option<View>) {
-    CURRENT.set(view);
-}
-
-/// Makes `view` the current one each time `fut` is polled. Several `TestClient`s can share a
-/// thread, and the requests of each one must render with its own `View`.
-pub(crate) fn scoped(view: Option<View>, mut fut: ResponseFut<'_>) -> ResponseFut<'_> {
-    Box::pin(std::future::poll_fn(move |cx| {
-        enter(view.clone());
-        fut.as_mut().poll(cx)
-    }))
-}
-
-/// The variables that [`render!`](crate::render) collects: the named ones, and the fields of the
-/// values after `..`.
 #[doc(hidden)]
 #[derive(Default)]
-pub struct Context {
+pub struct ContextBuilder {
     vars: BTreeMap<&'static str, Value>,
     bases: Vec<Value>,
 }
 
-impl Context {
+impl ContextBuilder {
     pub fn var(mut self, name: &'static str, value: impl Serialize) -> Self {
         self.vars.insert(name, Value::from(Serde(value)));
         self
@@ -229,52 +209,28 @@ impl Context {
 
     /// The named variables come last, so they win over a field of the same name: in a merge, the
     /// last map that has a key wins.
-    fn into_value(self) -> Value {
+    pub fn build(self) -> Context {
         let vars = Value::from(self.vars);
         if self.bases.is_empty() {
-            vars
+            Context(vars)
         } else {
-            merge_maps(self.bases.into_iter().chain([vars]))
+            Context(merge_maps(self.bases.into_iter().chain([vars])))
         }
     }
 }
 
-#[doc(hidden)]
-pub fn render(name: &str, ctx: Context) -> Page {
-    CURRENT.with_borrow(|view| match view {
-        Some(view) => view.render(name, ctx.into_value()),
-        None => Err(RenderError(RenderErrorKind::NoView)),
-    })
-}
-
-/// Renders a template with the [`View`] in the worker's state, and returns a [`Page`], which is a
-/// `Result<Rendered, RenderError>` that a handler can return as it is:
-///
-/// ```no_run
-/// use monet::{Page, Request, render};
-///
-/// async fn about(_req: Request) -> Page {
-///     render!("about.html")
-/// }
-/// ```
-///
-/// The template's name comes first, and its variables follow:
+/// Collects the variables of a template, for [`View::render`]:
 ///
 /// - a name alone, such as `todos`, passes the variable of that name;
-/// - `name => value` passes any value under that name;
+/// - `name: value` passes any value under that name;
 /// - `..value` passes the fields of a struct, or the entries of a map, as variables. A named
 ///   variable wins over a field of the same name, as in Rust's struct update syntax.
 ///
-/// Each value can be anything that implements `Serialize`:
+/// Each value can be anything that implements `Serialize`. The macro borrows the values, so they
+/// can still be used after it:
 ///
 /// ```no_run
-/// use monet::{Page, Request, render};
-///
-/// #[derive(serde::Serialize)]
-/// struct Todo {
-///     title: String,
-///     done: bool,
-/// }
+/// use monet::{Page, Request, View, context};
 ///
 /// #[derive(serde::Serialize)]
 /// struct Profile {
@@ -282,74 +238,36 @@ pub fn render(name: &str, ctx: Context) -> Page {
 ///     posts: u32,
 /// }
 ///
-/// async fn todos(_req: Request) -> Page {
-///     let todos = vec![Todo { title: "write docs".into(), done: false }];
-///     render!("todos.html", todos, title => "My todos")
-/// }
-///
-/// async fn profile(_req: Request) -> Page {
+/// async fn profile(_req: Request, view: &View) -> Page {
 ///     let profile = Profile { name: "ann".into(), posts: 3 };
-///     // The template sees `{{ name }}`, `{{ posts }}` and `{{ title }}`.
-///     render!("profile.html", ..profile, title => "Profile")
+///     let tags = vec!["rust", "web"];
+///     // The template sees `{{ name }}`, `{{ posts }}`, `{{ tags }}` and `{{ title }}`.
+///     let page = view.render("profile.html", context! { tags, title: "Profile", ..profile });
+///     println!("rendered {} with {} tags", profile.name, tags.len());
+///     page
 /// }
 /// ```
-///
-/// A handler that can also fail in other ways returns monet's
-/// [`Result`](crate::response::Result), and converts the error with `?`:
-///
-/// ```no_run
-/// use monet::{Form, Rendered, Request, render, response::Result};
-///
-/// #[derive(serde::Deserialize)]
-/// struct Signup {
-///     name: String,
-/// }
-///
-/// async fn signup(req: Request) -> Result<Rendered> {
-///     let Form(Signup { name }) = req.into_form().await?;
-///     Ok(render!("welcome.html", name)?)
-/// }
-/// ```
-///
-/// The template's name decides the content type, as [`View`] describes, so other formats work the
-/// same way. [`Rendered::into_string`] gives the text alone:
-///
-/// ```no_run
-/// use monet::{Page, RenderError, Request, render};
-///
-/// async fn sitemap(_req: Request) -> Page {
-///     render!("sitemap.xml", urls => ["https://example.com/", "https://example.com/about"])
-/// }
-///
-/// fn welcome_mail(name: &str) -> Result<String, RenderError> {
-///     Ok(render!("welcome.txt", name)?.into_string())
-/// }
-/// ```
-///
-/// It renders on a worker's thread, so it works in handlers, middleware and background tasks, but
-/// not in `main` or a server job. The startup check can't see it, so a worker without a `View` only
-/// fails when it renders, with an error that says the `View` is missing.
 #[macro_export]
-macro_rules! render {
-    ($name:expr $(, $($vars:tt)*)?) => {
-        $crate::view::render($name, $crate::__view_vars!($crate::view::Context::default(); $($($vars)*)?))
+macro_rules! context {
+    ($($vars:tt)*) => {
+        $crate::__context_vars!($crate::view::ContextBuilder::default(); $($vars)*).build()
     };
 }
 
 #[doc(hidden)]
 #[macro_export]
-macro_rules! __view_vars {
+macro_rules! __context_vars {
     ($ctx:expr;) => {
         $ctx
     };
     ($ctx:expr; ..$value:expr $(, $($rest:tt)*)?) => {
-        $crate::__view_vars!($ctx.base($value); $($($rest)*)?)
+        $crate::__context_vars!($ctx.base(&$value); $($($rest)*)?)
     };
-    ($ctx:expr; $name:ident => $value:expr $(, $($rest:tt)*)?) => {
-        $crate::__view_vars!($ctx.var(stringify!($name), $value); $($($rest)*)?)
+    ($ctx:expr; $name:ident: $value:expr $(, $($rest:tt)*)?) => {
+        $crate::__context_vars!($ctx.var(stringify!($name), &$value); $($($rest)*)?)
     };
     ($ctx:expr; $name:ident $(, $($rest:tt)*)?) => {
-        $crate::__view_vars!($ctx.var(stringify!($name), $name); $($($rest)*)?)
+        $crate::__context_vars!($ctx.var(stringify!($name), &$name); $($($rest)*)?)
     };
 }
 

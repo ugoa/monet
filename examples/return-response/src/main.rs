@@ -1,5 +1,5 @@
 use http::{StatusCode, header};
-use monet::{Html, IntoResponse, Json, Page, Redirect, Request, Router, State, View, get, render};
+use monet::{Html, IntoResponse, Json, Page, Redirect, Request, Router, State, View, context, get};
 use serde_json::{Value, json};
 
 async fn str(_req: Request) -> &'static str {
@@ -19,12 +19,12 @@ async fn html(_req: Request) -> Html<&'static str> {
 }
 
 /// The template's name sets the `Content-Type`: `text/html` here, `text/plain` for robots.txt.
-async fn page(_req: Request) -> Page {
-    render!("page.html", title => "Hello from a template")
+async fn page(_req: Request, view: &View) -> Page {
+    view.render("page.html", context! { title: "Hello from a template" })
 }
 
-async fn robots(_req: Request) -> Page {
-    render!("robots.txt", private => "/admin")
+async fn robots(_req: Request, view: &View) -> Page {
+    view.render("robots.txt", context! { private: "/admin" })
 }
 
 async fn json(_req: Request) -> Json<Value> {

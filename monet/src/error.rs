@@ -212,11 +212,6 @@ pub struct RenderError(pub(crate) RenderErrorKind);
 #[cfg(feature = "view")]
 #[derive(ThisError, Debug)]
 pub(crate) enum RenderErrorKind {
-    #[error(
-        "There is no `View` on this thread. Add one to the state in the app factory; `render!` \
-         works in handlers, middleware and jobs, which run on a worker's thread"
-    )]
-    NoView,
     #[error("Failed to render a template: {0}")]
     Template(#[source] minijinja::Error),
 }

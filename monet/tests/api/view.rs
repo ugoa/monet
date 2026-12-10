@@ -1,5 +1,6 @@
 use std::{
     cell::RefCell,
+    collections::BTreeMap,
     fs,
     path::PathBuf,
     sync::atomic::{AtomicU32, Ordering},
@@ -8,10 +9,11 @@ use std::{
 use http::{StatusCode, header};
 use serde::Serialize;
 use monet::{
-    IntoResponse, Page, Rendered, Request, Router, State, View, Worker, block_on, get, post,
-    render,
+    IntoResponse, Page, Rendered, Request, Router, State, View, Worker, block_on, context, get,
+    post,
     response::Result,
     test_util::{TestClient, text},
+    view::Context,
 };
 
 /// A directory of templates that's removed at the end of the test.
@@ -34,9 +36,8 @@ impl Views {
         Self(dir)
     }
 
-    /// Calls `page` in a handler of an app with these templates.
-    fn render(&self, page: impl Fn() -> Page + 'static) -> Page {
-        in_handler(State::new().add(View::new(&self.0)), page)
+    fn render(&self, name: &str, vars: Context) -> Page {
+        View::new(&self.0).render(name, vars)
     }
 }
 
@@ -44,19 +45,6 @@ impl Drop for Views {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
-}
-
-/// Calls `page` in a handler, because `render!` works only there, and returns its result.
-fn in_handler(state: State, page: impl Fn() -> Page + 'static) -> Page {
-    struct Output(RefCell<Option<Page>>);
-    let handler = async move |_: Request, output: &Output| {
-        *output.0.borrow_mut() = Some(page());
-        "done"
-    };
-    let state = state.add(Output(RefCell::default()));
-    let client = TestClient::new((Router::new().at("/", get(handler)), state));
-    block_on(client.get("/"));
-    client.state().expect::<Output>().0.take().unwrap()
 }
 
 fn panic_message(f: impl FnOnce() + std::panic::UnwindSafe) -> String {
@@ -90,7 +78,7 @@ fn a_handler_renders_a_page_with_the_workers_view() {
             "<li>{{ todo.title }}{% if todo.done %} (done){% endif %}</li>",
         ),
     ]);
-    async fn list(_: Request) -> Page {
+    async fn list(_: Request, view: &View) -> Page {
         let todos = vec![
             Todo {
                 title: "write docs",
@@ -101,7 +89,7 @@ fn a_handler_renders_a_page_with_the_workers_view() {
                 done: false,
             },
         ];
-        render!("todos/list.html", todos, owner => "ann")
+        view.render("todos/list.html", context! { todos, owner: "ann" })
     }
     let state = State::new().add(View::new(&dir.0));
     let client = TestClient::new((Router::new().at("/", get(list)), state));
@@ -121,29 +109,48 @@ fn a_handler_renders_a_page_with_the_workers_view() {
 }
 
 #[test]
-fn the_fields_of_a_struct_become_variables_and_named_ones_win() {
+fn the_fields_of_a_struct_or_the_entries_of_a_map_become_variables() {
     let dir = Views::new(&[(
         "todo.html",
         "{{ title }}{% if not done %} (to do){% endif %}",
     )]);
-    const TODO: Todo = Todo {
+    let todo = Todo {
         title: "ship",
         done: false,
     };
-    let page = dir.render(|| render!("todo.html", ..TODO));
+    let page = dir.render("todo.html", context! { ..todo });
     assert_eq!(page.unwrap().into_string(), "ship (to do)");
-    let page = dir.render(|| render!("todo.html", title => "release", ..TODO));
+    let page = dir.render(
+        "todo.html",
+        context! { ..BTreeMap::from([("title", "release")]) },
+    );
     assert_eq!(page.unwrap().into_string(), "release (to do)");
 }
 
 #[test]
-fn a_template_needs_no_variables_and_a_trailing_comma_is_fine() {
-    let dir = Views::new(&[("about.html", "about"), ("hi.html", "hi {{ name }}")]);
-    let page = dir.render(|| render!("about.html"));
+fn context_collects_names_values_and_fields_and_named_ones_win() {
+    let dir = Views::new(&[(
+        "todo.html",
+        "{{ owner }}: {{ title }}{% if not done %} (to do){% endif %}",
+    )]);
+    let todo = Todo {
+        title: "ship",
+        done: false,
+    };
+    let owner = "ann";
+    let page = dir.render("todo.html", context! { owner, ..todo });
+    assert_eq!(page.unwrap().into_string(), "ann: ship (to do)");
+    // The macro borrows `owner` and `todo`, so they can still be used.
+    let vars = context! { ..todo, title: String::from("release"), owner: "bob", };
+    let page = dir.render("todo.html", vars);
+    assert_eq!(page.unwrap().into_string(), "bob: release (to do)");
+}
+
+#[test]
+fn a_template_needs_no_variables() {
+    let dir = Views::new(&[("about.html", "about")]);
+    let page = dir.render("about.html", context! {});
     assert_eq!(page.unwrap().into_string(), "about");
-    let name = "ann";
-    let page = dir.render(move || render!("hi.html", name,));
-    assert_eq!(page.unwrap().into_string(), "hi ann");
 }
 
 #[test]
@@ -172,8 +179,8 @@ fn the_name_decides_the_content_type_and_the_escaping() {
         ("data.json", "application/json", false),
     ];
     let dir = Views::new(&cases.map(|(name, ..)| (name, "{{ v }}")));
-    async fn page(req: Request) -> Page {
-        render!(&req.uri().path()[1..], v => "<b>")
+    async fn page(req: Request, view: &View) -> Page {
+        view.render(&req.uri().path()[1..], context! { v: "<b>" })
     }
     let state = State::new().add(View::new(&dir.0));
     let client = TestClient::new((Router::new().at("/{*name}", get(page)), state));
@@ -198,15 +205,15 @@ fn an_included_template_is_escaped_by_its_own_name() {
         ("nav.j2", "{{ v }}"),
         ("note.txt", "{{ v }}"),
     ]);
-    let page = dir.render(|| render!("page.html", v => "<b>"));
+    let page = dir.render("page.html", context! { v: "<b>" });
     assert_eq!(page.unwrap().into_string(), "&lt;b&gt; <b> &lt;b&gt;");
 }
 
 #[test]
 fn a_header_in_front_replaces_the_content_type() {
     let dir = Views::new(&[("feed.xml", "<feed/>")]);
-    async fn feed(_: Request) -> Result<impl IntoResponse> {
-        let feed = render!("feed.xml")?;
+    async fn feed(_: Request, view: &View) -> Result<impl IntoResponse + use<>> {
+        let feed = view.render("feed.xml", context! {})?;
         Ok(([(header::CONTENT_TYPE, "application/atom+xml")], feed))
     }
     let state = State::new().add(View::new(&dir.0));
@@ -226,11 +233,11 @@ fn a_render_error_is_a_500_that_hides_the_details() {
         "page.html",
         "<p>secret markup</p>{{ undefined_function() }}",
     )]);
-    async fn page(_: Request) -> Page {
-        render!("page.html")
+    async fn page(_: Request, view: &View) -> Page {
+        view.render("page.html", context! {})
     }
-    async fn missing(_: Request) -> Result<Rendered> {
-        Ok(render!("nowhere.html")?)
+    async fn missing(_: Request, view: &View) -> Result<Rendered> {
+        Ok(view.render("nowhere.html", context! {})?)
     }
     let router = Router::new()
         .at("/page", get(page))
@@ -250,55 +257,19 @@ fn a_render_error_is_a_500_that_hides_the_details() {
 #[test]
 fn the_error_names_the_template() {
     let dir = Views::new(&[("page.html", "line one\n{{ undefined_function() }}")]);
-    let page = dir.render(|| render!("page.html"));
+    let page = dir.render("page.html", context! {});
     let message = page.unwrap_err().to_string();
     assert!(message.contains("page.html"), "{message}");
     assert!(message.contains(":2"), "{message}");
 }
 
 #[test]
-fn a_worker_without_a_view_fails_when_it_renders() {
-    async fn page(_: Request) -> Page {
-        render!("page.html")
+#[should_panic(expected = "needs the state `monet::view::View`")]
+fn a_handler_that_takes_a_view_needs_one_in_the_state() {
+    async fn page(_: Request, view: &View) -> Page {
+        view.render("page.html", context! {})
     }
-    let client = TestClient::new(Router::new().at("/", get(page)));
-    block_on(async {
-        let resp = client.get("/").await;
-        assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
-    });
-
-    let page = in_handler(State::new(), || render!("page.html"));
-    let message = page.unwrap_err().to_string();
-    assert!(
-        message.contains("There is no `View` on this thread"),
-        "{message}"
-    );
-}
-
-#[test]
-fn clients_on_one_thread_each_render_with_their_own_view() {
-    let english = Views::new(&[("hi.html", "hello")]);
-    let french = Views::new(&[("hi.html", "bonjour")]);
-    async fn hi(_: Request) -> Page {
-        render!("hi.html")
-    }
-    let client = |dir: &Views| {
-        let state = State::new().add(View::new(&dir.0));
-        TestClient::new((Router::new().at("/", get(hi)), state))
-    };
-    let (en, fr) = (client(&english), client(&french));
-
-    let get = || {
-        http::Request::get("/")
-            .body(monet::body::Body::empty())
-            .unwrap()
-    };
-    block_on(async {
-        // Both requests are sent before either response is awaited.
-        let (to_en, to_fr) = (en.send(get()), fr.send(get()));
-        assert_eq!(text(to_fr.await).await, "bonjour");
-        assert_eq!(text(to_en.await).await, "hello");
-    });
+    TestClient::new(Router::new().at("/", get(page)));
 }
 
 #[test]
@@ -306,9 +277,9 @@ fn a_background_task_renders_too() {
     struct Sent(RefCell<String>);
     let dir = Views::new(&[("mail.txt", "dear {{ name }}")]);
     async fn signup(_: Request, worker: &Worker) -> &'static str {
-        worker.spawn(async |sent: &Sent| {
-            let name = "ann";
-            *sent.0.borrow_mut() = render!("mail.txt", name).unwrap().into_string();
+        worker.spawn(async |sent: &Sent, view: &View| {
+            let page = view.render("mail.txt", context! { name: "ann" });
+            *sent.0.borrow_mut() = page.unwrap().into_string();
         });
         "ok"
     }
@@ -319,8 +290,6 @@ fn a_background_task_renders_too() {
 
     block_on(async {
         client.post("/").await;
-        // A client without a `View` ran last on this thread, so `run_tasks` must set its own.
-        TestClient::new(Router::new()).get("/").await;
         client.run_tasks().await;
     });
     assert_eq!(*client.state().expect::<Sent>().0.borrow(), "dear ann");
@@ -360,10 +329,10 @@ fn hidden_files_and_folders_are_skipped() {
         (".git/HEAD", "{% if"),
     ]);
     assert_eq!(
-        dir.render(|| render!("page.html")).unwrap().into_string(),
+        dir.render("page.html", context! {}).unwrap().into_string(),
         "page"
     );
-    assert!(dir.render(|| render!(".git/HEAD")).is_err());
+    assert!(dir.render(".git/HEAD", context! {}).is_err());
 }
 
 #[cfg(unix)]
@@ -376,7 +345,7 @@ fn links_are_followed_except_hidden_ones() {
     symlink(&shared.0, dir.0.join("shared")).unwrap();
     // Emacs marks a file that is being edited with a link like this one, which leads nowhere.
     symlink("user@host.1234", dir.0.join(".#page.html")).unwrap();
-    let page = dir.render(|| render!("page.html"));
+    let page = dir.render("page.html", context! {});
     assert_eq!(page.unwrap().into_string(), "nav");
 
     symlink("nowhere.html", dir.0.join("broken.html")).unwrap();
@@ -391,8 +360,8 @@ fn links_are_followed_except_hidden_ones() {
 #[test]
 fn the_directory_itself_can_be_hidden() {
     let dir = Views::new(&[(".templates/page.html", "page")]);
-    let state = State::new().add(View::new(dir.0.join(".templates")));
-    let page = in_handler(state, || render!("page.html"));
+    let view = View::new(dir.0.join(".templates"));
+    let page = view.render("page.html", context! {});
     assert_eq!(page.unwrap().into_string(), "page");
 }
 

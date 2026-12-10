@@ -96,8 +96,6 @@ impl TestClient {
         let req = req.into();
         let head = req.method() == Method::HEAD;
         let response = self.router.dispatch(req, &self.state);
-        #[cfg(feature = "view")]
-        let response = crate::view::scoped(self.state.get::<crate::View>().cloned(), response);
         if !head {
             return response;
         }
@@ -158,8 +156,6 @@ impl TestClient {
     pub async fn run_tasks(&self) {
         let mut tasks = FutureGroup::<TaskFut<'_>>::new();
         poll_fn(|cx| {
-            #[cfg(feature = "view")]
-            crate::view::enter(self.state.get::<crate::View>().cloned());
             // Each poll starts the tasks that were queued, so the last one leaves the queue empty.
             while self.queue.poll(cx, &self.state, &mut tasks).is_ready() {}
             if tasks.is_empty() {

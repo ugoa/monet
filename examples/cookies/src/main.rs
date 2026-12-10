@@ -6,9 +6,9 @@ use std::{
 
 use http::StatusCode;
 use monet::{
-    Form, IntoResponse, Page, Redirect, Request, Response, Router, State, View,
+    Form, IntoResponse, Page, Redirect, Request, Response, Router, State, View, context,
     cookie::{self, Cookie, SameSite},
-    get, post, render,
+    get, post,
     response::Result,
 };
 use serde::Deserialize;
@@ -49,12 +49,13 @@ impl Sessions {
     }
 }
 
-async fn home(req: Request, sessions: &Sessions) -> Page {
+async fn home(req: Request, sessions: &Sessions, view: &View) -> Page {
     let theme = match req.cookie(THEME) {
         Some(theme) if theme.value() == "dark" => "dark",
         _ => "light",
     };
-    render!("index.html", theme, user => sessions.user(&req))
+    let user = sessions.user(&req);
+    view.render("index.html", context! { theme, user })
 }
 
 async fn me(req: Request, sessions: &Sessions) -> Response {
