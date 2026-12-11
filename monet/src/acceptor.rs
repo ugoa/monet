@@ -214,7 +214,7 @@ impl Acceptor {
         } else {
             ""
         };
-        info!(target: "monet::server", "started {n} worker(s) on {}{hint}", runtime::NAME);
+        info!(target: "monet::server", "started {n} worker(s) on {}{hint}", runtime::RUNTIME_NAME);
         control.ready.fire();
 
         let guard = signals.then(|| watch_signals(control));
