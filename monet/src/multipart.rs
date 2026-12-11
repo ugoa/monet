@@ -24,7 +24,7 @@ pub struct Multipart(multer::Multipart<'static>);
 
 #[derive(Debug)]
 pub struct Field<'a> {
-    // `None` only after it is being taken and consumed
+    // `None` only after `take` moved the field out, which also consumes `self`.
     inner: Option<multer::Field<'static>>,
     _form: PhantomData<&'a mut Multipart>,
 }
@@ -49,7 +49,8 @@ impl Request {
         if self.body.size_hint().lower() > limit {
             return Err(MultipartError::TooLarge { limit });
         }
-        // `multer` asks for a `Send` stream, but monet body is non-Send, hence the wrapping.
+        // `multer` asks for a `Send` stream, but monet's body isn't `Send`. `SendWrapper` panics if
+        // the stream is used on another thread, which can't happen on a worker.
         let stream = SendWrapper::new(BodyDataStream::new(self.body));
         let constraints = Constraints::new().size_limit(SizeLimit::new().whole_stream(limit));
         Ok(Multipart(multer::Multipart::with_constraints(

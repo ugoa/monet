@@ -45,7 +45,7 @@ pub struct ServeDir<B = FsBackend> {
     buf_chunk_size: NonZeroUsize,
     ignore_multi_range_requests: bool,
     precompressed_variants: Option<PrecompressedVariants>,
-    // This is used to specialize implementation for single files
+    // A `ServeFile` is a `ServeDir` with the `SingleFile` variant.
     variant: ServeVariant,
     backend: B,
 }
@@ -79,7 +79,8 @@ impl ServeVariant {
                 for component in path_decoded.components() {
                     match component {
                         Component::Normal(comp) => {
-                            // protect against paths like `/foo/c:/bar/baz` (#204)
+                            // Windows reads a part like `c:` in `/foo/c:/bar` as a drive, which
+                            // would make the path absolute (tower-http issue #204).
                             if Path::new(&comp)
                                 .components()
                                 .all(|c| matches!(c, Component::Normal(_)))

@@ -262,7 +262,8 @@ mod tests {
                 "closed"
             };
             let run = async { (tasks.run(connection).await, done.get()) };
-            // Opens the task's way out only after `run` has had a few chances to return.
+            // Lets the task finish only after `run` has been polled a few times, so `run` must wait
+            // for it after the connection has closed.
             let open_later = async {
                 for _ in 0..3 {
                     futures_lite::future::yield_now().await;
@@ -304,7 +305,7 @@ mod tests {
                 (run, idle).race().await,
                 "the connection should become idle"
             );
-            // Idle only from when the task finished, three limits in, and then for one limit.
+            // The idle time starts when the task finishes, after three limits, and lasts one limit.
             assert!(start.elapsed() >= limit * 4, "{:?}", start.elapsed());
         });
     }

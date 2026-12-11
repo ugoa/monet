@@ -123,8 +123,8 @@ impl Listener {
 // socket2's accept keeps the blocking mode that std's accept gave. mio's makes the stream non-blocking.
 fn accept_tcp(listener: &TcpListener) -> io::Result<TcpStream> {
     let stream = TcpStream::from(SockRef::from(listener).accept()?.0);
-    // Without TCP_NODELAY, a body written after the head waits for the client's delayed ACK,
-    // Ref: https://github.com/tower-rs/tower-http/issues/352
+    // Without TCP_NODELAY, a body written after the head waits for the client's delayed ACK.
+    // See https://github.com/tower-rs/tower-http/issues/352.
     let _ = stream.set_nodelay(true);
     Ok(stream)
 }
@@ -283,7 +283,8 @@ impl Acceptor {
         }
     }
 
-    // Dispatch new conection to workers in round-robin fashion
+    // Sends the connection to the workers in turn. A worker that has stopped is dropped from the
+    // list, and the next one gets the connection. Returns false when no worker is left.
     fn dispatch(&mut self, mut stream: Stream) -> bool {
         while !self.workers.is_empty() {
             let i = self.next % self.workers.len();

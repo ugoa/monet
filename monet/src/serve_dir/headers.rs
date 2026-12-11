@@ -282,7 +282,7 @@ mod tests {
         let mut count = 0;
         let found = for_each_etag(b"\"a\", \"b\", \"c\"", |_tag| {
             count += 1;
-            count == 2 // match on second tag
+            count == 2 // Stop at the second tag.
         });
         assert!(found);
         assert_eq!(count, 2);

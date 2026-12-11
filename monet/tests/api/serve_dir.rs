@@ -200,7 +200,7 @@ async fn only_precompressed_variant_existing() {
 
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
 
-    // Should reply with gzipped file if client supports it
+    // A client that accepts gzip gets the gzipped file.
     let request = Request::builder()
         .uri("/only_gzipped.txt")
         .header("Accept-Encoding", "gzip")
@@ -230,7 +230,7 @@ async fn missing_precompressed_variant_fallbacks_to_uncompressed() {
     let res = svc.oneshot(request).await.unwrap();
 
     assert_eq!(res.headers()["content-type"], "text/plain");
-    // Uncompressed file is served because compressed version is missing
+    // There is no gzipped copy, so the file is sent uncompressed.
     assert!(res.headers().get("content-encoding").is_none());
 
     let body = res.into_body().collect().await.unwrap().to_bytes();
@@ -252,7 +252,7 @@ async fn missing_precompressed_variant_fallbacks_to_uncompressed_for_head_reques
 
     assert_eq!(res.headers()["content-type"], "text/plain");
     assert_eq!(res.headers()["content-length"], "10");
-    // Uncompressed file is served because compressed version is missing
+    // There is no gzipped copy, so the file is sent uncompressed.
     assert!(res.headers().get("content-encoding").is_none());
 
     assert!(res.into_body().frame().await.is_none());
@@ -351,15 +351,13 @@ async fn not_found() {
 async fn not_found_when_not_a_directory() {
     let svc = ServeDir::new(TEST_FILES_DIR);
 
-    // `index.html` is a file, and we are trying to request
-    // it as a directory.
+    // `index.html` is a file, so nothing can be inside it.
     let req = Request::builder()
         .uri("/index.html/some_file")
         .body(Body::empty())
         .unwrap();
     let res = svc.oneshot(req).await.unwrap();
 
-    // This should lead to a 404
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
     assert!(res.headers().get(header::CONTENT_TYPE).is_none());
 
@@ -524,7 +522,7 @@ where
 
 #[async_test]
 async fn access_cjk_percent_encoded_uri_path() {
-    // percent encoding present of 你好世界.txt
+    // `你好世界.txt`, percent-encoded.
     let cjk_filename_encoded = "%E4%BD%A0%E5%A5%BD%E4%B8%96%E7%95%8C.txt";
 
     let svc = ServeDir::new(TEST_FILES_DIR);
@@ -724,7 +722,7 @@ async fn read_partial_accepts_out_of_bounds_range() {
 
     assert_eq!(res.status(), StatusCode::PARTIAL_CONTENT);
     let file_contents = std::fs::read(README_PATH).unwrap();
-    // Out of bounds range gives all bytes
+    // The range ends past the file, so it is cut at the file's last byte.
     assert_eq!(
         res.headers()["content-range"],
         &format!(
@@ -1000,7 +998,7 @@ async fn accept_encoding_identity() {
         .unwrap();
     let res = svc.oneshot(req).await.unwrap();
     assert_eq!(res.status(), StatusCode::OK);
-    // Identity encoding should not be included in the response headers
+    // `identity` means no encoding, so the response has no Content-Encoding.
     assert!(res.headers().get("content-encoding").is_none());
 }
 
@@ -1291,7 +1289,7 @@ async fn root_with_trailing_slash_serves_appends_index_html() {
     assert_eq!(body, "<b>HTML!</b>\n");
 }
 
-// Regression test for the Windows directory-traversal fix in #204 (tracked by #251):
+// Regression test for the Windows directory traversal of tower-http issues #204 and #251:
 // a drive-letter prefix such as `C:` must not be served as an absolute path.
 #[async_test]
 async fn reject_windows_drive_prefixed_path() {
@@ -1330,7 +1328,8 @@ async fn reject_percent_encoded_windows_drive_prefixed_path() {
 }
 
 // Regression test for https://github.com/tower-rs/tower-http/issues/664
-// Accept-Encoding: identity should not cause extension stripping
+// `Accept-Encoding: identity` must not strip the file's extension as if it were a
+// precompressed one.
 #[async_test]
 async fn identity_encoding_does_not_strip_extension() {
     let svc = ServeDir::new("./tests/data");
@@ -1497,7 +1496,7 @@ async fn html_as_default_extension_not_found() {
 async fn html_as_default_extension_does_not_apply_when_extension_present() {
     let svc = ServeDir::new(TEST_FILES_DIR).html_as_default_extension(true);
 
-    // Request a file that exists with its extension; should serve normally
+    // The file exists with its extension, so it is sent without `.html` added.
     let req = Request::builder()
         .uri("/precompressed.txt")
         .body(Body::empty())

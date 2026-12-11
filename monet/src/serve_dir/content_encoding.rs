@@ -31,7 +31,8 @@ pub(crate) trait SupportedEncodings: Copy {
     fn zstd(&self) -> bool;
 }
 
-// This enum's variants are ordered from least to most preferred.
+// Ordered from least to most preferred, so that between equal q-values the derived `Ord` picks the
+// preferred encoding.
 #[derive(Copy, Clone, Debug, Ord, PartialOrd, PartialEq, Eq)]
 pub(crate) enum Encoding {
     #[allow(dead_code)]
@@ -106,7 +107,7 @@ impl Encoding {
 }
 
 // Allowed q-values are numbers between 0 and 1 with at most 3 digits in the fractional part. They
-// are presented here as an unsigned integer between 0 and 1000.
+// are stored here as thousandths: an integer between 0 and 1000.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct QValue(u16);
 
@@ -116,7 +117,7 @@ impl QValue {
         Self(1000)
     }
 
-    // Parse a q-value as specified in RFC 7231 section 5.3.1.
+    // Parses a q-value (RFC 9110, section 12.4.2).
     fn parse(s: &str) -> Option<Self> {
         let mut c = s.chars();
         // Parse "q=" (case-insensitively).
@@ -156,7 +157,6 @@ impl QValue {
                     if factor < 1 {
                         return None;
                     }
-                    // Add the digit's value multiplied by `factor` to `value`.
                     value += factor * (n as u16 - '0' as u16);
                 }
                 None => {

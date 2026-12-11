@@ -446,9 +446,8 @@ async fn serve(
             #[cfg(feature = "ws")]
             builder.enable_connect_protocol();
             let conn = builder.serve_connection(io, service);
-            // An HTTP/2 connection with no request in flight for as long as a client has for a
-            // request's headers closes, as an HTTP/1.1 connection waiting for its next request
-            // does.
+            // An HTTP/2 connection closes when no request is in flight for the header read timeout,
+            // just as an HTTP/1.1 connection closes while it waits for its next request.
             let idle = async {
                 match header_read_timeout {
                     Some(limit) => tasks.idle_for(limit).await,
