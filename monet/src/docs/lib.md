@@ -31,7 +31,7 @@ fn main() {
 so every worker gets its own router and its own state, and no two workers ever touch the same
 value by accident.
 
-# Routing
+# Router
 
 A [`Router`] maps paths to handlers. Each path gets a route, which picks a handler by HTTP method,
 and routers can be nested under a prefix or merged into one:
