@@ -1,3 +1,11 @@
+use crate::{
+    runtime,
+    shutdown::{Control, ShutdownHandle, SignalGuard, watch_signals},
+};
+use futures::channel::mpsc as futures_mpsc;
+use mio::{Events, Interest, Poll, Token, Waker, event::Source, net::TcpListener};
+use socket2::{Domain, Protocol, SockRef, Socket, Type};
+use std::os::unix::fs::FileTypeExt;
 use std::{
     fmt, io,
     net::{SocketAddr, TcpStream},
@@ -5,23 +13,15 @@ use std::{
     thread,
     time::Duration,
 };
+use tracing::{error, info};
+
+#[cfg(unix)]
+use mio::net::UnixListener;
 #[cfg(unix)]
 use std::{
     fs,
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
-};
-
-use futures::channel::mpsc as futures_mpsc;
-use mio::{Events, Interest, Poll, Token, Waker, event::Source, net::TcpListener};
-#[cfg(unix)]
-use mio::net::UnixListener;
-use socket2::{Domain, Protocol, SockRef, Socket, Type};
-use tracing::{error, info};
-
-use crate::{
-    runtime,
-    shutdown::{Control, ShutdownHandle, SignalGuard, watch_signals},
 };
 
 const BACKLOG: i32 = 1024;
@@ -61,7 +61,9 @@ pub(super) fn bind_unix(path: &Path) -> UnixListener {
 /// socket isn't, and neither is a file that isn't a socket.
 #[cfg(unix)]
 fn bind_unix_socket(path: &Path) -> io::Result<UnixListener> {
-    if is_stale_socket(path) {
+    let stale_socket = fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_socket())
+        && UnixStream::connect(path).is_err_and(|e| e.kind() == io::ErrorKind::ConnectionRefused);
+    if stale_socket {
         fs::remove_file(path)?;
     }
     let socket = Socket::new(Domain::UNIX, Type::STREAM, None)?;
@@ -69,15 +71,6 @@ fn bind_unix_socket(path: &Path) -> io::Result<UnixListener> {
     socket.listen(BACKLOG)?;
     socket.set_nonblocking(true)?;
     Ok(UnixListener::from_std(socket.into()))
-}
-
-/// Whether `path` is a socket file that nothing listens on.
-#[cfg(unix)]
-fn is_stale_socket(path: &Path) -> bool {
-    use std::os::unix::fs::FileTypeExt;
-
-    fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_socket())
-        && UnixStream::connect(path).is_err_and(|e| e.kind() == io::ErrorKind::ConnectionRefused)
 }
 
 pub(super) enum Listener {
@@ -393,7 +386,7 @@ mod tests {
             drop(std::os::unix::net::UnixListener::bind(&path).unwrap());
             assert!(path.exists());
 
-            let _listener = bind_unix_socket(&path).unwrap();
+            let _listener = bind_unix(&path);
             assert!(UnixStream::connect(&path).is_ok());
             fs::remove_file(path).unwrap();
         }
