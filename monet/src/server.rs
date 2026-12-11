@@ -448,14 +448,16 @@ fn spawn_workers<R, F, B>(
             }
             guard
         };
+
         if tasks.is_empty() {
-            return accept();
+            accept()
+        } else {
+            let acceptor = scope.spawn(accept);
+            task::run(tasks, &shutdown.control, shutdown.timeout);
+            acceptor
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
         }
-        let acceptor = scope.spawn(accept);
-        task::run(tasks, &shutdown.control, shutdown.timeout);
-        acceptor
-            .join()
-            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
     });
 }
 
