@@ -53,7 +53,7 @@ fn main() {
         (router, State::new().add(Visits::default()))
     })
     .bind("127.0.0.1:9527")
-    .job(async |shutdown: &ShutdownHandle| {
+    .spawn(async |shutdown: &ShutdownHandle| {
         shutdown.started().await;
         sleep(Duration::from_secs(1)).await;
         println!("cleaned up after {:?}", started.elapsed());

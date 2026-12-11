@@ -46,6 +46,6 @@ fn main() {
     })
     .bind("127.0.0.1:9527")
     .workers(2)
-    .job(flush_metrics)
+    .spawn(flush_metrics)
     .run();
 }

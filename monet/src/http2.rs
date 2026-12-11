@@ -24,10 +24,9 @@ use std::{
 
 use bytes::Bytes;
 use futures_concurrency::future::FutureGroup;
+use futures_util::future::LocalBoxFuture;
 
 use crate::{runtime::Protocol, stream::StreamExt};
-
-type Task<'a> = Pin<Box<dyn Future<Output = ()> + 'a>>;
 
 /// The executor of one HTTP/2 connection, whose tasks may borrow for `'a`.
 #[derive(Clone, Default)]
@@ -35,7 +34,7 @@ pub(crate) struct Tasks<'a>(Rc<RefCell<Spawned<'a>>>);
 
 struct Spawned<'a> {
     /// The tasks that hyper spawned since `run` last took them.
-    new: Vec<Task<'a>>,
+    new: Vec<LocalBoxFuture<'a, ()>>,
     /// Wakes `run` to pick up a new task.
     waker: Option<Waker>,
     /// Since when no task has been running, or `None` while one is.

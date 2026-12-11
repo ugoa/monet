@@ -10,6 +10,7 @@ use compio::{
     net::TcpStream,
     tls::MaybeTlsStream,
 };
+use futures_util::future::LocalBoxFuture;
 use send_wrapper::SendWrapper;
 
 use super::Protocol;
@@ -83,7 +84,7 @@ impl hyper::rt::Timer for Timer {
     }
 }
 
-struct Sleep(SendWrapper<Pin<Box<dyn Future<Output = ()>>>>);
+struct Sleep(SendWrapper<LocalBoxFuture<'static, ()>>);
 
 impl Future for Sleep {
     type Output = ();

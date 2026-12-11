@@ -22,7 +22,6 @@ pub mod test_util;
 
 mod runtime;
 mod acceptor;
-mod job;
 mod worker;
 mod wrappers;
 mod shutdown;

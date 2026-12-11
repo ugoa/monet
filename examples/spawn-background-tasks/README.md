@@ -1,15 +1,15 @@
-# Spawn Jobs and Tasks
+# Spawn Server and Worker Tasks
 
 Work outside a request:
 
 - `monet::block_on` runs async setup, such as a migration, before the server starts.
-- A server job runs once every worker has started: a future, an async function, or one that takes
-  the `ShutdownHandle`. A graceful stop waits for it. Jobs run on the thread that calls `run`, so
-  they can borrow from `main` and needn't be `Send`.
+- `Server::spawn` runs a server task once every worker has started: a future, an async function,
+  or one that takes the `ShutdownHandle`. A graceful stop waits for it. Server tasks run on the
+  thread that calls `run`, so they can borrow from `main` and needn't be `Send`.
 - A handler spawns a background task with `worker.spawn`: a future, or a closure that borrows the
   worker's state. It runs on that worker after the response has gone out.
 
-monet logs each job and task as it starts and finishes.
+monet logs each server task and worker task as it starts and finishes.
 
 ## Usage
 

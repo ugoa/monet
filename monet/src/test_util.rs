@@ -44,14 +44,13 @@ use std::{
 };
 
 use futures_concurrency::future::FutureGroup;
+use futures_util::future::LocalBoxFuture;
 use http::{HeaderName, HeaderValue, Method};
 use http_body_util::BodyExt;
 
 use crate::{
-    Request, Response, ResponseFut, Router, ShutdownHandle, State, Worker,
-    body::Body,
-    shutdown::Control,
-    worker::{Queue, TaskFut},
+    Request, Response, ResponseFut, Router, ShutdownHandle, State, Worker, body::Body,
+    shutdown::Control, worker::Queue,
 };
 
 /// Server types that the tests in `monet/tests` name, which the crate root does not export.
@@ -157,7 +156,7 @@ impl TestClient {
     /// Runs the background tasks that handlers have spawned, and the tasks that those tasks spawn,
     /// until none is left.
     pub async fn run_tasks(&self) {
-        let mut tasks = FutureGroup::<TaskFut<'_>>::new();
+        let mut tasks = FutureGroup::<LocalBoxFuture<'_, ()>>::new();
         poll_fn(|cx| {
             // Each poll starts the tasks that were queued, so the last one leaves the queue empty.
             while self.queue.poll(cx, &self.state, &mut tasks).is_ready() {}

@@ -20,7 +20,9 @@ use async_tungstenite::{
         protocol::{Role, WebSocketConfig},
     },
 };
-use futures_util::{AsyncWrite, FutureExt, Sink, SinkExt, Stream, StreamExt};
+use futures_util::{
+    AsyncWrite, FutureExt, Sink, SinkExt, Stream, StreamExt, future::LocalBoxFuture,
+};
 use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 use hyper::{
     body::Incoming,
@@ -342,7 +344,7 @@ pub struct WebSocket {
 /// The pings that [`WebSocketUpgrade::keepalive`] sends.
 struct Keepalive {
     interval: Duration,
-    next_ping: Pin<Box<dyn Future<Output = ()>>>,
+    next_ping: LocalBoxFuture<'static, ()>,
     /// Whether the client has sent anything since the last ping.
     answered: bool,
     /// Whether the last ping still needs flushing.
@@ -513,10 +515,9 @@ impl Sink<Message> for WebSocket {
     }
 }
 
-type SocketFut<'a> = Pin<Box<dyn Future<Output = ()> + 'a>>;
 /// A WebSocket that a handler accepted, to run once the connection hands the socket over.
-pub(crate) type SocketTask = Box<dyn for<'a> FnOnce(&'a State) -> SocketFut<'a>>;
-type Callback = Box<dyn for<'a> FnOnce(WebSocket, &'a State) -> SocketFut<'a>>;
+pub(crate) type SocketTask = Box<dyn for<'a> FnOnce(&'a State) -> LocalBoxFuture<'a, ()>>;
+type Callback = Box<dyn for<'a> FnOnce(WebSocket, &'a State) -> LocalBoxFuture<'a, ()>>;
 
 /// Where a request that asks for an upgrade keeps the WebSocket task that its handler starts, so
 /// that the connection can run it: an HTTP/1.1 connection once hyper hands the connection over,

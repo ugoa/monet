@@ -83,9 +83,9 @@ fn main() {
     })
     .bind("127.0.0.1:9527")
     .workers(2)
-    .job(announce("v1.2.3"))
-    .job(warm_up)
-    .job(heartbeat)
-    .job(async || println!("ready after {:?}", started.elapsed()))
+    .spawn(announce("v1.2.3"))
+    .spawn(warm_up)
+    .spawn(heartbeat)
+    .spawn(async || println!("ready after {:?}", started.elapsed()))
     .run();
 }

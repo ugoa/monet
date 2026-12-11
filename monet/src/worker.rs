@@ -20,7 +20,7 @@ use futures::{
     future::{Either, Shared, pending, poll_fn, select},
 };
 use futures_concurrency::future::{FutureGroup, Race};
-use futures_util::{FutureExt, Stream};
+use futures_util::{FutureExt, Stream, future::LocalBoxFuture};
 use hyper::{server::conn::http1, service::service_fn};
 use tracing::{debug, error, info, warn};
 
@@ -35,9 +35,7 @@ use crate::{
 /// Numbers the background tasks of all workers, so that the log lines of one task can be matched.
 static NEXT_TASK_ID: AtomicU64 = AtomicU64::new(1);
 
-pub(crate) type TaskFut<'a> = Pin<Box<dyn Future<Output = ()> + 'a>>;
-
-type Task = Box<dyn for<'a> FnOnce(&'a State) -> TaskFut<'a>>;
+type Task = Box<dyn for<'a> FnOnce(&'a State) -> LocalBoxFuture<'a, ()>>;
 
 pub struct Worker(pub(crate) Rc<Queue>);
 
@@ -55,7 +53,7 @@ impl Worker {
     }
 
     #[track_caller]
-    pub fn spawn<M>(&self, task: impl IntoTask<M>) {
+    pub fn spawn<M>(&self, task: impl IntoWorkerTask<M>) {
         let PendingTask { run, needs } = task.into_task();
         self.0.check_state("spawn", &needs);
 
@@ -100,7 +98,7 @@ impl Queue {
         &self,
         cx: &mut Context<'_>,
         state: &'a State,
-        tasks: &mut FutureGroup<TaskFut<'a>>,
+        tasks: &mut FutureGroup<LocalBoxFuture<'a, ()>>,
     ) -> Poll<()> {
         *self.waker.borrow_mut() = Some(cx.waker().clone());
 
@@ -159,11 +157,11 @@ pub struct StateTask<T>(PhantomData<fn() -> T>);
             each as `&T`, in any order: `async |db: &Db, cfg: &Config| {{ .. }}`",
     note = "a state parameter needs its type written out, like `|db: &Db|`"
 )]
-pub trait IntoTask<M>: 'static {
+pub trait IntoWorkerTask<M>: 'static {
     fn into_task(self) -> PendingTask;
 }
 
-impl<F> IntoTask<FutureTask> for F
+impl<F> IntoWorkerTask<FutureTask> for F
 where
     F: Future<Output = ()> + 'static,
 {
@@ -175,7 +173,7 @@ where
     }
 }
 
-impl<F> IntoTask<NoStateTask> for F
+impl<F> IntoWorkerTask<NoStateTask> for F
 where
     F: AsyncFnOnce() + 'static,
 {
@@ -198,7 +196,7 @@ enum Event {
 
 macro_rules! impl_task {
     ($($a:ident),+) => {
-        impl<F, $($a),+> IntoTask<StateTask<($($a,)+)>> for F
+        impl<F, $($a),+> IntoWorkerTask<StateTask<($($a,)+)>> for F
         where
             F: AsyncFnOnce($(&$a),+) + 'static,
             $($a: 'static,)+
@@ -241,13 +239,13 @@ pub fn run<R>(
         }
         queue.set_state(&state);
 
-        let mut tasks: FutureGroup<TaskFut<'_>> = FutureGroup::new();
+        let mut tasks: FutureGroup<LocalBoxFuture<'_, ()>> = FutureGroup::new();
         let mut connections = FutureGroup::new();
 
         let (drain_tx, drain_rx) = oneshot::channel::<()>();
         let mut drain_tx = Some(drain_tx);
         let drain = drain_rx.shared();
-        let mut deadline: Option<Pin<Box<dyn Future<Output = ()>>>> = None;
+        let mut deadline: Option<LocalBoxFuture<'static, ()>> = None;
         let mut forced = pin!(shutdown.control.forced.wait());
 
         debug!(target: "monet::worker", "worker {id} is ready");

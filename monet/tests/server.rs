@@ -609,7 +609,7 @@ mod stopping {
     }
 }
 
-mod job {
+mod server_task {
     use std::{
         cell::Cell,
         future::pending,
@@ -637,7 +637,7 @@ mod job {
     fn serve<J>(
         port: u16,
         timeout: Duration,
-        make_job: impl FnOnce() -> J + Send + 'static,
+        make_task: impl FnOnce() -> J + Send + 'static,
     ) -> (ShutdownHandle, mpsc::Receiver<()>)
     where
         J: AsyncFnOnce(&ShutdownHandle) + 'static,
@@ -648,7 +648,7 @@ mod job {
             let server = Server::new(router as fn() -> Router)
                 .disable_signals()
                 .shutdown_timeout(timeout)
-                .job(make_job());
+                .spawn(make_task());
             handle_tx.send(server.shutdown_handle()).unwrap();
             server.bind(("127.0.0.1", port)).workers(1).run();
             let _ = tx.send(());
@@ -663,7 +663,7 @@ mod job {
     }
 
     #[test]
-    fn a_job_runs_on_the_thread_that_calls_run_and_can_stop_the_server() {
+    fn a_task_runs_on_the_thread_that_calls_run_and_can_stop_the_server() {
         let (seen_tx, seen_rx) = mpsc::channel();
         let (_shutdown, rx) = serve(39621, Duration::from_secs(30), move || {
             let caller = thread::current().id();
@@ -679,7 +679,7 @@ mod job {
     }
 
     #[test]
-    fn a_job_starts_once_every_worker_has_started() {
+    fn a_task_starts_once_every_worker_has_started() {
         let (body_tx, body_rx) = mpsc::channel();
         let (_shutdown, rx) = serve(39622, Duration::from_secs(30), move || {
             async move |shutdown: &ShutdownHandle| {
@@ -694,7 +694,7 @@ mod job {
     static FINISHED: AtomicBool = AtomicBool::new(false);
 
     #[test]
-    fn a_graceful_shutdown_waits_for_a_job() {
+    fn a_graceful_shutdown_waits_for_a_task() {
         let (shutdown, rx) = serve(39623, Duration::from_secs(30), || {
             async |shutdown: &ShutdownHandle| {
                 shutdown.started().await;
@@ -709,7 +709,7 @@ mod job {
     }
 
     #[test]
-    fn the_timeout_drops_a_job_that_never_ends() {
+    fn the_timeout_drops_a_task_that_never_ends() {
         let (shutdown, rx) = serve(39624, Duration::from_millis(200), || {
             async |_: &ShutdownHandle| pending::<()>().await
         });
@@ -719,7 +719,7 @@ mod job {
     }
 
     #[test]
-    fn forcing_drops_a_job_at_once() {
+    fn forcing_drops_a_task_at_once() {
         let (shutdown, rx) = serve(39625, Duration::from_secs(30), || {
             async |_: &ShutdownHandle| pending::<()>().await
         });
@@ -729,9 +729,9 @@ mod job {
     }
 
     #[test]
-    fn a_panicking_job_does_not_stop_the_server() {
+    fn a_panicking_task_does_not_stop_the_server() {
         let (shutdown, rx) = serve(39626, Duration::from_secs(30), || {
-            async |_: &ShutdownHandle| panic!("a server job fails, on purpose")
+            async |_: &ShutdownHandle| panic!("a server task fails, on purpose")
         });
         thread::sleep(Duration::from_millis(100));
         assert_eq!(get_and_close(connect(39626)), "ok");
@@ -740,13 +740,13 @@ mod job {
     }
 
     #[test]
-    fn a_job_may_be_a_future_or_take_no_arguments() {
+    fn a_task_may_be_a_future_or_take_no_arguments() {
         let (future_tx, future_rx) = mpsc::channel();
         let (closure_tx, closure_rx) = mpsc::channel();
         let server = Server::new(router as fn() -> Router)
             .disable_signals()
-            .job(async move { future_tx.send(()).unwrap() })
-            .job(async move || closure_tx.send(()).unwrap());
+            .spawn(async move { future_tx.send(()).unwrap() })
+            .spawn(async move || closure_tx.send(()).unwrap());
         let shutdown = server.shutdown_handle();
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
@@ -761,7 +761,7 @@ mod job {
     }
 
     #[test]
-    fn a_job_can_borrow_from_the_caller() {
+    fn a_task_can_borrow_from_the_caller() {
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             let greeting = String::from("hello");
@@ -770,7 +770,7 @@ mod job {
                 .disable_signals()
                 .bind(("127.0.0.1", 39629))
                 .workers(1)
-                .job(async |shutdown: &ShutdownHandle| {
+                .spawn(async |shutdown: &ShutdownHandle| {
                     assert_eq!(greeting, "hello");
                     runs.set(runs.get() + 1);
                     shutdown.start();
@@ -784,23 +784,23 @@ mod job {
     }
 
     #[test]
-    fn a_server_is_send_when_its_jobs_are() {
+    fn a_server_is_send_when_its_tasks_are() {
         fn assert_send<T: Send>(_: &T) {}
         let shared = std::sync::Arc::new(0);
-        let server =
-            Server::new(router as fn() -> Router).job(async move |_: &ShutdownHandle| drop(shared));
+        let server = Server::new(router as fn() -> Router)
+            .spawn(async move |_: &ShutdownHandle| drop(shared));
         assert_send(&server);
     }
 
     static STARTED: AtomicBool = AtomicBool::new(false);
 
     #[test]
-    fn a_job_does_not_start_when_the_server_stops_during_startup() {
+    fn a_task_does_not_start_when_the_server_stops_during_startup() {
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             let server = Server::new(router as fn() -> Router)
                 .disable_signals()
-                .job(async |_: &ShutdownHandle| STARTED.store(true, Ordering::SeqCst));
+                .spawn(async |_: &ShutdownHandle| STARTED.store(true, Ordering::SeqCst));
             server.shutdown_handle().start();
             server.bind(("127.0.0.1", 39627)).workers(1).run();
             let _ = tx.send(());

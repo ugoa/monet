@@ -192,7 +192,7 @@ fn the_server_logs_when_it_starts_and_stops() {
 }
 
 #[test]
-fn server_jobs_and_tasks_are_logged_with_where_they_were_started() {
+fn server_and_worker_tasks_are_logged_with_where_they_were_started() {
     capture_logs();
     async fn start_tasks(_req: Request, worker: &monet::Worker) -> &'static str {
         worker.spawn(async || {});
@@ -203,7 +203,7 @@ fn server_jobs_and_tasks_are_logged_with_where_they_were_started() {
         .bind(("127.0.0.1", 39691))
         .workers(1)
         .disable_signals()
-        .job(async || {});
+        .spawn(async || {});
     let shutdown = server.shutdown_handle();
     let running = thread::spawn(|| server.run());
     let mut stream = connect(39691);
@@ -215,11 +215,11 @@ fn server_jobs_and_tasks_are_logged_with_where_they_were_started() {
     shutdown.start();
     running.join().unwrap();
 
-    let logs = wait_for_log("server job finished");
+    let logs = wait_for_log("server task finished");
     let location = "at=monet/tests/logging.rs:";
     for message in [
-        "INFO monet::server::job: server job started ",
-        "INFO monet::server::job: server job finished in ",
+        "INFO monet::server::task: server task started ",
+        "INFO monet::server::task: server task finished in ",
         "INFO monet::worker::task: task 1 started ",
         "INFO monet::worker::task: task 1 finished in ",
         "ERROR monet::worker::task: task 2 panicked: the task broke ",

@@ -154,8 +154,8 @@ busy client from crowding out the worker's other connections.
 # Graceful shutdown
 
 On `SIGINT` or `SIGTERM`, such as from `Ctrl+C` or a container that stops, the server stops
-accepting connections, lets the requests in flight finish, and waits for background tasks and
-jobs. A second signal stops it right away.
+accepting connections, lets the requests in flight finish, and waits for worker tasks and server
+tasks. A second signal stops it right away.
 [`shutdown_timeout`](Server::shutdown_timeout) sets how long a graceful stop waits before it stops
 everything that is left, 30 seconds by default.
 
@@ -182,12 +182,12 @@ std::thread::spawn(move || {
 server.run();
 ```
 
-# Jobs
+# Server tasks
 
-[`job`](Server::job) runs a job alongside the server, once every worker has started. A job is a
-future, an async closure without arguments, or one that takes the server's `&ShutdownHandle`, so it
-can tell when the server stops. It suits work that belongs to the whole server, such as a cleanup
-loop or a message once the server is ready:
+[`spawn`](Server::spawn) runs a task alongside the server, once every worker has started. A server
+task is a future, an async closure without arguments, or one that takes the server's
+`&ShutdownHandle`, so it can tell when the server stops. It suits work that belongs to the whole
+server, such as a cleanup loop or a message once the server is ready:
 
 ```rust,no_run
 use monet::{Router, Server, ShutdownHandle};
@@ -199,11 +199,12 @@ async fn cleanup(shutdown: &ShutdownHandle) {
 
 Server::new(Router::new)
     .bind("127.0.0.1:3000")
-    .job(async || println!("the server is ready"))
-    .job(cleanup)
+    .spawn(async || println!("the server is ready"))
+    .spawn(cleanup)
     .run();
 ```
 
-Jobs run on the thread that calls `run`, so they don't need to be `Send` or `'static`, and a
-graceful stop waits for them. For work that belongs to a single request, such as sending an email
-after a signup, use [`Worker::spawn`](crate::Worker::spawn) in the handler.
+Server tasks run on the thread that calls `run`, so they don't need to be `Send` or `'static`, and
+a graceful stop waits for them. For work that belongs to a single request, such as sending an email
+after a signup, use [`Worker::spawn`](crate::Worker::spawn) in the handler, which runs the task on
+that request's worker.

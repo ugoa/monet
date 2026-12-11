@@ -3,14 +3,13 @@
 use std::{
     convert::Infallible,
     fmt::Write,
-    future::Future,
     pin::Pin,
     task::{Context, Poll},
     time::Duration,
 };
 
 use bytes::{Bytes, BytesMut};
-use futures_util::{Stream, StreamExt};
+use futures_util::{Stream, StreamExt, future::LocalBoxFuture};
 use http::{HeaderValue, header};
 use http_body::Frame;
 use serde::Serialize;
@@ -58,7 +57,7 @@ impl IntoResponse for Sse {
                 next: Box::pin(runtime::sleep(interval)),
             }),
             stopping: shutdown::worker_stopping()
-                .map(|stopping| Box::pin(stopping) as Pin<Box<dyn Future<Output = ()>>>),
+                .map(|stopping| Box::pin(stopping) as LocalBoxFuture<'static, ()>),
             done: false,
         };
         let headers = [
@@ -75,13 +74,13 @@ impl IntoResponse for Sse {
 struct SseBody {
     events: Pin<Box<dyn Stream<Item = Event>>>,
     keep_alive: Option<KeepAlive>,
-    stopping: Option<Pin<Box<dyn Future<Output = ()>>>>,
+    stopping: Option<LocalBoxFuture<'static, ()>>,
     done: bool,
 }
 
 struct KeepAlive {
     interval: Duration,
-    next: Pin<Box<dyn Future<Output = ()>>>,
+    next: LocalBoxFuture<'static, ()>,
 }
 
 impl http_body::Body for SseBody {

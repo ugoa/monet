@@ -196,7 +196,7 @@ async fn signup(_req: Request, worker: &Worker) -> &'static str {
 }
 ```
 
-For work that belongs to the whole server, such as a cleanup loop, [`Server::job`] runs a future
+For work that belongs to the whole server, such as a cleanup loop, [`Server::spawn`] runs a task
 next to the workers, on the thread that called `run`.
 
 # Server
@@ -218,13 +218,13 @@ Server::new(Router::new)
 
 One server can listen on several TCP addresses, on Unix sockets with [`Server::bind_unix`], and
 on HTTPS with [`Server::bind_tls`] at the same time. The [`Server`] page covers listeners, workers,
-connection limits, graceful shutdown and jobs.
+connection limits, graceful shutdown and server tasks.
 
 # Graceful Shutdown
 
 On `SIGINT` or `SIGTERM`, the server stops accepting connections, lets the requests in flight
-finish, and waits for background tasks and jobs, for up to 30 seconds by default. A second signal
-stops it right away. [`Server::shutdown_timeout`], [`Server::shutdown_signal`] and
+finish, and waits for background tasks and server tasks, for up to 30 seconds by default. A second
+signal stops it right away. [`Server::shutdown_timeout`], [`Server::shutdown_signal`] and
 [`ShutdownHandle`] let you adjust how and when that happens.
 
 # Features

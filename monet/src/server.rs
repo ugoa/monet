@@ -6,24 +6,25 @@ use std::{
     net::{SocketAddr, ToSocketAddrs},
     num::NonZeroUsize,
     panic::Location,
-    pin::Pin,
     sync::{Arc, mpsc},
     thread,
     time::Duration,
 };
 
 use futures_concurrency::future::Race;
-use futures_util::FutureExt;
+use futures_util::{FutureExt, future::LocalBoxFuture};
 use tracing::{debug, info, trace};
 
+use self::task::{IntoServerTask, PendingTask, PendingTasks};
+
 use crate::{
-    Router, acceptor,
-    job::{self, Job, ServerJob, ServerJobs},
-    runtime,
+    Router, acceptor, runtime,
     shutdown::{Control, Shutdown, ShutdownHandle},
     state::State,
     worker,
 };
+
+mod task;
 
 const DEFAULT_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(30);
 const DEFAULT_HEADER_READ_TIMEOUT: Duration = Duration::from_secs(30);
@@ -161,11 +162,11 @@ pub struct Server<F, A = Unbound, M = SyncFactory, B = ()> {
     shutdown_signal: Option<ShutdownSignal>,
     shutdown_timeout: Duration,
     connections: worker::ConnectionConfig,
-    jobs: B,
+    tasks: B,
     _marker: PhantomData<fn() -> (A, M)>,
 }
 
-type ShutdownSignal = Box<dyn FnOnce() -> Pin<Box<dyn Future<Output = ()>>> + Send>;
+type ShutdownSignal = Box<dyn FnOnce() -> LocalBoxFuture<'static, ()> + Send>;
 
 impl<F, M> Server<F, Unbound, M>
 where
@@ -186,7 +187,7 @@ where
                 #[cfg(feature = "http2")]
                 http2_max_concurrent_streams: DEFAULT_HTTP2_MAX_CONCURRENT_STREAMS,
             },
-            jobs: (),
+            tasks: (),
             _marker: PhantomData,
         }
     }
@@ -195,7 +196,7 @@ where
 impl<F, A, M, B> Server<F, A, M, B>
 where
     F: AppFactory<M>,
-    B: ServerJobs,
+    B: PendingTasks,
 {
     /// Listens on a TCP address. See [TCP](Server#tcp) for more details.
     pub fn bind<A2>(mut self, addr: A2) -> Server<F, Bound, M, B>
@@ -242,7 +243,7 @@ where
             shutdown_signal: self.shutdown_signal,
             shutdown_timeout: self.shutdown_timeout,
             connections: self.connections,
-            jobs: self.jobs,
+            tasks: self.tasks,
             _marker: PhantomData,
         }
     }
@@ -290,11 +291,11 @@ where
         self
     }
 
-    /// Runs `job` alongside the server. See [Jobs](Server#jobs) for more details.
+    /// Runs `task` alongside the server. See [Server tasks](Server#server-tasks) for more details.
     #[track_caller]
-    pub fn job<J, K>(self, job: J) -> Server<F, A, M, (B, Job<J, K>)>
+    pub fn spawn<T, K>(self, task: T) -> Server<F, A, M, (B, PendingTask<T, K>)>
     where
-        J: ServerJob<K>,
+        T: IntoServerTask<K>,
     {
         Server {
             factory: self.factory,
@@ -305,7 +306,10 @@ where
             shutdown_signal: self.shutdown_signal,
             shutdown_timeout: self.shutdown_timeout,
             connections: self.connections,
-            jobs: (self.jobs, Job(job, Location::caller(), PhantomData)),
+            tasks: (
+                self.tasks,
+                PendingTask(task, Location::caller(), PhantomData),
+            ),
             _marker: PhantomData,
         }
     }
@@ -359,7 +363,7 @@ where
             core_ids,
             listeners,
             &Arc::new(app_factory),
-            self.jobs,
+            self.tasks,
             &shutdown,
             self.connections,
         );
@@ -385,11 +389,11 @@ fn spawn_workers<R, F, B>(
     core_ids: Vec<Option<core_affinity::CoreId>>,
     listeners: Vec<acceptor::Listener>,
     factory: &Arc<F>,
-    jobs: B,
+    tasks: B,
     shutdown: &Shutdown,
     connections: worker::ConnectionConfig,
 ) where
-    B: ServerJobs,
+    B: PendingTasks,
     R: IntoApp,
     F: Send + Sync + 'static + AsyncFn() -> R,
 {
@@ -444,11 +448,11 @@ fn spawn_workers<R, F, B>(
             }
             guard
         };
-        if jobs.is_empty() {
+        if tasks.is_empty() {
             return accept();
         }
         let acceptor = scope.spawn(accept);
-        job::run(jobs, &shutdown.control, shutdown.timeout);
+        task::run(tasks, &shutdown.control, shutdown.timeout);
         acceptor
             .join()
             .unwrap_or_else(|panic| std::panic::resume_unwind(panic))

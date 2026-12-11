@@ -30,8 +30,8 @@ monet is a web framework built on those two ideas. Each worker is a thread pinne
 its own runtime, router and state, and a connection stays on the worker that accepted it. Handlers
 take their state as plain references, so a worker's state can be a `Cell` or a `RefCell`, and only
 what you choose to share between workers needs an `Arc`. A handler can run several futures at once
-that borrow the same state, a background task can borrow its worker's state, a server job can
-borrow locals from `main`, and a graceful shutdown waits for all of them before it exits.
+that borrow the same state, a background task can borrow its worker's state, a server task
+can borrow locals from `main`, and a graceful shutdown waits for all of them before it exits.
 
 ```rust
 use std::cell::Cell;
