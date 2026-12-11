@@ -79,7 +79,7 @@ monet = { version = "0.4", default-features = false, features = ["compio-rt"] }
 
 - `tokio-rt`: runs monet on tokio, and is on by default.
 - `compio-rt`: runs monet on compio, which uses io_uring on Linux.
-- `ws`: upgrades a request to a WebSocket with `req.into_websocket()`.
+- `websocket`: upgrades a request to a WebSocket with `req.into_websocket()`.
 - `cookie`: reads request cookies with `req.cookie(name)`
 - `multipart`: reads `multipart/form-data` field by field with `into_multipart`, or into a struct
   with `into_multipart_form`.

@@ -19,7 +19,7 @@ env:
   RUSTFMT_TOOLCHAIN: "nightly-2026-11-18"
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
-  FEATURES: view,ws,cookie,multipart,compression,tls
+  FEATURES: view,websocket,cookie,multipart,compression,tls
 
 jobs:
   format:
@@ -77,9 +77,9 @@ jobs:
       matrix:
         include:
           - runtime: tokio
-            features: --features view,ws,cookie,multipart,compression,tls
+            features: --features view,websocket,cookie,multipart,compression,tls
           - runtime: compio
-            features: --no-default-features --features compio-rt,view,ws,cookie,multipart,compression,tls
+            features: --no-default-features --features compio-rt,view,websocket,cookie,multipart,compression,tls
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@master
@@ -98,9 +98,9 @@ jobs:
       matrix:
         include:
           - runtime: tokio
-            features: --features view,ws,cookie,multipart,compression,tls
+            features: --features view,websocket,cookie,multipart,compression,tls
           - runtime: compio
-            features: --no-default-features --features compio-rt,view,ws,cookie,multipart,compression,tls
+            features: --no-default-features --features compio-rt,view,websocket,cookie,multipart,compression,tls
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@master

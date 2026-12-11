@@ -1,4 +1,4 @@
-#![cfg(feature = "ws")]
+#![cfg(feature = "websocket")]
 
 use std::{
     io::{Read, Write},

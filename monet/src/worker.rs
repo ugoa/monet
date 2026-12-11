@@ -383,22 +383,22 @@ async fn serve(
         None => return Ok(()),
     };
     // The WebSocket of an HTTP/1.1 connection, which runs once hyper hands the connection over.
-    #[cfg(feature = "ws")]
+    #[cfg(feature = "websocket")]
     let upgraded = std::cell::Cell::new(None);
     #[cfg(feature = "http2")]
     let tasks = crate::http2::Tasks::default();
-    #[cfg(all(feature = "ws", feature = "http2"))]
+    #[cfg(all(feature = "websocket", feature = "http2"))]
     let spawner = tasks.spawner();
     let service = service_fn(|req: hyper::Request<_>| {
-        #[cfg(all(feature = "ws", feature = "http2"))]
+        #[cfg(all(feature = "websocket", feature = "http2"))]
         let spawner = spawner.clone();
-        #[cfg(feature = "ws")]
+        #[cfg(feature = "websocket")]
         let upgraded = &upgraded;
         async move {
             let (method, uri, start) = (req.method().clone(), req.uri().clone(), Instant::now());
-            #[cfg(feature = "ws")]
+            #[cfg(feature = "websocket")]
             let (mut req, slot) = crate::websocket::SocketSlot::attach(req, state);
-            #[cfg(not(feature = "ws"))]
+            #[cfg(not(feature = "websocket"))]
             let mut req = crate::Request::from(req);
             req.parts.peer_addr = peer_addr;
             req.parts.tls = tls;
@@ -415,7 +415,7 @@ async fn serve(
                 start.elapsed()
             );
             // An HTTP/2 socket is a stream of the connection, and runs beside its other requests.
-            #[cfg(feature = "ws")]
+            #[cfg(feature = "websocket")]
             if let Some(task) = slot.and_then(|slot| slot.take()) {
                 match protocol {
                     runtime::Protocol::Http1 => upgraded.set(Some(task)),
@@ -442,7 +442,7 @@ async fn serve(
             builder
                 .timer(runtime::timer())
                 .max_concurrent_streams(config.http2_max_concurrent_streams);
-            #[cfg(feature = "ws")]
+            #[cfg(feature = "websocket")]
             builder.enable_connect_protocol();
             let conn = builder.serve_connection(io, service);
             // An HTTP/2 connection closes when no request is in flight for the header read timeout,
@@ -459,7 +459,7 @@ async fn serve(
                 .await
         }
     };
-    #[cfg(feature = "ws")]
+    #[cfg(feature = "websocket")]
     if let Some(task) = upgraded.take() {
         crate::websocket::run(task, state).await;
     }

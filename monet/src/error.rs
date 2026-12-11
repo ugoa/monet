@@ -57,7 +57,7 @@ macro_rules! impl_rejection {
         }
     };
 }
-#[cfg(feature = "ws")]
+#[cfg(feature = "websocket")]
 pub(crate) use impl_rejection;
 
 #[derive(ThisError, Debug)]
@@ -250,7 +250,7 @@ pub fn find_rejection(err: &(dyn StdError + 'static)) -> Option<Response> {
         response_of::<PathError>,
         #[cfg(feature = "multipart")]
         response_of::<MultipartError>,
-        #[cfg(feature = "ws")]
+        #[cfg(feature = "websocket")]
         response_of::<crate::websocket::UpgradeError>,
     ];
 

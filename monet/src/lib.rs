@@ -38,7 +38,7 @@ pub mod view;
 #[cfg(feature = "multipart")]
 pub mod multipart;
 
-#[cfg(feature = "ws")]
+#[cfg(feature = "websocket")]
 pub mod websocket;
 
 #[doc(inline)]

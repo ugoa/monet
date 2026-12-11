@@ -48,9 +48,9 @@ enum Event {
     ServerStopping,
 }
 
-async fn chat(req: Request) -> Response {
+async fn chat(req: Request) -> Result<Response> {
     let ws = req.into_websocket()?;
-    ws.on_upgrade(handle_socket)
+    Ok(ws.on_upgrade(handle_socket))
 }
 
 async fn handle_socket(mut socket: WebSocket, room: &Room, worker: &WorkerName) {

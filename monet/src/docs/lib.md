@@ -231,7 +231,7 @@ signal stops it right away. [`Server::shutdown_timeout`], [`Server::shutdown_sig
 
 - `tokio-rt`: runs monet on tokio, and is on by default.
 - `compio-rt`: runs monet on compio, which uses io_uring on Linux.
-- `ws`: upgrades a request to a WebSocket, see [`websocket`].
+- `websocket`: upgrades a request to a WebSocket, see [`websocket`].
 - `cookie`: reads request cookies with `Request::cookie`, and re-exports the `cookie` crate to
   build new ones.
 - `multipart`: reads `multipart/form-data` uploads, see [`multipart`].

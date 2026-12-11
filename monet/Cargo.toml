@@ -11,13 +11,13 @@ readme = "README.md"
 exclude = ["tests"]
 
 [package.metadata.docs.rs]
-features = ["view", "ws", "cookie", "multipart", "compression", "tls"]
+features = ["view", "websocket", "cookie", "multipart", "compression", "tls"]
 
 [features]
 default = ["tokio-rt"]
 tokio-rt = ["dep:tokio", "dep:hyper-util"]
 compio-rt = ["dep:compio", "dep:send_wrapper"]
-ws = ["dep:async-tungstenite"]
+websocket = ["dep:async-tungstenite"]
 cookie = ["dep:cookie"]
 multipart = ["dep:multer", "dep:send_wrapper", "send_wrapper/futures"]
 compression = ["dep:flate2", "dep:brotli", "dep:zstd"]

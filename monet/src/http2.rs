@@ -66,11 +66,11 @@ where
 
 /// A handle that spawns onto a connection's [`Tasks`] without keeping them alive, for the futures
 /// that the tasks hold themselves, such as a request that starts a WebSocket.
-#[cfg(feature = "ws")]
+#[cfg(feature = "websocket")]
 #[derive(Clone)]
 pub(crate) struct Spawner<'a>(std::rc::Weak<RefCell<Spawned<'a>>>);
 
-#[cfg(feature = "ws")]
+#[cfg(feature = "websocket")]
 impl<'a> Spawner<'a> {
     pub(crate) fn spawn(&self, task: impl Future<Output = ()> + 'a) {
         if let Some(spawned) = self.0.upgrade() {
@@ -80,7 +80,7 @@ impl<'a> Spawner<'a> {
 }
 
 impl<'a> Tasks<'a> {
-    #[cfg(feature = "ws")]
+    #[cfg(feature = "websocket")]
     pub(crate) fn spawner(&self) -> Spawner<'a> {
         Spawner(Rc::downgrade(&self.0))
     }

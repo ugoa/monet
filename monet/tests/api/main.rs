@@ -22,5 +22,5 @@ mod cookies;
 mod multipart;
 #[cfg(feature = "view")]
 mod view;
-#[cfg(feature = "ws")]
+#[cfg(feature = "websocket")]
 mod websocket;

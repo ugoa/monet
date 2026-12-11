@@ -1,5 +1,5 @@
 WebSockets: a connection that stays open, where the client and the server can both send messages
-at any time. It needs the `ws` feature.
+at any time. It needs the `websocket` feature.
 
 In the browser, `new WebSocket("ws://localhost:3000/echo")` opens the connection. On the server, a
 handler checks the handshake with [`Request::into_websocket`](crate::Request::into_websocket), and
