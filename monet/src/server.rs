@@ -58,13 +58,11 @@ impl IntoApp for (State, Router) {
     }
 }
 
-/// A server that has nothing to listen on yet: call [`Server::bind`] or [`Server::bind_unix`].
+/// Typestate markers for `Server`.
+/// Calling `run` on a server with nothing to listen on is a compile error.
 pub struct Unbound;
-
-/// A server with at least one address or socket to listen on.
 pub struct Bound;
 
-/// Implemented by [`Bound`] only, so that `run` on a server without an address gets this message.
 #[diagnostic::on_unimplemented(
     message = "this server has no address to listen on",
     label = "call `.bind(addr)` or `.bind_unix(path)` before `.run()`"
@@ -73,8 +71,6 @@ pub trait IsBound {}
 
 impl IsBound for Bound {}
 
-/// An address that [`Server::bind`] can listen on: anything that implements [`ToSocketAddrs`],
-/// such as `"127.0.0.1:9527"` or `("::1", 9527)`.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is not an address that a server can listen on",
     label = "expected a TCP address, such as `\"127.0.0.1:9527\"` or `(\"::1\", 9527)`"
