@@ -170,6 +170,9 @@ where
     }
 }
 
+/// Dataflow:
+/// kernel ──> io_uring──> compio buffer ──read_tls──> rustls input buffer
+///     ──decrypt──> rustls plaintext queue ──reader().read──> hyper's buffer
 impl<S: Splittable + 'static> hyper::rt::Read for HyperStream<compio::tls::TlsStream<S>>
 where
     S::ReadHalf: compio::io::AsyncRead + Unpin,
