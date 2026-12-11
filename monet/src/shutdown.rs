@@ -15,10 +15,10 @@ use futures::{
 };
 use tracing::{info, warn};
 
-pub struct Shutdown {
-    pub control: Arc<Control>,
-    pub signals: bool,
-    pub timeout: Duration,
+pub(crate) struct ShutdownContext {
+    pub(crate) control: Arc<Control>,
+    pub(crate) signals: bool,
+    pub(crate) timeout: Duration,
 }
 
 #[derive(Clone)]
