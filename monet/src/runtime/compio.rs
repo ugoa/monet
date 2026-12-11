@@ -11,6 +11,7 @@ use compio::{
 };
 use futures_util::{AsyncBufRead, future::LocalBoxFuture};
 use send_wrapper::SendWrapper;
+use tracing::debug;
 
 use super::Protocol;
 use crate::acceptor::Stream;
@@ -241,6 +242,7 @@ async fn receive(socket: std::rc::Rc<TcpStream>) -> io::Result<Option<Chunk>> {
         Ok(buf) => Ok(buf.filter(|buf| !buf.is_empty()).map(Chunk::Pool)),
         // compio reports ENOBUFS, an empty pool, as `ResourceBusy`.
         Err(e) if e.kind() == io::ErrorKind::ResourceBusy => {
+            debug!("the receive buffer pool is empty, this read will use a private buffer instead");
             let buf = Vec::with_capacity(READ_LEN);
             let compio::BufResult(res, buf) = compio::io::AsyncRead::read(&mut &*socket, buf).await;
             Ok((res? > 0).then_some(Chunk::Own(buf)))
