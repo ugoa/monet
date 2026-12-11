@@ -41,7 +41,7 @@ impl IntoResponse for Rendered {
     }
 }
 
-#[doc = include_str!("docs/view/view.md")]
+/// The templates of an app, as [Loading templates](crate::view#loading-templates) explains.
 #[derive(Clone, Debug)]
 pub struct View(Arc<Environment<'static>>);
 
@@ -175,7 +175,7 @@ impl ContextBuilder {
     }
 }
 
-#[doc = include_str!("docs/view/context.md")]
+/// Collects the variables of a template, as [Variables](crate::view#variables) explains.
 #[macro_export]
 macro_rules! context {
     ($($vars:tt)*) => {

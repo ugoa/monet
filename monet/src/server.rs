@@ -159,6 +159,7 @@ where
     }
 }
 
+#[doc = include_str!("docs/server.md")]
 pub struct Server<F, A = Unbound, M = SyncFactory, B = ()> {
     factory: Arc<F>,
     listen: Vec<Listen>,
@@ -178,6 +179,7 @@ impl<F, M> Server<F, Unbound, M>
 where
     F: AppFactory<M>,
 {
+    /// Creates a server for an app factory, as the [`Server`] overview explains.
     pub fn new(factory: F) -> Self {
         Self {
             factory: Arc::new(factory),
@@ -203,7 +205,7 @@ where
     F: AppFactory<M>,
     B: ServerJobs,
 {
-    #[doc = include_str!("docs/server/bind.md")]
+    /// Listens on a TCP address, as [TCP](Server#tcp) explains.
     pub fn bind<A2>(mut self, addr: A2) -> Server<F, Bound, M, B>
     where
         A2: ListenAddr,
@@ -213,7 +215,7 @@ where
         self.into_bound()
     }
 
-    #[doc = include_str!("docs/server/bind_tls.md")]
+    /// Listens on a TCP address for HTTPS, as [HTTPS](Server#https) explains.
     #[cfg(feature = "tls")]
     pub fn bind_tls<A2>(
         mut self,
@@ -231,7 +233,7 @@ where
         self.into_bound()
     }
 
-    #[doc = include_str!("docs/server/bind_unix.md")]
+    /// Listens on a Unix socket, as [Unix sockets](Server#unix-sockets) explains.
     #[cfg(unix)]
     pub fn bind_unix(mut self, path: impl Into<PathBuf>) -> Server<F, Bound, M, B> {
         self.listen.push(Listen::Unix(path.into()));
@@ -253,59 +255,50 @@ where
         }
     }
 
+    /// Sets the number of workers, as [Workers](Server#workers) explains.
     pub fn workers(mut self, num: usize) -> Self {
         self.workers = num;
         self
     }
 
+    /// Sets how long a graceful stop waits, as [Graceful shutdown](Server#graceful-shutdown)
+    /// explains.
     pub fn shutdown_timeout(mut self, timeout: Duration) -> Self {
         self.shutdown_timeout = timeout;
         self
     }
 
-    /// How long a client may take to send the headers of a request, 30 seconds by default. A
-    /// client that is slower, whether by accident or to hold connections open, is disconnected
-    /// without a response. The time also runs while a kept-alive connection waits for its next
-    /// request, so an idle connection is closed after it too. `None` turns the limit off.
-    ///
-    /// On a `bind_tls` listener, the limit also applies to the TLS handshake. An HTTP/2
-    /// connection, which sends its requests side by side, is closed once it has had no request in
-    /// flight for as long; a request that takes longer keeps it open.
+    /// Sets how long a client may take to send the headers of a request, as
+    /// [Connections](Server#connections) explains.
     pub fn header_read_timeout(mut self, timeout: impl Into<Option<Duration>>) -> Self {
         self.connections.header_read_timeout = timeout.into();
         self
     }
 
-    /// How many requests one HTTP/2 connection may have in flight at once, 200 by default. The
-    /// server tells each client the limit, and a client that has that many waits for one to
-    /// finish before it sends the next. All the requests of a connection run on one worker, so a
-    /// lower limit keeps one busy client from crowding out the worker's other connections.
+    /// Sets how many requests one HTTP/2 connection may have in flight, as
+    /// [Connections](Server#connections) explains.
     #[cfg(feature = "http2")]
     pub fn http2_max_concurrent_streams(mut self, max: u32) -> Self {
         self.connections.http2_max_concurrent_streams = max;
         self
     }
 
+    /// Stops handling `SIGINT` and `SIGTERM`, as [Graceful shutdown](Server#graceful-shutdown)
+    /// explains.
     pub fn disable_signals(mut self) -> Self {
         self.signals = false;
         self
     }
 
-    /// Stops the server gracefully when the future of `signal` resolves, instead of on SIGINT
-    /// and SIGTERM. `signal` is an async closure or an `async fn`, such as
-    /// `.shutdown_signal(stop_trigger)`. It is called on a thread of its own, inside that thread's
-    /// runtime, so its future needn't be `Send`, and it can create the runtime's signal and timer
-    /// futures.
+    /// Stops the server gracefully when `signal` returns, as
+    /// [Graceful shutdown](Server#graceful-shutdown) explains.
     pub fn shutdown_signal(mut self, signal: impl AsyncFnOnce() + Send + 'static) -> Self {
         self.signals = false;
         self.shutdown_signal = Some(Box::new(move || Box::pin(async move { signal().await })));
         self
     }
 
-    /// Runs `job` alongside the server, once every worker has started. A job is a future, an async
-    /// closure without arguments, or one that takes the server's `&ShutdownHandle`. Jobs run on the
-    /// thread that calls `run`, so they needn't be `Send` or `'static`, and a graceful stop waits
-    /// for them.
+    /// Runs `job` alongside the server, as [Jobs](Server#jobs) explains.
     #[track_caller]
     pub fn job<J, K>(self, job: J) -> Server<F, A, M, (B, Job<J, K>)>
     where
@@ -325,10 +318,13 @@ where
         }
     }
 
+    /// Returns a handle that stops the server from any thread, as
+    /// [Graceful shutdown](Server#graceful-shutdown) explains.
     pub fn shutdown_handle(&self) -> ShutdownHandle {
         ShutdownHandle(Arc::clone(&self.control))
     }
 
+    /// Starts the server, and blocks until it has stopped, as the [`Server`] overview explains.
     pub fn run(self)
     where
         A: IsBound,

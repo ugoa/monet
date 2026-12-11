@@ -11,7 +11,7 @@ data that each worker keeps to itself.
 monet is built on [hyper], runs on [tokio] by default, and can run on [compio] (io_uring on Linux)
 instead.
 
-# Hello, world
+# Hello world
 
 ```rust,no_run
 use monet::{Request, Router, Server, router::get};
@@ -52,7 +52,7 @@ let app = Router::new().nest("/users", users);
 
 The [`router`] module explains paths, methods, nesting and fallbacks in detail.
 
-# Handlers
+# Handler
 
 A handler is an `async fn` that takes the [`Request`] first, followed by any of the worker's states
 as references, and returns anything that can become a response:
@@ -80,7 +80,31 @@ The request has methods to read each part of it: [`Request::path`] for path para
 [`Request::query_params`] for the query string, [`Request::into_json`] and [`Request::into_form`]
 for the body, and [`Request::headers`] for the headers.
 
-# Responses
+# Middleware
+
+Middleware runs around a group of routes. It can be an `async fn` that takes the request and the
+[`Next`] step, plus any states, and [`Router::wrap`] adds it:
+
+```rust
+use monet::{Next, Request, Response, Router, router::get};
+# async fn dashboard(_req: Request) {}
+
+async fn log(req: Request, next: Next<'_>) -> Response {
+    let path = req.uri().path().to_owned();
+    let response = next.run(req).await;
+    println!("{path} -> {}", response.status());
+    response
+}
+
+let app = Router::new().at("/dashboard", get(dashboard)).wrap(log);
+```
+
+monet comes with [`Cors`](middleware::Cors), [`Timeout`](middleware::Timeout),
+[`BodyLimit`](middleware::BodyLimit) and, with the `compression` feature,
+[`Compression`](middleware::Compression). A type that implements [`Middleware`] works as well,
+which is how a library can ship its own middleware. The [`middleware`] module covers each of them.
+
+# Response
 
 A handler can return a string, a status code, [`Json`], [`Html`], a [`Redirect`], or a tuple that
 adds a status and headers to any of them. The [`response`] module lists them all and shows how to
@@ -128,31 +152,30 @@ and can still read `config.site_name` directly. Before a worker serves its first
 checks that its state holds every type that the router needs, and stops at startup with a list of
 the missing ones.
 
-# Middleware
+# Template
 
-Middleware runs around a group of routes. It can be an `async fn` that takes the request and the
-[`Next`] step, plus any states, and [`Router::wrap`] adds it:
+With the `view` feature, monet renders HTML pages from Jinja templates. A [`View`] loads every
+template of a directory once at startup, the app adds it to the state, and a handler takes it as
+`&View` like any other state. [`context!`] collects the variables that the template sees:
 
 ```rust
-use monet::{Next, Request, Response, Router, router::get};
-# async fn dashboard(_req: Request) {}
+# #[cfg(feature = "view")] {
+use monet::{Page, Request, View, context};
 
-async fn log(req: Request, next: Next<'_>) -> Response {
-    let path = req.uri().path().to_owned();
-    let response = next.run(req).await;
-    println!("{path} -> {}", response.status());
-    response
+async fn profile(_req: Request, view: &View) -> Page {
+    let name = "Ann";
+    let posts = vec!["Hello, world", "A second post"];
+    view.render("profile.html", context! { name, posts })
 }
-
-let app = Router::new().at("/dashboard", get(dashboard)).wrap(log);
+# }
 ```
 
-monet comes with [`Cors`](middleware::Cors), [`Timeout`](middleware::Timeout),
-[`BodyLimit`](middleware::BodyLimit) and, with the `compression` feature,
-[`Compression`](middleware::Compression). A type that implements [`Middleware`] works as well,
-which is how a library can ship its own middleware. The [`middleware`] module covers each of them.
+The extension of the template's name decides the `Content-Type` of the response and whether
+values are escaped, so the same API renders HTML pages, XML feeds and plain text. The [`view`]
+module explains loading, variables and escaping in detail.
 
-# Background work
+
+# Background Task
 
 A handler that takes `&Worker` can start a task that keeps running after the response is sent.
 The task borrows the worker's state just like a handler does:
@@ -176,7 +199,28 @@ async fn signup(_req: Request, worker: &Worker) -> &'static str {
 For work that belongs to the whole server, such as a cleanup loop, [`Server::job`] runs a future
 next to the workers, on the thread that called `run`.
 
-# Graceful shutdown
+# Server
+
+[`Server`] runs the app on one worker thread per CPU core by default. Its methods set where it
+listens and how it behaves, and [`run`](Server::run) starts it:
+
+```rust,no_run
+use std::time::Duration;
+
+use monet::{Router, Server};
+
+Server::new(Router::new)
+    .bind("0.0.0.0:8080")
+    .workers(4)
+    .header_read_timeout(Duration::from_secs(10))
+    .run();
+```
+
+One server can listen on several TCP addresses, on Unix sockets with [`Server::bind_unix`], and
+on HTTPS with [`Server::bind_tls`] at the same time. The [`Server`] page covers listeners, workers,
+connection limits, graceful shutdown and jobs.
+
+# Graceful Shutdown
 
 On `SIGINT` or `SIGTERM`, the server stops accepting connections, lets the requests in flight
 finish, and waits for background tasks and jobs, for up to 30 seconds by default. A second signal
