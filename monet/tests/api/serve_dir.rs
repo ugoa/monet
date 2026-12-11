@@ -2009,7 +2009,7 @@ mod mounted {
     async fn middleware_runs_once_on_both_forms_of_a_nested_root_mount() {
         use std::cell::Cell;
 
-        use monet::router::Next;
+        use monet::Next;
 
         struct Calls(Cell<u32>);
 

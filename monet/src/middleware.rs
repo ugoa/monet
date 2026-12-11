@@ -13,9 +13,9 @@ use std::{
 
 use crate::{
     request::Request,
-    response::{IntoResponse, ResponseFut},
-    router::Next,
-    state::StateType,
+    response::{IntoResponse, Response, ResponseFut},
+    router::Chain,
+    state::{State, StateType},
 };
 
 #[cfg(feature = "compression")]
@@ -39,6 +39,42 @@ pub trait Middleware: Any {
 impl std::fmt::Debug for dyn Middleware {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(f, "Middleware: {{{}}}", self.name())
+    }
+}
+
+/// The rest of the chain to run after a middleware,
+/// as [Writing middleware](crate::middleware#writing-middleware) explains.
+pub struct Next<'a> {
+    chain: &'a Chain,
+    cursor: usize,
+    pub state: &'a State,
+}
+
+impl std::fmt::Debug for Next<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Next")
+            .field("cursor", &self.cursor)
+            .finish()
+    }
+}
+
+impl<'a> Next<'a> {
+    pub(crate) fn new(chain: &'a Chain, state: &'a State) -> Self {
+        Self {
+            chain,
+            state,
+            cursor: chain.middlewares.len(),
+        }
+    }
+
+    pub async fn run(mut self, req: Request) -> Response {
+        if self.cursor > 0 {
+            self.cursor -= 1;
+            let mw = &self.chain.middlewares[self.cursor];
+            mw.transform(req, self).await
+        } else {
+            self.chain.handler.call(req, self.state).await
+        }
     }
 }
 

@@ -30,7 +30,7 @@ which middleware runs for paths that match no route.
 # Writing middleware
 
 The simplest middleware is an `async fn` that takes the [`Request`](crate::Request) and the
-[`Next`](crate::Next) step, followed by any states as references. It calls `next.run(req)` to pass
+[`Next`] step, followed by any states as references. It calls `next.run(req)` to pass
 the request on, and can change the request before that or the response after:
 
 ```rust

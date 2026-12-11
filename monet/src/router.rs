@@ -13,7 +13,7 @@ use http::{HeaderValue, Method, StatusCode, header};
 use crate::{
     NEVER_FAIL, ServeDir,
     handler::{Handler, IntoHandler},
-    middleware::{IntoMiddleware, Middleware},
+    middleware::{IntoMiddleware, Middleware, Next},
     request::Request,
     response::{IntoResponse, Response, ResponseFut},
     router::url::{
@@ -275,40 +275,6 @@ impl Router {
     }
 }
 
-pub struct Next<'a> {
-    chain: &'a Chain,
-    cursor: usize,
-    pub state: &'a State,
-}
-
-impl std::fmt::Debug for Next<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Next")
-            .field("cursor", &self.cursor)
-            .finish()
-    }
-}
-
-impl<'a> Next<'a> {
-    pub(crate) fn new(chain: &'a Chain, state: &'a State) -> Self {
-        Self {
-            chain,
-            state,
-            cursor: chain.middlewares.len(),
-        }
-    }
-
-    pub async fn run(mut self, req: Request) -> Response {
-        if self.cursor > 0 {
-            self.cursor -= 1;
-            let mw = &self.chain.middlewares[self.cursor];
-            mw.transform(req, self).await
-        } else {
-            self.chain.handler.call(req, self.state).await
-        }
-    }
-}
-
 #[derive(Debug, Clone)]
 enum Endpoint {
     Route(Route),
@@ -333,8 +299,8 @@ impl Default for Route {
 
 #[derive(Debug, Clone)]
 pub(crate) struct Chain {
-    middlewares: Vec<Rc<dyn Middleware>>,
-    handler: Rc<dyn Handler>,
+    pub(crate) middlewares: Vec<Rc<dyn Middleware>>,
+    pub(crate) handler: Rc<dyn Handler>,
 }
 
 impl Default for Chain {

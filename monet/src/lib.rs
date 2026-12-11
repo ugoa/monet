@@ -46,10 +46,10 @@ pub mod websocket;
 pub use crate::{
     body::Body,
     handler::{Handler, IntoHandler},
-    middleware::Middleware,
+    middleware::{Middleware, Next},
     request::{Extensions, Parts, Request},
     response::{ErrorResponse, IntoResponse, Response, ResponseFut},
-    router::{Next, Router},
+    router::Router,
     runtime::block_on,
     serve_dir::{ServeDir, ServeFile},
     server::Server,
