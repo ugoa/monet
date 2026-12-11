@@ -70,7 +70,6 @@ impl Queue {
         *self.state.borrow_mut() = state.provided();
     }
 
-    /// Panics, naming `caller`, if this worker lacks any of the states in `needs`.
     pub(crate) fn check_state(&self, caller: &str, needs: &[StateType]) {
         let provided = self.state.borrow();
         let missing: Vec<&str> = needs
@@ -565,7 +564,6 @@ mod tests {
 
     use super::*;
 
-    /// The events that are ready, in the order that the worker loop passes them.
     fn first_of(stop: bool, connections: bool, tasks: bool, accept: bool) -> Event {
         let event =
             |ready: bool, event: Event| async move { if ready { event } else { pending().await } };
