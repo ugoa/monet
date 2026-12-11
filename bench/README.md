@@ -13,6 +13,13 @@ is built with the same release profile.
 | `GET /users/{id}` | parses a path parameter and formats `user 42` |
 | `POST /echo` | reads a 1 KiB body and sends it back |
 
+`monet-tokio-tls` and `monet-compio-tls` serve the same endpoints over HTTPS, with a self-signed
+certificate. wrk offers no ALPN, so they speak HTTP/1.1. They aren't in the default `SERVERS`, and
+are built only when listed:
+
+```sh
+SERVERS="monet-tokio-tls monet-compio-tls" ./run.sh
+```
 
 
 `run.sh` builds the servers, checks that each gives the same answers, and loads each one in turn

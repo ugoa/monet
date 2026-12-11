@@ -9,6 +9,7 @@
 #   WARMUP=5       seconds of load before the rounds, not measured
 #   ROUNDS=3       measured rounds of each scenario; the summary shows their median
 #   SERVERS="hyper monet-tokio monet-compio axum actix"
+#                  monet-tokio-tls and monet-compio-tls serve HTTPS, and are built only when listed
 #   SCENARIOS="plaintext json path echo"
 #   HOST=127.0.0.1 PORT=39720
 #
@@ -40,6 +41,12 @@ for name in hyper axum actix; do cp "target/release/bench-$name" "$BIN/$name"; d
 cp target/release/bench-monet "$BIN/monet-tokio"
 cargo build --release -q -p bench-monet --features compio
 cp target/release/bench-monet "$BIN/monet-compio"
+if [[ " $SERVERS " == *-tls\ * ]]; then
+    cargo build --release -q -p bench-monet --features tls
+    cp target/release/bench-monet "$BIN/monet-tokio-tls"
+    cargo build --release -q -p bench-monet --features compio,tls
+    cp target/release/bench-monet "$BIN/monet-compio-tls"
+fi
 
 # On Linux, the servers get the first WORKERS cores, and wrk the THREADS cores after them, so that
 # the load generator doesn't take CPU from the server it measures.
@@ -90,13 +97,16 @@ path_of() {
     esac
 }
 
+# The `-tls` servers serve HTTPS, with a self-signed certificate that curl is told to accept.
+base_of() { if [[ $1 == *-tls ]]; then echo "https://$HOST:$PORT"; else echo "http://$HOST:$PORT"; fi; }
+
 # Each server must give the same answers, or the comparison means nothing.
 check_answers() {
-    local base="http://$HOST:$PORT"
-    [[ "$(curl -s "$base/plaintext")" == "Hello, World!" ]] &&
-    [[ "$(curl -s "$base/json")" == '{"message":"Hello, World!"}' ]] &&
-    [[ "$(curl -s "$base/users/42")" == "user 42" ]] &&
-    [[ "$(curl -s -X POST --data-binary ping "$base/echo")" == "ping" ]]
+    local base=$1
+    [[ "$(curl -sk "$base/plaintext")" == "Hello, World!" ]] &&
+    [[ "$(curl -sk "$base/json")" == '{"message":"Hello, World!"}' ]] &&
+    [[ "$(curl -sk "$base/users/42")" == "user 42" ]] &&
+    [[ "$(curl -sk -X POST --data-binary ping "$base/echo")" == "ping" ]]
 }
 
 # Converts a wrk duration such as 512.00us, 1.23ms or 1.02s to microseconds.
@@ -122,7 +132,7 @@ stop_server() {
 trap stop_server EXIT
 
 for server in $SERVERS; do
-    if curl -s -o /dev/null "http://$HOST:$PORT/"; then
+    if curl -sk -o /dev/null "http://$HOST:$PORT/" || curl -sk -o /dev/null "https://$HOST:$PORT/"; then
         echo "something already answers on $HOST:$PORT; set PORT to a free port" >&2
         exit 1
     fi
@@ -135,16 +145,17 @@ for server in $SERVERS; do
         "${server_cmd[@]}" > "$results/raw/$server.log" 2>&1 &
     fi
     pid=$!
+    base=$(base_of "$server")
     for _ in $(seq 100); do
-        curl -s -o /dev/null "http://$HOST:$PORT/plaintext" && break
+        curl -sk -o /dev/null "$base/plaintext" && break
         sleep 0.1
     done
-    if ! check_answers; then
+    if ! check_answers "$base"; then
         echo "$server doesn't give the expected answers" >&2
         exit 1
     fi
     for scenario in $SCENARIOS; do
-        url="http://$HOST:$PORT$(path_of "$scenario")"
+        url="$base$(path_of "$scenario")"
         script=()
         [[ $scenario == echo ]] && script=(-s scripts/echo.lua)
         pinned "$client_cpus" wrk -t"$THREADS" -c"$CONNECTIONS" -d"${WARMUP}s" ${script[@]+"${script[@]}"} "$url" > /dev/null

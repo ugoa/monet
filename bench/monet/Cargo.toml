@@ -6,7 +6,11 @@ publish.workspace = true
 
 [features]
 compio = ["monet/compio-rt"]
+# Serves HTTPS with a self-signed certificate. It also turns on HTTP/2, which plain HTTP leaves off.
+tls = ["monet/tls", "dep:rcgen", "dep:rustls"]
 
 [dependencies]
 monet = { path = "../../monet" }
 serde.workspace = true
+rcgen = { version = "0.14.11", optional = true }
+rustls = { version = "0.23.27", default-features = false, features = ["ring"], optional = true }

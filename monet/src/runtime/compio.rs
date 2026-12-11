@@ -6,11 +6,10 @@ use std::{
 };
 
 use compio::{
-    io::{AsyncRead, AsyncWrite, util::Splittable},
+    io::{compat::AsyncStream, util::Splittable},
     net::TcpStream,
-    tls::MaybeTlsStream,
 };
-use futures_util::future::LocalBoxFuture;
+use futures_util::{AsyncBufRead, future::LocalBoxFuture};
 use send_wrapper::SendWrapper;
 
 use super::Protocol;
@@ -31,25 +30,27 @@ pub fn block_on<F: Future>(future: F) -> F::Output {
         .block_on(future)
 }
 
-type Tcp = HyperStream<TcpStream>;
+/// A plain stream, with compio's read buffer, which hyper reads from without zeroing its own.
+type Plain<S> = HyperStream<Pin<Box<AsyncStream<S>>>>;
+type Tcp = Plain<TcpStream>;
 #[cfg(unix)]
-type Unix = HyperStream<compio::net::UnixStream>;
+type Unix = Plain<compio::net::UnixStream>;
 #[cfg(not(unix))]
 type Unix = Tcp;
+type Tls = HyperStream<compio::tls::TlsStream<TcpStream>>;
 
-/// A TLS connection is a `HyperStream` too, which holds a plain or a TLS stream.
-pub type Connection = super::Transport<Tcp, Unix, Tcp>;
+pub type Connection = super::Transport<Tcp, Unix, Tls>;
 
 /// Moves an accepted stream onto the runtime, after its TLS handshake if it has one.
 pub async fn connection(stream: Stream) -> io::Result<(Connection, Protocol)> {
     match stream {
         Stream::Tcp(stream) => {
-            let io = TcpStream::from_std(stream).map(HyperStream::new_plain)?;
+            let io = TcpStream::from_std(stream).map(HyperStream::plain)?;
             Ok((super::Transport::Tcp(io), Protocol::Http1))
         }
         #[cfg(unix)]
         Stream::Unix(stream) => {
-            let io = compio::net::UnixStream::from_std(stream).map(HyperStream::new_plain)?;
+            let io = compio::net::UnixStream::from_std(stream).map(HyperStream::plain)?;
             Ok((super::Transport::Unix(io), Protocol::Http1))
         }
         #[cfg(feature = "tls")]
@@ -59,7 +60,7 @@ pub async fn connection(stream: Stream) -> io::Result<(Connection, Protocol)> {
                 .accept(stream)
                 .await?;
             let protocol = Protocol::negotiated(stream.negotiated_alpn().as_deref());
-            let io = HyperStream(SendWrapper::new(MaybeTlsStream::new_tls(stream)));
+            let io = HyperStream(SendWrapper::new(stream));
             Ok((super::Transport::Tls(io), protocol))
         }
     }
@@ -139,27 +140,48 @@ pub mod fs {
     }
 }
 
+/// A compio stream, with hyper's I/O traits. hyper asks for `Send`, and a connection never leaves
+/// the worker that serves it.
 #[derive(Debug)]
-pub struct HyperStream<S: Splittable>(SendWrapper<MaybeTlsStream<S>>);
+pub struct HyperStream<T>(SendWrapper<T>);
 
-impl<S: Splittable> HyperStream<S> {
-    pub fn new_plain(s: S) -> Self {
-        Self(SendWrapper::new(MaybeTlsStream::new_plain(s)))
+impl<S: Splittable> Plain<S> {
+    fn plain(stream: S) -> Self {
+        Self(SendWrapper::new(Box::pin(AsyncStream::new(stream))))
     }
 }
 
-impl<S: Splittable + 'static> hyper::rt::Read for HyperStream<S>
+impl<S: Splittable + 'static> hyper::rt::Read for Plain<S>
 where
-    S::ReadHalf: AsyncRead + Unpin,
-    S::WriteHalf: AsyncWrite + Unpin,
+    S::ReadHalf: compio::io::AsyncRead + Unpin,
 {
     fn poll_read(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
         mut buf: hyper::rt::ReadBufCursor<'_>,
     ) -> Poll<io::Result<()>> {
-        // One read fills at most 8 KiB (compio's plain stream buffer) or 16 KiB (a TLS record), so
-        // we zero only that much, instead of hyper's whole spare buffer.
+        let stream = &mut *self.0;
+        let data = ready!(stream.as_mut().poll_fill_buf(cx))?;
+        let len = data.len().min(buf.remaining());
+        // No zeroing, unlike TLS which zeros up 16KiB for every request.
+        buf.put_slice(&data[..len]);
+        stream.as_mut().consume(len);
+        Poll::Ready(Ok(()))
+    }
+}
+
+impl<S: Splittable + 'static> hyper::rt::Read for HyperStream<compio::tls::TlsStream<S>>
+where
+    S::ReadHalf: compio::io::AsyncRead + Unpin,
+    S::WriteHalf: compio::io::AsyncWrite + Unpin,
+{
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        mut buf: hyper::rt::ReadBufCursor<'_>,
+    ) -> Poll<io::Result<()>> {
+        // rustls reads into initialized memory only. One read fills at most a TLS record of
+        // 16 KiB, so we zero only that much, instead of hyper's whole spare buffer.
         let len = buf.remaining().min(16 * 1024);
         let spare = buf.initialize_unfilled_to(len);
         let bytes_read = ready!(futures_util::AsyncRead::poll_read(
@@ -180,39 +202,13 @@ where
     }
 }
 
-impl<S: Splittable + 'static> futures_util::AsyncRead for HyperStream<S>
-where
-    S::ReadHalf: AsyncRead + Unpin,
-    S::WriteHalf: AsyncWrite + Unpin,
-{
-    fn poll_read(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &mut [u8],
-    ) -> Poll<io::Result<usize>> {
-        futures_util::AsyncRead::poll_read(Pin::new(&mut *self.0), cx, buf)
-    }
-
-    fn poll_read_vectored(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        bufs: &mut [io::IoSliceMut<'_>],
-    ) -> Poll<io::Result<usize>> {
-        futures_util::AsyncRead::poll_read_vectored(Pin::new(&mut *self.0), cx, bufs)
-    }
-}
-
-impl<S: Splittable + 'static> hyper::rt::Write for HyperStream<S>
-where
-    S::ReadHalf: AsyncRead + Unpin,
-    S::WriteHalf: AsyncWrite + Unpin,
-{
+impl<T: futures_util::AsyncWrite + Unpin> hyper::rt::Write for HyperStream<T> {
     fn poll_write(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
-        futures_util::AsyncWrite::poll_write(Pin::new(&mut *self.0), cx, buf)
+        Pin::new(&mut *self.0).poll_write(cx, buf)
     }
 
     fn poll_write_vectored(
@@ -220,7 +216,7 @@ where
         cx: &mut Context<'_>,
         bufs: &[io::IoSlice<'_>],
     ) -> Poll<io::Result<usize>> {
-        futures_util::AsyncWrite::poll_write_vectored(Pin::new(&mut *self.0), cx, bufs)
+        Pin::new(&mut *self.0).poll_write_vectored(cx, bufs)
     }
 
     fn is_write_vectored(&self) -> bool {
@@ -228,40 +224,10 @@ where
     }
 
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        futures_util::AsyncWrite::poll_flush(Pin::new(&mut *self.0), cx)
+        Pin::new(&mut *self.0).poll_flush(cx)
     }
 
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        futures_util::AsyncWrite::poll_close(Pin::new(&mut *self.0), cx)
-    }
-}
-
-impl<S: Splittable + 'static> futures_util::AsyncWrite for HyperStream<S>
-where
-    S::ReadHalf: AsyncRead + Unpin,
-    S::WriteHalf: AsyncWrite + Unpin,
-{
-    fn poll_write(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &[u8],
-    ) -> Poll<io::Result<usize>> {
-        futures_util::AsyncWrite::poll_write(Pin::new(&mut *self.0), cx, buf)
-    }
-
-    fn poll_write_vectored(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        bufs: &[io::IoSlice<'_>],
-    ) -> Poll<io::Result<usize>> {
-        futures_util::AsyncWrite::poll_write_vectored(Pin::new(&mut *self.0), cx, bufs)
-    }
-
-    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        futures_util::AsyncWrite::poll_flush(Pin::new(&mut *self.0), cx)
-    }
-
-    fn poll_close(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        futures_util::AsyncWrite::poll_close(Pin::new(&mut *self.0), cx)
+        Pin::new(&mut *self.0).poll_close(cx)
     }
 }
