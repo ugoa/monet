@@ -7,7 +7,10 @@ use std::{
 };
 
 use monet::{
-    Request, Response, Router, State, fc::future::Race, response::Result, router::get,
+    Request, Response, Router, State,
+    fc::future::Race,
+    response::Result,
+    router::get,
     websocket::{CloseCode, CloseFrame, Message, Utf8Bytes, WebSocket},
 };
 use tokio::sync::broadcast::{self, error::RecvError};
@@ -45,49 +48,47 @@ enum Event {
     ServerStopping,
 }
 
-async fn chat(req: Request) -> Result<Response> {
+async fn chat(req: Request) -> Response {
     let ws = req.into_websocket()?;
-    Ok(ws.on_upgrade(
-        async |mut socket: WebSocket, room: &Room, worker: &WorkerName| {
-            let name = format!("guest-{}", room.guests.fetch_add(1, Ordering::Relaxed) + 1);
-            let mut lines = room.lines.subscribe();
-            room.say(format!("{name} joined, served by {}", worker.0));
-            loop {
-                let stopping = socket.server_stopping();
-                let event = (
-                    async { Event::FromGuest(socket.recv().await.and_then(Result::ok)) },
-                    async { Event::FromRoom(lines.recv().await) },
-                    async {
-                        stopping.await;
-                        Event::ServerStopping
-                    },
-                )
-                    .race()
-                    .await;
-                match event {
-                    Event::FromGuest(Some(Message::Text(text))) => {
-                        room.say(format!("{name}: {text}"))
-                    }
-                    Event::FromGuest(Some(_)) | Event::FromRoom(Err(RecvError::Lagged(_))) => {}
-                    Event::FromRoom(Ok(line)) => {
-                        if socket.send(Message::Text(line)).await.is_err() {
-                            break;
-                        }
-                    }
-                    Event::FromGuest(None) | Event::FromRoom(Err(RecvError::Closed)) => break,
-                    Event::ServerStopping => {
-                        let frame = CloseFrame {
-                            code: CloseCode::Away,
-                            reason: "the server is stopping".into(),
-                        };
-                        let _ = socket.close(Some(frame)).await;
-                        break;
-                    }
+    ws.on_upgrade(handle_socket)
+}
+
+async fn handle_socket(mut socket: WebSocket, room: &Room, worker: &WorkerName) {
+    let name = format!("guest-{}", room.guests.fetch_add(1, Ordering::Relaxed) + 1);
+    let mut lines = room.lines.subscribe();
+    room.say(format!("{name} joined, served by {}", worker.0));
+    loop {
+        let stopping = socket.server_stopping();
+        let event = (
+            async { Event::FromGuest(socket.recv().await.and_then(Result::ok)) },
+            async { Event::FromRoom(lines.recv().await) },
+            async {
+                stopping.await;
+                Event::ServerStopping
+            },
+        )
+            .race()
+            .await;
+        match event {
+            Event::FromGuest(Some(Message::Text(text))) => room.say(format!("{name}: {text}")),
+            Event::FromGuest(Some(_)) | Event::FromRoom(Err(RecvError::Lagged(_))) => {}
+            Event::FromRoom(Ok(line)) => {
+                if socket.send(Message::Text(line)).await.is_err() {
+                    break;
                 }
             }
-            room.say(format!("{name} left"));
-        },
-    ))
+            Event::FromGuest(None) | Event::FromRoom(Err(RecvError::Closed)) => break,
+            Event::ServerStopping => {
+                let frame = CloseFrame {
+                    code: CloseCode::Away,
+                    reason: "the server is stopping".into(),
+                };
+                let _ = socket.close(Some(frame)).await;
+                break;
+            }
+        }
+    }
+    room.say(format!("{name} left"));
 }
 
 fn main() {
