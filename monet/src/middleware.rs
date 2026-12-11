@@ -22,7 +22,8 @@ use crate::{
 pub use self::compression::Compression;
 pub use self::{body_limit::BodyLimit, cors::Cors, timeout::Timeout};
 
-/// Runs around requests, as [Writing middleware](crate::middleware#writing-middleware) explains.
+/// Runs around requests. See [Writing middleware](crate::middleware#writing-middleware) for more
+/// details.
 pub trait Middleware: Any {
     fn transform<'a>(&'a self, request: Request, next: Next<'a>) -> ResponseFut<'a>;
 
@@ -42,8 +43,8 @@ impl std::fmt::Debug for dyn Middleware {
     }
 }
 
-/// The rest of the chain to run after a middleware,
-/// as [Writing middleware](crate::middleware#writing-middleware) explains.
+/// The rest of the chain to run after a middleware. See
+/// [Writing middleware](crate::middleware#writing-middleware) for more details.
 pub struct Next<'a> {
     chain: &'a Chain,
     cursor: usize,

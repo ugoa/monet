@@ -41,7 +41,8 @@ impl IntoResponse for Rendered {
     }
 }
 
-/// The templates of an app, as [Loading templates](crate::view#loading-templates) explains.
+/// The templates of an app. See [Loading templates](crate::view#loading-templates) for more
+/// details.
 #[derive(Clone, Debug)]
 pub struct View(Arc<Environment<'static>>);
 
@@ -175,7 +176,7 @@ impl ContextBuilder {
     }
 }
 
-/// Collects the variables of a template, as [Variables](crate::view#variables) explains.
+/// Collects the variables of a template. See [Variables](crate::view#variables) for more details.
 #[macro_export]
 macro_rules! context {
     ($($vars:tt)*) => {
