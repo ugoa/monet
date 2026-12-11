@@ -41,22 +41,11 @@ impl IntoResponse for Rendered {
     }
 }
 
-/// The templates of an app. See [Loading templates](crate::view#loading-templates) for more
-/// details.
+/// The View template. See [Loading templates](crate::view#loading-templates) for more details.
 #[derive(Clone, Debug)]
 pub struct View(Arc<Environment<'static>>);
 
 impl View {
-    /// Loads and checks every template in `dir` and its folders, skipping files and folders whose
-    /// names start with `.`. A relative `dir` is relative to the directory the process runs in,
-    /// which differs between `cargo run` and a deployment; to find templates next to the crate's
-    /// sources, build the path with `concat!(env!("CARGO_MANIFEST_DIR"), "/templates")`.
-    ///
-    /// # Panics
-    ///
-    /// If `dir` can't be read, or a template isn't UTF-8 or has a syntax error, so that a broken
-    /// template stops the server at startup rather than failing its first request. The message
-    /// names the absolute path, and for a syntax error, the template and the line.
     pub fn new(dir: impl AsRef<Path>) -> Self {
         let dir = std::path::absolute(dir.as_ref()).unwrap_or_else(|_| dir.as_ref().to_owned());
         if let Err(err) = fs::read_dir(&dir) {
@@ -103,12 +92,12 @@ impl View {
         Self(Arc::new(env))
     }
 
-    pub fn render(&self, name: &str, vars: Context) -> Page {
-        let template = self.0.get_template(name).map_err(RenderError::template)?;
+    pub fn render(&self, path: &str, vars: Context) -> Page {
+        let template = self.0.get_template(path).map_err(RenderError::template)?;
         let text = template.render(vars.0).map_err(RenderError::template)?;
         Ok(Rendered {
             text,
-            content_type: content_type(name),
+            content_type: content_type(path),
         })
     }
 }
@@ -118,10 +107,9 @@ fn is_hidden(path: &Path) -> bool {
         .is_some_and(|name| name.to_string_lossy().starts_with('.'))
 }
 
-/// The type of the last extension in a template's name that has a known one, or else HTML.
-/// Escaping depends on it too, so that a template sent as HTML always escapes its own values.
-fn content_type(name: &str) -> Mime {
-    let file_name = name.rsplit('/').next().unwrap_or(name);
+/// Guess the file type based on the template's name.
+fn content_type(path: &str) -> Mime {
+    let file_name = path.rsplit('/').next().unwrap_or(path);
     let (_, extensions) = file_name.split_once('.').unwrap_or_default();
     extensions
         .rsplit('.')
@@ -129,17 +117,9 @@ fn content_type(name: &str) -> Mime {
         .unwrap_or(mime::TEXT_HTML)
 }
 
-/// Whether a browser reads this type as HTML or XML, where an unescaped value could add a script.
 fn is_markup(content_type: &Mime) -> bool {
     [mime::HTML, mime::XML].contains(&content_type.subtype())
         || content_type.suffix() == Some(mime::XML)
-}
-
-/// Loads the templates in `templates`, in the directory the process runs in.
-impl Default for View {
-    fn default() -> Self {
-        Self::new("templates")
-    }
 }
 
 /// The variables that [`context!`](crate::context) collects, for [`View::render`].
