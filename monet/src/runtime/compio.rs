@@ -17,7 +17,16 @@ use super::Protocol;
 use crate::acceptor::Stream;
 
 pub fn block_on<F: Future>(future: F) -> F::Output {
-    compio::runtime::Runtime::new()
+    // Without `coop_taskrun`, io_uring interrupts the worker to finish each completed operation,
+    // forcing worker to switch between userspace/kernel, flush pipeline and CPU cache, which
+    // occupies a major CPU time. With it, that work waits for the worker's next `io_uring_enter`.
+    // Linux before 5.19 refuses the flag, so the default ring is the fallback.
+    let mut proactor = compio::driver::ProactorBuilder::new();
+    proactor.coop_taskrun(true).taskrun_flag(true);
+    compio::runtime::Runtime::builder()
+        .with_proactor(proactor)
+        .build()
+        .or_else(|_| compio::runtime::Runtime::new())
         .expect("should create a compio runtime")
         .block_on(future)
 }
