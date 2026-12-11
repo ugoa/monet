@@ -79,7 +79,6 @@ pub trait ListenAddr: ToSocketAddrs {}
 
 impl<A: ToSocketAddrs> ListenAddr for A {}
 
-/// Resolves the address passed to `method`, panicking if it can't be resolved.
 fn resolve(addr: impl ToSocketAddrs, method: &str) -> Vec<SocketAddr> {
     match addr.to_socket_addrs() {
         Ok(addrs) => addrs.collect(),
@@ -87,13 +86,10 @@ fn resolve(addr: impl ToSocketAddrs, method: &str) -> Vec<SocketAddr> {
     }
 }
 
-/// One thing that the server listens on, bound when it starts.
 enum Listen {
-    /// The addresses that one call to `bind` resolved to; the first that can be bound is used.
     Tcp(Vec<SocketAddr>),
     #[cfg(unix)]
     Unix(PathBuf),
-    /// The addresses of one call to `bind_tls`, and the TLS configuration of their connections.
     #[cfg(feature = "tls")]
     Tls(Vec<SocketAddr>, Arc<rustls::ServerConfig>),
 }
