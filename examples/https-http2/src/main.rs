@@ -1,7 +1,8 @@
 use std::{env, sync::Arc, time::Duration};
 
 use monet::{
-    Html, Request, Router, Server, get,
+    Html, Request, Router, Server,
+    router::get,
     rt::time::sleep,
     rustls::{
         ServerConfig,

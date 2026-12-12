@@ -1,3 +1,5 @@
+#![doc = include_str!("docs/error.md")]
+
 use std::{error::Error as StdError, fmt};
 
 use http::StatusCode;
@@ -55,7 +57,7 @@ macro_rules! impl_rejection {
         }
     };
 }
-#[cfg(feature = "ws")]
+#[cfg(feature = "websocket")]
 pub(crate) use impl_rejection;
 
 #[derive(ThisError, Debug)]
@@ -212,11 +214,6 @@ pub struct RenderError(pub(crate) RenderErrorKind);
 #[cfg(feature = "view")]
 #[derive(ThisError, Debug)]
 pub(crate) enum RenderErrorKind {
-    #[error(
-        "There is no `View` on this thread. Add one to the state in the app factory; `render!` \
-         works in handlers, middleware and jobs, which run on a worker's thread"
-    )]
-    NoView,
     #[error("Failed to render a template: {0}")]
     Template(#[source] minijinja::Error),
 }
@@ -253,7 +250,7 @@ pub fn find_rejection(err: &(dyn StdError + 'static)) -> Option<Response> {
         response_of::<PathError>,
         #[cfg(feature = "multipart")]
         response_of::<MultipartError>,
-        #[cfg(feature = "ws")]
+        #[cfg(feature = "websocket")]
         response_of::<crate::websocket::UpgradeError>,
     ];
 

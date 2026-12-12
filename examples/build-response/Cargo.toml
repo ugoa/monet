@@ -1,5 +1,5 @@
 [package]
-name = "why-monet"
+name = "return-response"
 version = "0.0.0"
 edition = { workspace = true }
 publish = false
@@ -8,8 +8,10 @@ publish = false
 compio = ["monet/compio-rt"]
 
 [dependencies]
-monet = { workspace = true }
+monet = { workspace = true, features = ["view"] }
 tracing-subscriber = "0.3.23"
+http = { workspace = true }
+serde_json = { workspace = true }
 
 [lints]
 workspace = true

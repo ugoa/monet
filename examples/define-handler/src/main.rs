@@ -1,4 +1,4 @@
-use monet::{Handler, IntoResponse, Request, ResponseFut, Router, State, get};
+use monet::{Handler, IntoResponse, Request, ResponseFut, Router, State, router::get};
 
 struct Config {
     name: &'static str,

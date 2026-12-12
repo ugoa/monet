@@ -5,7 +5,7 @@ use flate2::bufread::{DeflateDecoder, GzDecoder};
 use http::{Method, Request, StatusCode, header};
 use http_body_util::BodyExt;
 use mime::Mime;
-use monet::{ServeFile, body::Body};
+use monet::{Body, ServeFile};
 
 use super::serve_dir::{Oneshot, TempFile, alphabet, async_test};
 
@@ -13,7 +13,7 @@ use super::serve_dir::{Oneshot, TempFile, alphabet, async_test};
 const EXPECTED_CONTENT_PREFIX: &str = "Test file";
 
 /// Directory containing test fixture files.
-const TEST_FILES_DIR: &str = "./test-files";
+const TEST_FILES_DIR: &str = "./tests/data";
 
 #[async_test]
 async fn basic() {
@@ -140,7 +140,7 @@ async fn missing_precompressed_variant_fallbacks_to_uncompressed() {
     let res = svc.oneshot(request).await.unwrap();
 
     assert_eq!(res.headers()["content-type"], "text/plain");
-    // Uncompressed file is served because compressed version is missing
+    // There is no gzipped copy, so the file is sent uncompressed.
     assert!(res.headers().get("content-encoding").is_none());
 
     let body = res.into_body().collect().await.unwrap().to_bytes();
@@ -162,7 +162,7 @@ async fn missing_precompressed_variant_fallbacks_to_uncompressed_head_request() 
 
     assert_eq!(res.headers()["content-type"], "text/plain");
     assert_eq!(res.headers()["content-length"], "10");
-    // Uncompressed file is served because compressed version is missing
+    // There is no gzipped copy, so the file is sent uncompressed.
     assert!(res.headers().get("content-encoding").is_none());
 
     assert!(res.into_body().frame().await.is_none());
@@ -177,7 +177,7 @@ async fn only_precompressed_variant_existing() {
 
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
 
-    // Should reply with gzipped file if client supports it
+    // A client that accepts gzip gets the gzipped file.
     let request = Request::builder()
         .header("Accept-Encoding", "gzip")
         .body(Body::empty())

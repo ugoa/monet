@@ -1,4 +1,4 @@
-#![cfg(feature = "ws")]
+#![cfg(feature = "websocket")]
 
 use std::{
     io::{Read, Write},
@@ -13,8 +13,9 @@ use std::{
 };
 
 use monet::{
-    Request, Response, Router, Server, State, get,
+    Request, Response, Router, Server, State,
     response::Result,
+    router::get,
     stream::StreamExt,
     websocket::{CloseCode, CloseFrame, Error, Message, WebSocket},
 };

@@ -1,51 +1,4 @@
-//! Forms sent as `multipart/form-data`.
-//!
-//! [`Request::into_multipart_form`] reads the whole form into one struct, files included:
-//!
-//! ```
-//! use monet::{
-//!     Request,
-//!     multipart::{MultipartForm, UploadedFile},
-//!     response::Result,
-//! };
-//!
-//! #[derive(serde::Deserialize)]
-//! struct Profile {
-//!     name: String,
-//!     avatar: UploadedFile,
-//!     photos: Vec<UploadedFile>,
-//! }
-//!
-//! async fn save(req: Request) -> Result<String> {
-//!     let MultipartForm(profile) = req.into_multipart_form::<Profile>().await?;
-//!     let size = profile.avatar.bytes.len();
-//!     Ok(format!("{}: {size} bytes, {} photos", profile.name, profile.photos.len()))
-//! }
-//! ```
-//!
-//! [`Request::into_multipart`] reads the fields one at a time instead, so a large file can be read
-//! chunk by chunk:
-//!
-//! ```
-//! use monet::{Request, response::Result};
-//!
-//! async fn upload(req: Request) -> Result<String> {
-//!     let mut form = req.into_multipart()?;
-//!     let mut report = Vec::new();
-//!     while let Some(field) = form.next_field().await? {
-//!         let name = field.name().unwrap_or("").to_string();
-//!         match field.file_name() {
-//!             Some(file) => {
-//!                 let file = file.to_string();
-//!                 let size = field.bytes().await?.len();
-//!                 report.push(format!("{name}: {file}, {size} bytes"));
-//!             }
-//!             None => report.push(format!("{name} = {}", field.text().await?)),
-//!         }
-//!     }
-//!     Ok(report.join("\n"))
-//! }
-//! ```
+#![doc = include_str!("docs/multipart.md")]
 
 use std::marker::PhantomData;
 
@@ -58,20 +11,20 @@ use send_wrapper::SendWrapper;
 
 use crate::{
     NEVER_FAIL, Request,
-    error::MultipartError,
     middleware::body_limit::{BodyLimit, DEFAULT_BODY_LIMIT},
 };
 
 mod form;
 
 pub use self::form::{MultipartForm, UploadedFile};
+pub use crate::error::MultipartError;
 
 #[derive(Debug)]
 pub struct Multipart(multer::Multipart<'static>);
 
 #[derive(Debug)]
 pub struct Field<'a> {
-    // `None` only after it is being taken and consumed
+    // `None` only after `take` moved the field out, which also consumes `self`.
     inner: Option<multer::Field<'static>>,
     _form: PhantomData<&'a mut Multipart>,
 }
@@ -96,7 +49,8 @@ impl Request {
         if self.body.size_hint().lower() > limit {
             return Err(MultipartError::TooLarge { limit });
         }
-        // `multer` asks for a `Send` stream, but monet body is non-Send, hence the wrapping.
+        // `multer` asks for a `Send` stream, but monet's body isn't `Send`. `SendWrapper` panics if
+        // the stream is used on another thread, which can't happen on a worker.
         let stream = SendWrapper::new(BodyDataStream::new(self.body));
         let constraints = Constraints::new().size_limit(SizeLimit::new().whole_stream(limit));
         Ok(Multipart(multer::Multipart::with_constraints(

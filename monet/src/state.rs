@@ -106,7 +106,6 @@ impl State {
         self.slots.is_empty()
     }
 
-    /// Whether `get` finds a state of this type, which it always does for `State` itself.
     pub(crate) fn contains_id(&self, id: TypeId) -> bool {
         id == TypeId::of::<State>() || self.slots.contains_key(&id)
     }

@@ -7,7 +7,7 @@
 
 [![CI](https://github.com/ugoa/monet/actions/workflows/ci.yml/badge.svg)](https://github.com/ugoa/monet/actions/workflows/ci.yml)
 [![Crates.io](https://img.shields.io/crates/v/monet)](https://crates.io/crates/monet)
-![MSRV](https://img.shields.io/badge/rustc-1.93+-ab6000.svg)
+![MSRV](https://img.shields.io/badge/rustc-1.95+-ab6000.svg)
   </p>
 </div>
 
@@ -30,15 +30,13 @@ monet is a web framework built on those two ideas. Each worker is a thread pinne
 its own runtime, router and state, and a connection stays on the worker that accepted it. Handlers
 take their state as plain references, so a worker's state can be a `Cell` or a `RefCell`, and only
 what you choose to share between workers needs an `Arc`. A handler can run several futures at once
-that borrow the same state, a background task can borrow its worker's state, a server job can
-borrow locals from `main`, and a graceful shutdown waits for all of them before it exits.
-
-[post]: https://emschwartz.me/async-rust-can-be-a-pleasure-to-work-with-without-send-sync-static
+that borrow the same state, a background task can borrow its worker's state, a server task
+can borrow locals from `main`, and a graceful shutdown waits for all of them before it exits.
 
 ```rust
 use std::cell::Cell;
 
-use monet::{Request, Router, State, get};
+use monet::{Request, Router, State, router::get};
 
 #[derive(Default)]
 struct Visits(Cell<u64>);
@@ -77,8 +75,19 @@ To run on compio instead of tokio:
 monet = { version = "0.4", default-features = false, features = ["compio-rt"] }
 ```
 
-Optional features: `ws`, `cookie`, `multipart`, `compression`, `http2`, `tls`, and `view` for
-templates, which is on by default.
+## Features
+
+- `tokio-rt`: runs monet on tokio, and is on by default.
+- `compio-rt`: runs monet on compio, which uses io_uring on Linux.
+- `websocket`: upgrades a request to a WebSocket with `req.into_websocket()`.
+- `cookie`: reads request cookies with `req.cookie(name)`
+- `multipart`: reads `multipart/form-data` field by field with `into_multipart`, or into a struct
+  with `into_multipart_form`.
+- `compression`: adds the `Compression` middleware, which compresses responses with Brotli,
+  Zstandard, gzip or deflate.
+- `http2`: serves HTTP/2 next to HTTP/1.1, including HTTP/2 without TLS (h2c).
+- `tls`: serves HTTPS with rustls through `bind_tls`, and turns on `http2`.
+- `view`: renders Jinja templates with `View::render` and `context!`, built on minijinja.
 
 ## Examples
 

@@ -1,12 +1,12 @@
 //! Testing an app without starting a server. It is for monet's own tests, and not part of the
-//! public API: it is `pub` only because the tests in `monet/tests` use it.
+//! public API: the tests in `monet/tests` turn it on with the `__private` feature.
 //!
 //! A [`TestClient`] sends requests straight to a router, with the state that a worker would give
 //! it, so a test needs no port and no client. It runs on the test's own thread, on whichever
 //! runtime the test starts, such as [`block_on`](crate::block_on).
 //!
 //! ```
-//! use monet::{Request, Router, State, get, test_util::TestClient};
+//! use monet::{Request, Router, State, router::get, test_util::TestClient};
 //!
 //! struct Greeting(&'static str);
 //!
@@ -24,7 +24,7 @@
 //! and a body before it's awaited:
 //!
 //! ```
-//! # use monet::{Request, Router, post, test_util::TestClient};
+//! # use monet::{Request, Router, router::post, test_util::TestClient};
 //! let router = Router::new().at("/echo", post(async |req: Request| req.into_bytes().await.unwrap()));
 //! let client = TestClient::new(router);
 //! monet::block_on(async {
@@ -44,15 +44,17 @@ use std::{
 };
 
 use futures_concurrency::future::FutureGroup;
+use futures_util::future::LocalBoxFuture;
 use http::{HeaderName, HeaderValue, Method};
 use http_body_util::BodyExt;
 
 use crate::{
-    IntoApp, Request, Response, ResponseFut, Router, ShutdownHandle, State, Worker,
-    body::Body,
-    shutdown::Control,
-    worker::{Queue, TaskFut},
+    Request, Response, ResponseFut, Router, ShutdownHandle, State, Worker, body::Body,
+    shutdown::Control, worker::Queue,
 };
+
+/// Server types that the tests in `monet/tests` name, which the crate root does not export.
+pub use crate::server::{AppFactory, Bound, IntoApp};
 
 /// Sends requests to an app's router, as a worker of a running server would.
 ///
@@ -96,8 +98,6 @@ impl TestClient {
         let req = req.into();
         let head = req.method() == Method::HEAD;
         let response = self.router.dispatch(req, &self.state);
-        #[cfg(feature = "view")]
-        let response = crate::view::scoped(self.state.get::<crate::View>().cloned(), response);
         if !head {
             return response;
         }
@@ -156,10 +156,8 @@ impl TestClient {
     /// Runs the background tasks that handlers have spawned, and the tasks that those tasks spawn,
     /// until none is left.
     pub async fn run_tasks(&self) {
-        let mut tasks = FutureGroup::<TaskFut<'_>>::new();
+        let mut tasks = FutureGroup::<LocalBoxFuture<'_, ()>>::new();
         poll_fn(|cx| {
-            #[cfg(feature = "view")]
-            crate::view::enter(self.state.get::<crate::View>().cloned());
             // Each poll starts the tasks that were queued, so the last one leaves the queue empty.
             while self.queue.poll(cx, &self.state, &mut tasks).is_ready() {}
             if tasks.is_empty() {

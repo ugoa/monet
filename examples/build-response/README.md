@@ -1,7 +1,7 @@
 # Return a Response
 
 The types a handler can return, and how each sets the status, headers and body. They combine in
-tuples: a status, then headers, then a body. A template rendered with `render!` gets its
+tuples: a status, then headers, then a body. A template rendered with `View::render` gets its
 `Content-Type` from its name.
 
 ## Usage

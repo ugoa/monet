@@ -8,7 +8,7 @@ publish = false
 compio = ["monet/compio-rt"]
 
 [dependencies]
-monet = { workspace = true, features = ["cookie"] }
+monet = { workspace = true, features = ["cookie", "view"] }
 tracing-subscriber = "0.3.23"
 http = { workspace = true }
 serde = { workspace = true }

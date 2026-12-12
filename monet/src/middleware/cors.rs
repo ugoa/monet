@@ -4,38 +4,8 @@ use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 
 use crate::{Middleware, Next, Request, ResponseFut, error::reject, response::IntoResponse};
 
-/// Lets pages from other origins call the routes it wraps, following the CORS rules that browsers
-/// apply. A request without `Origin`, which doesn't come from a browser's cross-origin call, passes
-/// through untouched.
-///
-/// Browsers check a cross-origin call that isn't a simple `GET`, `HEAD` or `POST` with a
-/// preflight `OPTIONS` request first. `Cors` answers the preflight itself, also on routes that
-/// have no `OPTIONS` handler, with a `204` that lists what is allowed, or a `403` for an origin
-/// that isn't. For other requests, it adds the CORS headers to the route's response.
-///
-/// Wrap it last, so that it runs before middleware such as authentication: a preflight never
-/// carries credentials, so authentication would reject it.
-///
-/// ```
-/// use std::time::Duration;
-///
-/// use http::{Method, header};
-/// use monet::{Request, Router, get, middleware::cors::Cors, post};
-///
-/// async fn items(_req: Request) -> &'static str {
-///     "[]"
-/// }
-///
-/// let cors = Cors::new()
-///     .allow_origins(["https://app.example.com"])
-///     .allow_methods([Method::PUT, Method::DELETE])
-///     .allow_headers([header::CONTENT_TYPE, header::AUTHORIZATION])
-///     .allow_credentials()
-///     .max_age(Duration::from_secs(600));
-/// let router = Router::new()
-///     .at("/items", get(items).post(items))
-///     .wrap(cors);
-/// ```
+/// Lets pages from other origins call the routes it wraps. See [CORS](crate::middleware#cors) for
+/// more details.
 #[derive(Clone, Debug, Default)]
 pub struct Cors {
     origins: Origins,

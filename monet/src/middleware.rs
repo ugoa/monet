@@ -1,8 +1,10 @@
-pub mod body_limit;
+#![doc = include_str!("docs/middleware.md")]
+
+pub(crate) mod body_limit;
 #[cfg(feature = "compression")]
-pub mod compression;
-pub mod cors;
-pub mod timeout;
+pub(crate) mod compression;
+pub(crate) mod cors;
+pub(crate) mod timeout;
 
 use std::{
     any::{Any, type_name},
@@ -11,11 +13,17 @@ use std::{
 
 use crate::{
     request::Request,
-    response::{IntoResponse, ResponseFut},
-    router::Next,
-    state::StateType,
+    response::{IntoResponse, Response, ResponseFut},
+    router::Chain,
+    state::{State, StateType},
 };
 
+#[cfg(feature = "compression")]
+pub use self::compression::Compression;
+pub use self::{body_limit::BodyLimit, cors::Cors, timeout::Timeout};
+
+/// Runs around requests. See [Writing middleware](crate::middleware#writing-middleware) for more
+/// details.
 pub trait Middleware: Any {
     fn transform<'a>(&'a self, request: Request, next: Next<'a>) -> ResponseFut<'a>;
 
@@ -32,6 +40,42 @@ pub trait Middleware: Any {
 impl std::fmt::Debug for dyn Middleware {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(f, "Middleware: {{{}}}", self.name())
+    }
+}
+
+/// The rest of the chain to run after a middleware. See
+/// [Writing middleware](crate::middleware#writing-middleware) for more details.
+pub struct Next<'a> {
+    chain: &'a Chain,
+    cursor: usize,
+    pub state: &'a State,
+}
+
+impl std::fmt::Debug for Next<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Next")
+            .field("cursor", &self.cursor)
+            .finish()
+    }
+}
+
+impl<'a> Next<'a> {
+    pub(crate) fn new(chain: &'a Chain, state: &'a State) -> Self {
+        Self {
+            chain,
+            state,
+            cursor: chain.middlewares.len(),
+        }
+    }
+
+    pub async fn run(mut self, req: Request) -> Response {
+        if self.cursor > 0 {
+            self.cursor -= 1;
+            let mw = &self.chain.middlewares[self.cursor];
+            mw.transform(req, self).await
+        } else {
+            self.chain.handler.call(req, self.state).await
+        }
     }
 }
 

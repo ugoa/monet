@@ -6,40 +6,58 @@ use std::{
 };
 
 use compio::{
-    io::{AsyncRead, AsyncWrite, util::Splittable},
+    io::{compat::AsyncStream, util::Splittable},
     net::TcpStream,
-    tls::MaybeTlsStream,
 };
+use futures_util::{AsyncBufRead, future::LocalBoxFuture};
 use send_wrapper::SendWrapper;
+use tracing::debug;
 
 use super::Protocol;
 use crate::acceptor::Stream;
 
 pub fn block_on<F: Future>(future: F) -> F::Output {
-    compio::runtime::Runtime::new()
+    // Without `coop_taskrun`, io_uring interrupts the worker to finish each completed operation,
+    // forcing worker to switch between userspace/kernel, flush pipeline and CPU cache, which
+    // occupies a major CPU time. With it, that work waits for the worker's next `io_uring_enter`.
+    // Linux before 5.19 refuses the flag, so the default ring is the fallback.
+    let mut proactor = compio::driver::ProactorBuilder::new();
+    proactor.coop_taskrun(true).taskrun_flag(true);
+    // The buffers that the worker's connections receive into once data arrives: 1 MiB per
+    // worker. The ring hands them out in turn, so a small pool stays in the CPU cache.
+    proactor
+        .buffer_pool_size(std::num::NonZero::new(128).expect(crate::NEVER_FAIL))
+        .buffer_pool_buffer_len(READ_LEN);
+    compio::runtime::Runtime::builder()
+        .with_proactor(proactor)
+        .build()
+        .or_else(|_| compio::runtime::Runtime::new())
         .expect("should create a compio runtime")
         .block_on(future)
 }
 
-type Tcp = HyperStream<TcpStream>;
+/// A plain stream, with compio's read buffer, which hyper reads from without zeroing its own.
+type Plain<S> = HyperStream<Pin<Box<AsyncStream<S>>>>;
+type Tcp = HyperStream<DirectTcp>;
 #[cfg(unix)]
-type Unix = HyperStream<compio::net::UnixStream>;
+type Unix = Plain<compio::net::UnixStream>;
 #[cfg(not(unix))]
 type Unix = Tcp;
+type Tls = HyperStream<compio::tls::TlsStream<TcpStream>>;
 
-/// A TLS connection is a `HyperStream` too, which holds a plain or a TLS stream.
-pub type Connection = super::Transport<Tcp, Unix, Tcp>;
+pub type Connection = super::Transport<Tcp, Unix, Tls>;
 
 /// Moves an accepted stream onto the runtime, after its TLS handshake if it has one.
 pub async fn connection(stream: Stream) -> io::Result<(Connection, Protocol)> {
     match stream {
         Stream::Tcp(stream) => {
-            let io = TcpStream::from_std(stream).map(HyperStream::new_plain)?;
+            let io = TcpStream::from_std(stream).map(DirectTcp::new)?;
+            let io = HyperStream(SendWrapper::new(io));
             Ok((super::Transport::Tcp(io), Protocol::Http1))
         }
         #[cfg(unix)]
         Stream::Unix(stream) => {
-            let io = compio::net::UnixStream::from_std(stream).map(HyperStream::new_plain)?;
+            let io = compio::net::UnixStream::from_std(stream).map(HyperStream::plain)?;
             Ok((super::Transport::Unix(io), Protocol::Http1))
         }
         #[cfg(feature = "tls")]
@@ -49,7 +67,7 @@ pub async fn connection(stream: Stream) -> io::Result<(Connection, Protocol)> {
                 .accept(stream)
                 .await?;
             let protocol = Protocol::negotiated(stream.negotiated_alpn().as_deref());
-            let io = HyperStream(SendWrapper::new(MaybeTlsStream::new_tls(stream)));
+            let io = HyperStream(SendWrapper::new(stream));
             Ok((super::Transport::Tls(io), protocol))
         }
     }
@@ -83,7 +101,7 @@ impl hyper::rt::Timer for Timer {
     }
 }
 
-struct Sleep(SendWrapper<Pin<Box<dyn Future<Output = ()>>>>);
+struct Sleep(SendWrapper<LocalBoxFuture<'static, ()>>);
 
 impl Future for Sleep {
     type Output = ();
@@ -129,27 +147,223 @@ pub mod fs {
     }
 }
 
+/// A compio stream, with hyper's I/O traits. hyper asks for `Send`, and a connection never leaves
+/// the worker that serves it.
 #[derive(Debug)]
-pub struct HyperStream<S: Splittable>(SendWrapper<MaybeTlsStream<S>>);
+pub struct HyperStream<T>(SendWrapper<T>);
 
-impl<S: Splittable> HyperStream<S> {
-    pub fn new_plain(s: S) -> Self {
-        Self(SendWrapper::new(MaybeTlsStream::new_plain(s)))
+impl<S: Splittable> Plain<S> {
+    fn plain(stream: S) -> Self {
+        Self(SendWrapper::new(Box::pin(AsyncStream::new(stream))))
     }
 }
 
-impl<S: Splittable + 'static> hyper::rt::Read for HyperStream<S>
+/// The size of the worker's pool buffers, and of a private buffer when the pool is empty.
+const READ_LEN: usize = 8 * 1024;
+
+/// Received bytes: in a buffer from the worker's pool, or in a private one when the pool was empty.
+enum Chunk {
+    Pool(compio::driver::BufferRef),
+    Own(Vec<u8>),
+}
+
+impl std::ops::Deref for Chunk {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        match self {
+            Self::Pool(buf) => buf,
+            Self::Own(buf) => buf,
+        }
+    }
+}
+
+/// A TCP stream that hyper reads and writes through compio's own operations, without compio's
+/// compat layer. A waiting receive takes a buffer from the worker's pool only once data arrives,
+/// and a send's buffer is dropped once it is sent, so an idle connection holds no buffer.
+pub struct DirectTcp {
+    socket: std::rc::Rc<TcpStream>,
+    /// Received bytes that hyper hasn't taken yet, and how many it has taken.
+    received: Option<(Chunk, usize)>,
+    reading: Option<LocalBoxFuture<'static, io::Result<Option<Chunk>>>>,
+    /// Bytes waiting to be sent. Empty while `writing` owns them.
+    write_buf: Vec<u8>,
+    writing: Option<LocalBoxFuture<'static, compio::BufResult<(), Vec<u8>>>>,
+    closing: Option<LocalBoxFuture<'static, io::Result<()>>>,
+}
+
+impl std::fmt::Debug for DirectTcp {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DirectTcp")
+            .field("socket", &self.socket)
+            .finish()
+    }
+}
+
+impl DirectTcp {
+    fn new(stream: TcpStream) -> Self {
+        Self {
+            socket: std::rc::Rc::new(stream),
+            received: None,
+            reading: None,
+            write_buf: Vec::new(),
+            writing: None,
+            closing: None,
+        }
+    }
+
+    /// Waits for the send in flight, if any, and drops its buffer.
+    fn poll_sent(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        if let Some(op) = &mut self.writing {
+            let compio::BufResult(res, _) = ready!(op.as_mut().poll(cx));
+            self.writing = None;
+            res?;
+        }
+        Poll::Ready(Ok(()))
+    }
+
+    fn start_send(&mut self) {
+        if self.write_buf.is_empty() {
+            return;
+        }
+        let buf = std::mem::take(&mut self.write_buf);
+        let socket = std::rc::Rc::clone(&self.socket);
+        self.writing = Some(Box::pin(async move {
+            compio::io::AsyncWriteExt::write_all(&mut &*socket, buf).await
+        }));
+    }
+}
+
+/// Receives into a buffer from the worker's pool. When the pool is empty, the data stays in the
+/// socket, so a retry would fail at once: this read takes a private buffer instead.
+async fn receive(socket: std::rc::Rc<TcpStream>) -> io::Result<Option<Chunk>> {
+    use compio::io::AsyncReadManaged;
+    match (&*socket).read_managed(READ_LEN).await {
+        Ok(buf) => Ok(buf.filter(|buf| !buf.is_empty()).map(Chunk::Pool)),
+        // compio reports ENOBUFS, an empty pool, as `ResourceBusy`.
+        Err(e) if e.kind() == io::ErrorKind::ResourceBusy => {
+            debug!("the receive buffer pool is empty, this read will use a private buffer instead");
+            let buf = Vec::with_capacity(READ_LEN);
+            let compio::BufResult(res, buf) = compio::io::AsyncRead::read(&mut &*socket, buf).await;
+            Ok((res? > 0).then_some(Chunk::Own(buf)))
+        }
+        Err(e) => Err(e),
+    }
+}
+
+impl hyper::rt::Read for HyperStream<DirectTcp> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        mut buf: hyper::rt::ReadBufCursor<'_>,
+    ) -> Poll<io::Result<()>> {
+        let this = &mut *self.0;
+        loop {
+            if let Some((data, taken)) = &mut this.received {
+                let len = (data.len() - *taken).min(buf.remaining());
+                // no zeroing needed
+                buf.put_slice(&data[*taken..*taken + len]);
+                *taken += len;
+                if *taken == data.len() {
+                    this.received = None;
+                }
+                return Poll::Ready(Ok(()));
+            }
+            let op = this
+                .reading
+                .get_or_insert_with(|| Box::pin(receive(std::rc::Rc::clone(&this.socket))));
+            let chunk = ready!(op.as_mut().poll(cx));
+            this.reading = None;
+            match chunk? {
+                Some(chunk) => this.received = Some((chunk, 0)),
+                // The end of the stream, which hyper sees as an empty read.
+                None => return Poll::Ready(Ok(())),
+            }
+        }
+    }
+}
+
+impl hyper::rt::Write for HyperStream<DirectTcp> {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        self.poll_write_vectored(cx, &[io::IoSlice::new(buf)])
+    }
+
+    /// Copies the slices into the write buffer and starts sending it, once the last send is done.
+    fn poll_write_vectored(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bufs: &[io::IoSlice<'_>],
+    ) -> Poll<io::Result<usize>> {
+        let this = &mut *self.0;
+        ready!(this.poll_sent(cx))?;
+        this.write_buf
+            .reserve_exact(bufs.iter().map(|buf| buf.len()).sum());
+        let mut len = 0;
+        for buf in bufs {
+            this.write_buf.extend_from_slice(buf);
+            len += buf.len();
+        }
+        this.start_send();
+        Poll::Ready(Ok(len))
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        true
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        self.0.poll_sent(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        let this = &mut *self.0;
+        ready!(this.poll_sent(cx))?;
+        let socket = std::rc::Rc::clone(&this.socket);
+        let closing = this.closing.get_or_insert_with(|| {
+            Box::pin(async move { compio::io::AsyncWrite::shutdown(&mut &*socket).await })
+        });
+        closing.as_mut().poll(cx)
+    }
+}
+
+impl<S: Splittable + 'static> hyper::rt::Read for Plain<S>
 where
-    S::ReadHalf: AsyncRead + Unpin,
-    S::WriteHalf: AsyncWrite + Unpin,
+    S::ReadHalf: compio::io::AsyncRead + Unpin,
 {
     fn poll_read(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
         mut buf: hyper::rt::ReadBufCursor<'_>,
     ) -> Poll<io::Result<()>> {
-        // One read fills at most 8 KiB (compio's plain stream buffer) or 16 KiB (a TLS record), so
-        // we zero only that much, instead of hyper's whole spare buffer.
+        let stream = &mut *self.0;
+        let data = ready!(stream.as_mut().poll_fill_buf(cx))?;
+        let len = data.len().min(buf.remaining());
+        // No zeroing, unlike TLS which zeros up 16KiB for every request.
+        buf.put_slice(&data[..len]);
+        stream.as_mut().consume(len);
+        Poll::Ready(Ok(()))
+    }
+}
+
+/// Dataflow:
+/// kernel ──> io_uring──> compio buffer ──read_tls──> rustls input buffer
+///     ──decrypt──> rustls plaintext queue ──reader().read──> hyper's buffer
+impl<S: Splittable + 'static> hyper::rt::Read for HyperStream<compio::tls::TlsStream<S>>
+where
+    S::ReadHalf: compio::io::AsyncRead + Unpin,
+    S::WriteHalf: compio::io::AsyncWrite + Unpin,
+{
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        mut buf: hyper::rt::ReadBufCursor<'_>,
+    ) -> Poll<io::Result<()>> {
+        // rustls reads into initialized memory only. One read fills at most a TLS record of
+        // 16 KiB, so we zero only that much, instead of hyper's whole spare buffer.
         let len = buf.remaining().min(16 * 1024);
         let spare = buf.initialize_unfilled_to(len);
         let bytes_read = ready!(futures_util::AsyncRead::poll_read(
@@ -170,39 +384,13 @@ where
     }
 }
 
-impl<S: Splittable + 'static> futures_util::AsyncRead for HyperStream<S>
-where
-    S::ReadHalf: AsyncRead + Unpin,
-    S::WriteHalf: AsyncWrite + Unpin,
-{
-    fn poll_read(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &mut [u8],
-    ) -> Poll<io::Result<usize>> {
-        futures_util::AsyncRead::poll_read(Pin::new(&mut *self.0), cx, buf)
-    }
-
-    fn poll_read_vectored(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        bufs: &mut [io::IoSliceMut<'_>],
-    ) -> Poll<io::Result<usize>> {
-        futures_util::AsyncRead::poll_read_vectored(Pin::new(&mut *self.0), cx, bufs)
-    }
-}
-
-impl<S: Splittable + 'static> hyper::rt::Write for HyperStream<S>
-where
-    S::ReadHalf: AsyncRead + Unpin,
-    S::WriteHalf: AsyncWrite + Unpin,
-{
+impl<T: futures_util::AsyncWrite + Unpin> hyper::rt::Write for HyperStream<T> {
     fn poll_write(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
-        futures_util::AsyncWrite::poll_write(Pin::new(&mut *self.0), cx, buf)
+        Pin::new(&mut *self.0).poll_write(cx, buf)
     }
 
     fn poll_write_vectored(
@@ -210,7 +398,7 @@ where
         cx: &mut Context<'_>,
         bufs: &[io::IoSlice<'_>],
     ) -> Poll<io::Result<usize>> {
-        futures_util::AsyncWrite::poll_write_vectored(Pin::new(&mut *self.0), cx, bufs)
+        Pin::new(&mut *self.0).poll_write_vectored(cx, bufs)
     }
 
     fn is_write_vectored(&self) -> bool {
@@ -218,40 +406,10 @@ where
     }
 
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        futures_util::AsyncWrite::poll_flush(Pin::new(&mut *self.0), cx)
+        Pin::new(&mut *self.0).poll_flush(cx)
     }
 
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        futures_util::AsyncWrite::poll_close(Pin::new(&mut *self.0), cx)
-    }
-}
-
-impl<S: Splittable + 'static> futures_util::AsyncWrite for HyperStream<S>
-where
-    S::ReadHalf: AsyncRead + Unpin,
-    S::WriteHalf: AsyncWrite + Unpin,
-{
-    fn poll_write(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &[u8],
-    ) -> Poll<io::Result<usize>> {
-        futures_util::AsyncWrite::poll_write(Pin::new(&mut *self.0), cx, buf)
-    }
-
-    fn poll_write_vectored(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        bufs: &[io::IoSlice<'_>],
-    ) -> Poll<io::Result<usize>> {
-        futures_util::AsyncWrite::poll_write_vectored(Pin::new(&mut *self.0), cx, bufs)
-    }
-
-    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        futures_util::AsyncWrite::poll_flush(Pin::new(&mut *self.0), cx)
-    }
-
-    fn poll_close(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        futures_util::AsyncWrite::poll_close(Pin::new(&mut *self.0), cx)
+        Pin::new(&mut *self.0).poll_close(cx)
     }
 }

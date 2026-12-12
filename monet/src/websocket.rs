@@ -1,40 +1,4 @@
-//! WebSockets, behind the `ws` feature.
-//!
-//! A handler checks the handshake with [`Request::into_websocket`], and answers with the response
-//! that [`WebSocketUpgrade::on_upgrade`] returns. Once that response is sent, the connection is a
-//! WebSocket, and the callback runs on the worker that served the request.
-//!
-//! With the `http2` feature, a client may also open a WebSocket over HTTP/2 (RFC 8441), with a
-//! `CONNECT` request that monet routes as a `GET`. The socket is then one stream of the connection,
-//! which keeps serving other requests beside it.
-//!
-//! ```no_run
-//! use monet::{
-//!     Request, Response,
-//!     response::Result,
-//!     websocket::{Message, WebSocket},
-//! };
-//!
-//! async fn echo(req: Request) -> Result<Response> {
-//!     Ok(req.into_websocket()?.on_upgrade(async |mut socket: WebSocket| {
-//!         while let Some(Ok(msg)) = socket.recv().await {
-//!             if let Message::Text(_) | Message::Binary(_) = msg {
-//!                 if socket.send(msg).await.is_err() {
-//!                     break;
-//!                 }
-//!             }
-//!         }
-//!     }))
-//! }
-//! ```
-//!
-//! The callback can also borrow the worker's state, as a handler does. The callback can wait for
-//! the server to stop with [`WebSocket::server_stopping`], and end the socket with
-//! [`WebSocket::close`].
-//!
-//! Browsers let any website open a WebSocket to any server, with the user's cookies, so a socket
-//! that relies on cookies should check where the page came from with
-//! [`WebSocketUpgrade::allowed_origins`].
+#![doc = include_str!("docs/websocket.md")]
 
 use std::{
     cell::Cell,
@@ -48,6 +12,10 @@ use std::{
     time::Duration,
 };
 
+pub use async_tungstenite::tungstenite::{
+    Bytes, Error, Message, Utf8Bytes,
+    protocol::{CloseFrame, frame::coding::CloseCode},
+};
 use async_tungstenite::{
     WebSocketStream,
     tungstenite::{
@@ -56,17 +24,15 @@ use async_tungstenite::{
         protocol::{Role, WebSocketConfig},
     },
 };
-use futures_util::{AsyncWrite, FutureExt, Sink, SinkExt, Stream, StreamExt};
+use futures_util::{
+    AsyncWrite, FutureExt, Sink, SinkExt, Stream, StreamExt, future::LocalBoxFuture,
+};
 use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 use hyper::{
     body::Incoming,
     upgrade::{OnUpgrade, Upgraded},
 };
 use thiserror::Error as ThisError;
-pub use async_tungstenite::tungstenite::{
-    Bytes, Error, Message, Utf8Bytes,
-    protocol::{CloseFrame, frame::coding::CloseCode},
-};
 
 use crate::{
     Request, ShutdownHandle, State,
@@ -378,7 +344,7 @@ pub struct WebSocket {
 /// The pings that [`WebSocketUpgrade::keepalive`] sends.
 struct Keepalive {
     interval: Duration,
-    next_ping: Pin<Box<dyn Future<Output = ()>>>,
+    next_ping: LocalBoxFuture<'static, ()>,
     /// Whether the client has sent anything since the last ping.
     answered: bool,
     /// Whether the last ping still needs flushing.
@@ -549,10 +515,9 @@ impl Sink<Message> for WebSocket {
     }
 }
 
-type SocketFut<'a> = Pin<Box<dyn Future<Output = ()> + 'a>>;
 /// A WebSocket that a handler accepted, to run once the connection hands the socket over.
-pub(crate) type SocketTask = Box<dyn for<'a> FnOnce(&'a State) -> SocketFut<'a>>;
-type Callback = Box<dyn for<'a> FnOnce(WebSocket, &'a State) -> SocketFut<'a>>;
+pub(crate) type SocketTask = Box<dyn for<'a> FnOnce(&'a State) -> LocalBoxFuture<'a, ()>>;
+type Callback = Box<dyn for<'a> FnOnce(WebSocket, &'a State) -> LocalBoxFuture<'a, ()>>;
 
 /// Where a request that asks for an upgrade keeps the WebSocket task that its handler starts, so
 /// that the connection can run it: an HTTP/1.1 connection once hyper hands the connection over,

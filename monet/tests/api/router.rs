@@ -10,7 +10,10 @@ fn send(req: TestRequest<'_>) -> (StatusCode, String) {
 
 mod basic {
     use http::{HeaderValue, StatusCode};
-    use monet::{Next, Request, Response, Router, get, post};
+    use monet::{
+        Next, Request, Response, Router,
+        router::{get, post},
+    };
 
     #[test]
     #[should_panic(expected = "Cannot add two handlers that both handle `GET`")]
@@ -90,10 +93,9 @@ mod state {
 
     use http::HeaderValue;
     use monet::{
-        Middleware, Next, Request, Response, Router, ServeDir, State, get,
+        Middleware, Next, Request, Response, Router, ServeDir, State, StateType,
         response::ResponseFut,
-        router::any,
-        state::StateType,
+        router::{any, get},
         test_util::{TestClient, text},
     };
 
@@ -475,11 +477,12 @@ numbered_states!(P1, P2, P3, P4, P5, P6, P7, P8, P9, P10, P11, P12);
 
 mod path_errors {
     use http::StatusCode;
-    use serde::Deserialize;
     use monet::{
-        IntoResponse, Next, Path, Request, Response, Router, ServeDir, body::Body, get,
-        router::any, test_util::TestClient,
+        Body, IntoResponse, Next, Path, Request, Response, Router, ServeDir,
+        router::{any, get},
+        test_util::TestClient,
     };
+    use serde::Deserialize;
 
     use super::send;
 
@@ -578,7 +581,7 @@ mod path_errors {
         }
         let client = TestClient::new(
             Router::new()
-                .serve_dir("/static", ServeDir::new("test-files"))
+                .serve_dir("/static", ServeDir::new("tests/data"))
                 .wrap(matched_path),
         );
         assert_eq!(send(client.get("/static/index.html")).1, "None");
@@ -600,8 +603,8 @@ mod path_errors {
 mod fallbacks {
     use http::StatusCode;
     use monet::{
-        Request, Router, get,
-        router::{any, post},
+        Request, Router,
+        router::{any, get, post},
         test_util::{TestClient, TestRequest},
     };
 
@@ -975,14 +978,15 @@ mod rejections {
     use http::{HeaderValue, StatusCode, header::CONTENT_TYPE};
     use http_body::Frame;
     use http_body_util::StreamBody;
-    use serde::Deserialize;
     use monet::{
-        BodyLimit, Form, IntoResponse, Json, JsonError, Path, Rejection, Request, Router,
-        body::Body,
-        get, post,
+        Body, Form, IntoResponse, Json, Path, Request, Router,
+        error::{JsonError, Rejection},
+        middleware::BodyLimit,
         response::Result,
+        router::{get, post},
         test_util::{TestClient, TestRequest, text},
     };
+    use serde::Deserialize;
 
     #[derive(Deserialize)]
     struct Signup {

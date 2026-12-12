@@ -15,7 +15,10 @@ use http::Version;
 use http_body_util::{BodyExt, Full};
 use hyper::body::Bytes;
 use hyper_util::rt::{TokioExecutor, TokioIo};
-use monet::{Request, Router, Server, ShutdownHandle, get, post};
+use monet::{
+    Request, Router, Server, ShutdownHandle,
+    router::{get, post},
+};
 use rustls::{
     ClientConfig, RootCertStore, ServerConfig,
     crypto::ring,
@@ -139,7 +142,7 @@ fn router() -> Router {
 
 /// Runs a server, and returns its handle and a channel that receives once `run` returns.
 fn serve(
-    server: impl FnOnce(Server<fn() -> Router>) -> Server<fn() -> Router, monet::Bound>,
+    server: impl FnOnce(Server<fn() -> Router>) -> Server<fn() -> Router, monet::test_util::Bound>,
 ) -> (ShutdownHandle, mpsc::Receiver<()>) {
     let server = server(Server::new(router as fn() -> Router))
         .workers(1)

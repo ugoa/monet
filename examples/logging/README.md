@@ -6,14 +6,14 @@ Every log target that monet writes to, in one small server. monet logs through
 | Target | Level | What |
 |---|---|---|
 | `monet::server` | info | start, listening addresses, signals, graceful stop, stopped |
-| `monet::server::job` | info | each server job: started, finished, panicked |
+| `monet::server::task` | info | each server task: started, finished, panicked |
 | `monet::worker` | debug | each worker: ready, draining, stopped; error: a handler panicked |
 | `monet::worker::task` | info | each background task: started, finished, panicked |
 | `monet::request` | info | one line per request: method, path, status, time |
 | `monet::rejection` | trace / error | a request a handler refused: 4xx at trace, 5xx at error |
 
-Job and task lines carry an `at` field with the place in the code that started them, and each
-task gets a number, so its lines can be matched.
+Server task and worker task lines carry an `at` field with the place in the code that started
+them, and each worker task gets a number, so its lines can be matched.
 
 ## Usage
 
@@ -40,7 +40,7 @@ DEBUG monet::worker: worker 0 is ready
 DEBUG monet::worker: worker 1 is ready
  INFO monet::server: listening on http://127.0.0.1:9527
  INFO monet::server: started 2 worker(s) on tokio; press Ctrl+C to stop
- INFO monet::server::job: server job started at=examples/logging/src/main.rs:55:6
+ INFO monet::server::task: server task started at=examples/logging/src/main.rs:55:6
  INFO monet::request: GET /signup 200 133.1µs
  INFO monet::worker::task: task 1 started at=examples/logging/src/main.rs:9:12
  INFO monet::request: GET /users/7 200 52.3µs
@@ -53,7 +53,7 @@ ERROR monet::worker: a handler panicked: the handler broke method=GET uri=/crash
 DEBUG monet::worker: worker 0 is draining 0 connection(s) and 0 task(s)
 DEBUG monet::worker: worker 1 is draining 0 connection(s) and 1 task(s)
 DEBUG monet::worker: worker 0 stopped
- INFO monet::server::job: server job finished in 372.9ms at=examples/logging/src/main.rs:55:6
+ INFO monet::server::task: server task finished in 372.9ms at=examples/logging/src/main.rs:55:6
  INFO monet::worker::task: task 1 finished in 1.0s at=examples/logging/src/main.rs:9:12
 DEBUG monet::worker: worker 1 stopped
  INFO monet::server: stopped

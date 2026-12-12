@@ -1,41 +1,15 @@
-//! Server-sent events: a response that sends the client events, one at a time, for as long as it
-//! stays open. A browser reads them with `EventSource`, and reconnects on its own when the stream
-//! ends.
-//!
-//! ```
-//! use std::time::Duration;
-//!
-//! use monet::{
-//!     Request,
-//!     rt::time::sleep,
-//!     sse::{Event, Sse},
-//!     stream,
-//! };
-//!
-//! async fn countdown(_req: Request) -> Sse {
-//!     let events = stream::unfold(3, async |n| {
-//!         sleep(Duration::from_secs(1)).await;
-//!         (n > 0).then(|| (Event::new().event("tick").data(n.to_string()), n - 1))
-//!     });
-//!     Sse::new(events).keep_alive(Duration::from_secs(15))
-//! }
-//! ```
-//!
-//! An event stream ends when the server starts a graceful stop, so that open pages don't keep
-//! the stop waiting until its timeout. Browsers then reconnect, to this server once it is back or
-//! to another one.
+#![doc = include_str!("docs/sse.md")]
 
 use std::{
     convert::Infallible,
     fmt::Write,
-    future::Future,
     pin::Pin,
     task::{Context, Poll},
     time::Duration,
 };
 
 use bytes::{Bytes, BytesMut};
-use futures_util::{Stream, StreamExt};
+use futures_util::{Stream, StreamExt, future::LocalBoxFuture};
 use http::{HeaderValue, header};
 use http_body::Frame;
 use serde::Serialize;
@@ -46,11 +20,7 @@ use crate::{
     runtime, shutdown,
 };
 
-/// A response that sends the events of a stream. It ends when the stream ends, or when the server
-/// starts a graceful stop.
-///
-/// It holds its stream boxed, so a handler returns plain `Sse`, whatever its stream, and
-/// different branches can return different streams.
+/// A response that sends the events of a stream.
 #[must_use]
 pub struct Sse {
     events: Pin<Box<dyn Stream<Item = Event>>>,
@@ -65,9 +35,7 @@ impl Sse {
         }
     }
 
-    /// Sends an empty comment after `interval` without an event. Proxies often close a response
-    /// that has been silent for a while, often after a minute, and the comment keeps it open. It
-    /// is off by default.
+    /// Sends an empty comment after `interval` without an event to keep the connection open.
     pub fn keep_alive(mut self, interval: Duration) -> Self {
         self.keep_alive = Some(interval);
         self
@@ -83,7 +51,7 @@ impl IntoResponse for Sse {
                 next: Box::pin(runtime::sleep(interval)),
             }),
             stopping: shutdown::worker_stopping()
-                .map(|stopping| Box::pin(stopping) as Pin<Box<dyn Future<Output = ()>>>),
+                .map(|stopping| Box::pin(stopping) as LocalBoxFuture<'static, ()>),
             done: false,
         };
         let headers = [
@@ -100,13 +68,13 @@ impl IntoResponse for Sse {
 struct SseBody {
     events: Pin<Box<dyn Stream<Item = Event>>>,
     keep_alive: Option<KeepAlive>,
-    stopping: Option<Pin<Box<dyn Future<Output = ()>>>>,
+    stopping: Option<LocalBoxFuture<'static, ()>>,
     done: bool,
 }
 
 struct KeepAlive {
     interval: Duration,
-    next: Pin<Box<dyn Future<Output = ()>>>,
+    next: LocalBoxFuture<'static, ()>,
 }
 
 impl http_body::Body for SseBody {
@@ -167,10 +135,7 @@ impl Event {
         Self::default()
     }
 
-    /// Adds `data` to the event. A browser's `EventSource` hands it to the page as the
-    /// `data` of a `message` event, or of the event named by [`event`](Self::event). Text with
-    /// several lines is sent as several `data` fields, which the client joins with `\n` again, and
-    /// so does a second call.
+    /// Adds `data` to the event.
     pub fn data(mut self, data: impl AsRef<str>) -> Self {
         for line in lines(data.as_ref()) {
             self.field("data", line);
@@ -183,12 +148,7 @@ impl Event {
         Ok(self.data(serde_json::to_string(value)?))
     }
 
-    /// The event's type, which a page listens for with `addEventListener(name, ..)`. Without
-    /// one, the event is a `message`.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `name` has a line break.
+    /// Set the event's type. The default event is a `message`.
     pub fn event(mut self, name: impl AsRef<str>) -> Self {
         let name = name.as_ref();
         assert!(
@@ -199,12 +159,8 @@ impl Event {
         self
     }
 
-    /// The event's ID. A browser that reconnects sends the last ID that it saw in the
+    /// Set the event's ID. A browser that reconnects sends the last ID that it saw in the
     /// `Last-Event-ID` header, so the server can continue where the stream left off.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `id` has a line break or a NUL character.
     pub fn id(mut self, id: impl AsRef<str>) -> Self {
         let id = id.as_ref();
         assert!(
@@ -221,7 +177,7 @@ impl Event {
         self
     }
 
-    /// A comment, which the client ignores. It can help when reading the stream by hand.
+    /// Set a comment which helps when reading the stream by hand. The client ignores it though.
     pub fn comment(mut self, text: impl AsRef<str>) -> Self {
         for line in lines(text.as_ref()) {
             self.field("", line);
@@ -239,7 +195,7 @@ impl Event {
     }
 }
 
-/// The lines of `text`, split at `\r\n`, `\r` or `\n`, as the event stream format does.
+/// The lines of `text`, split at `\r\n`, `\r` or `\n`, depending on the event stream format.
 fn lines(text: &str) -> impl Iterator<Item = &str> {
     let mut rest = Some(text);
     std::iter::from_fn(move || {

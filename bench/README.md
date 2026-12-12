@@ -13,6 +13,13 @@ is built with the same release profile.
 | `GET /users/{id}` | parses a path parameter and formats `user 42` |
 | `POST /echo` | reads a 1 KiB body and sends it back |
 
+`monet-tokio-tls` and `monet-compio-tls` serve the same endpoints over HTTPS, with a self-signed
+certificate. wrk offers no ALPN, so they speak HTTP/1.1. They aren't in the default `SERVERS`, and
+are built only when listed:
+
+```sh
+SERVERS="monet-tokio-tls monet-compio-tls" ./run.sh
+```
 
 
 `run.sh` builds the servers, checks that each gives the same answers, and loads each one in turn
@@ -32,6 +39,21 @@ Each run writes `results/<date>-<host>/`, which holds:
 - `rounds.csv`: every round's requests per second, p50 and p99 latency, and errors;
 - `summary.md`: the median of the rounds for each server and scenario, with its throughput as a
   share of hyper's.
+
+### On Linux
+
+compio uses io_uring only on Linux. `docker.sh` runs `run.sh` in a Linux container with the same
+settings, and writes the results to `results/` as usual:
+
+```sh
+WORKERS=3 THREADS=3 SERVERS="monet-tokio monet-compio" ./docker.sh
+```
+
+The container runs without Docker's default seccomp profile, because that profile blocks the
+io_uring system calls, and compio on Linux has no other driver. The Linux build is kept in a Docker
+volume, apart from `target/`. On a Mac, Docker runs in a virtual machine, so keep `WORKERS +
+THREADS` within the machine's cores so that `run.sh` can pin them, and treat the numbers as a
+comparison between servers rather than as absolute numbers.
 
 ## Making the numbers mean something
 

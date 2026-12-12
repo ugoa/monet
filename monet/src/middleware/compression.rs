@@ -11,28 +11,8 @@ use http_body::{Body as _, Frame};
 
 use crate::{Middleware, Next, Request, Response, ResponseFut, body::Body, error::BodyError};
 
-/// Compresses the responses of the routes it wraps, with the best encoding that the client
-/// accepts in `Accept-Encoding`: Brotli, Zstandard, gzip or deflate, in that order when the
-/// client likes them equally.
-///
-/// It compresses text, JSON, JavaScript, XML, SVG and WebAssembly, and leaves other types alone,
-/// because images, videos and archives are compressed already. It also leaves alone a response
-/// that is already encoded, such as a precompressed file from [`ServeDir`](crate::ServeDir), a
-/// partial response to a `Range` request, a response with `Cache-Control: no-transform`, and a
-/// body known to be smaller than [`min_size`](Self::min_size).
-///
-/// A streaming body, such as a [server-sent event](crate::sse) stream, is compressed chunk by
-/// chunk, and each chunk is sent as soon as it's compressed.
-///
-/// ```
-/// use monet::{Request, Router, get, middleware::compression::Compression};
-///
-/// async fn report(_req: Request) -> String {
-///     "a long report ".repeat(1000)
-/// }
-///
-/// let router = Router::new().at("/report", get(report)).wrap(Compression::new());
-/// ```
+/// Compresses the responses of the routes it wraps. See
+/// [Compression](crate::middleware#compression) for more details.
 #[derive(Clone, Debug)]
 pub struct Compression {
     min_size: u64,

@@ -6,24 +6,25 @@ use std::{
     net::{SocketAddr, ToSocketAddrs},
     num::NonZeroUsize,
     panic::Location,
-    pin::Pin,
     sync::{Arc, mpsc},
     thread,
     time::Duration,
 };
 
 use futures_concurrency::future::Race;
-use futures_util::FutureExt;
+use futures_util::{FutureExt, future::LocalBoxFuture};
 use tracing::{debug, info, trace};
 
+use self::task::{IntoServerTask, PendingTask, PendingTasks};
+
 use crate::{
-    Router, acceptor,
-    job::{self, Job, ServerJob, ServerJobs},
-    runtime,
-    shutdown::{Control, Shutdown, ShutdownHandle},
+    Router, acceptor, runtime,
+    shutdown::{Control, ShutdownContext, ShutdownHandle},
     state::State,
     worker,
 };
+
+mod task;
 
 const DEFAULT_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(30);
 const DEFAULT_HEADER_READ_TIMEOUT: Duration = Duration::from_secs(30);
@@ -58,13 +59,11 @@ impl IntoApp for (State, Router) {
     }
 }
 
-/// A server that has nothing to listen on yet: call [`Server::bind`] or [`Server::bind_unix`].
+/// Typestate markers for `Server`.
+/// Calling `run` on a server with nothing to listen on is a compile error.
 pub struct Unbound;
-
-/// A server with at least one address or socket to listen on.
 pub struct Bound;
 
-/// Implemented by [`Bound`] only, so that `run` on a server without an address gets this message.
 #[diagnostic::on_unimplemented(
     message = "this server has no address to listen on",
     label = "call `.bind(addr)` or `.bind_unix(path)` before `.run()`"
@@ -73,8 +72,6 @@ pub trait IsBound {}
 
 impl IsBound for Bound {}
 
-/// An address that [`Server::bind`] can listen on: anything that implements [`ToSocketAddrs`],
-/// such as `"127.0.0.1:9527"` or `("::1", 9527)`.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is not an address that a server can listen on",
     label = "expected a TCP address, such as `\"127.0.0.1:9527\"` or `(\"::1\", 9527)`"
@@ -83,7 +80,6 @@ pub trait ListenAddr: ToSocketAddrs {}
 
 impl<A: ToSocketAddrs> ListenAddr for A {}
 
-/// Resolves the address passed to `method`, panicking if it can't be resolved.
 fn resolve(addr: impl ToSocketAddrs, method: &str) -> Vec<SocketAddr> {
     match addr.to_socket_addrs() {
         Ok(addrs) => addrs.collect(),
@@ -91,13 +87,10 @@ fn resolve(addr: impl ToSocketAddrs, method: &str) -> Vec<SocketAddr> {
     }
 }
 
-/// One thing that the server listens on, bound when it starts.
 enum Listen {
-    /// The addresses that one call to `bind` resolved to; the first that can be bound is used.
     Tcp(Vec<SocketAddr>),
     #[cfg(unix)]
     Unix(PathBuf),
-    /// The addresses of one call to `bind_tls`, and the TLS configuration of their connections.
     #[cfg(feature = "tls")]
     Tls(Vec<SocketAddr>, Arc<rustls::ServerConfig>),
 }
@@ -159,6 +152,7 @@ where
     }
 }
 
+#[doc = include_str!("docs/server.md")]
 pub struct Server<F, A = Unbound, M = SyncFactory, B = ()> {
     factory: Arc<F>,
     listen: Vec<Listen>,
@@ -168,16 +162,17 @@ pub struct Server<F, A = Unbound, M = SyncFactory, B = ()> {
     shutdown_signal: Option<ShutdownSignal>,
     shutdown_timeout: Duration,
     connections: worker::ConnectionConfig,
-    jobs: B,
+    tasks: B,
     _marker: PhantomData<fn() -> (A, M)>,
 }
 
-type ShutdownSignal = Box<dyn FnOnce() -> Pin<Box<dyn Future<Output = ()>>> + Send>;
+type ShutdownSignal = Box<dyn FnOnce() -> LocalBoxFuture<'static, ()> + Send>;
 
 impl<F, M> Server<F, Unbound, M>
 where
     F: AppFactory<M>,
 {
+    /// Creates a server for an app factory. See the [`Server`] overview for more details.
     pub fn new(factory: F) -> Self {
         Self {
             factory: Arc::new(factory),
@@ -192,7 +187,7 @@ where
                 #[cfg(feature = "http2")]
                 http2_max_concurrent_streams: DEFAULT_HTTP2_MAX_CONCURRENT_STREAMS,
             },
-            jobs: (),
+            tasks: (),
             _marker: PhantomData,
         }
     }
@@ -201,23 +196,9 @@ where
 impl<F, A, M, B> Server<F, A, M, B>
 where
     F: AppFactory<M>,
-    B: ServerJobs,
+    B: PendingTasks,
 {
-    /// Listens on a TCP address. If `addr` resolves to several addresses, as `"localhost:9527"`
-    /// does to `127.0.0.1` and `::1`, the server listens on the first one that it can bind.
-    ///
-    /// Each call adds an address, and the server serves all of them, together with the sockets of
-    /// [`bind_unix`](Self::bind_unix). Bind `127.0.0.1` and `::1` separately, for example, to accept clients on both IPv4 and IPv6. The server fails to start if any of them can't be
-    /// bound.
-    ///
-    /// With the `http2` feature, a client that opens the connection with HTTP/2's preface gets
-    /// HTTP/2 without TLS (h2c), and any other gets HTTP/1.1. Clients that know that the server
-    /// speaks HTTP/2 do that, such as gRPC clients and proxies that are set up for it; browsers
-    /// use HTTP/2 only over TLS, through `bind_tls`.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `addr` can't be resolved.
+    /// Listens on a TCP address. See [TCP](Server#tcp) for more details.
     pub fn bind<A2>(mut self, addr: A2) -> Server<F, Bound, M, B>
     where
         A2: ListenAddr,
@@ -227,29 +208,7 @@ where
         self.into_bound()
     }
 
-    /// Listens on a TCP address for HTTPS: each connection starts with a TLS handshake, with the
-    /// certificate and the settings of `config`. The address resolves as for [`bind`](Self::bind),
-    /// and each call adds a listener in the same way, so a server can serve HTTPS on one port and
-    /// plain HTTP on another.
-    ///
-    /// The client and the server pick the HTTP version during the handshake, from the protocols
-    /// in `config.alpn_protocols`: a client that offers HTTP/2, as browsers do, gets HTTP/2, and
-    /// any other gets HTTP/1.1. If the list is empty, the server offers HTTP/2 and HTTP/1.1, in
-    /// that order. Set it to `[b"http/1.1".to_vec()]` to serve only HTTP/1.1. WebSockets need
-    /// HTTP/1.1, and browsers open a separate HTTP/1.1 connection for them.
-    ///
-    /// A handshake must finish within the [`header_read_timeout`](Self::header_read_timeout).
-    /// One that fails or takes longer closes its connection, and the server logs it at the debug
-    /// level, since clients that reject a certificate cause it too.
-    ///
-    /// `config` comes from the [`rustls`] that monet re-exports, which needs a
-    /// crypto provider: enable `rustls`'s `aws_lc_rs` or `ring` feature in the app, or build the
-    /// configuration with `ServerConfig::builder_with_provider`. The `tls` example shows how to
-    /// load a certificate and its key from PEM files.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `addr` can't be resolved.
+    /// Listens on a TCP address for HTTPS. See [HTTPS](Server#https) for more details.
     #[cfg(feature = "tls")]
     pub fn bind_tls<A2>(
         mut self,
@@ -267,15 +226,7 @@ where
         self.into_bound()
     }
 
-    /// Listens on a Unix socket at `path`. A reverse proxy on the same machine can reach the
-    /// server through the socket's file, and the file's permissions decide who else can. Requests
-    /// that arrive on it have no [`peer_addr`](crate::Request::peer_addr).
-    ///
-    /// Each call adds a socket, and the server serves all of them, together with the addresses of
-    /// [`bind`](Self::bind). A socket file that a stopped server left behind is replaced. The
-    /// server fails to start if another server is listening on `path`, or if `path` is a file
-    /// that isn't a socket. It removes the socket file when it stops. With the `http2` feature, it
-    /// serves HTTP/2 to clients that open with its preface, as [`bind`](Self::bind) does.
+    /// Listens on a Unix socket. See [Unix sockets](Server#unix-sockets) for more details.
     #[cfg(unix)]
     pub fn bind_unix(mut self, path: impl Into<PathBuf>) -> Server<F, Bound, M, B> {
         self.listen.push(Listen::Unix(path.into()));
@@ -292,68 +243,59 @@ where
             shutdown_signal: self.shutdown_signal,
             shutdown_timeout: self.shutdown_timeout,
             connections: self.connections,
-            jobs: self.jobs,
+            tasks: self.tasks,
             _marker: PhantomData,
         }
     }
 
+    /// Sets the number of workers. See [Workers](Server#workers) for more details.
     pub fn workers(mut self, num: usize) -> Self {
         self.workers = num;
         self
     }
 
+    /// Sets how long a graceful stop waits. See [Graceful shutdown](Server#graceful-shutdown) for
+    /// more details.
     pub fn shutdown_timeout(mut self, timeout: Duration) -> Self {
         self.shutdown_timeout = timeout;
         self
     }
 
-    /// How long a client may take to send the headers of a request, 30 seconds by default. A
-    /// client that is slower, whether by accident or to hold connections open, is disconnected
-    /// without a response. The time also runs while a kept-alive connection waits for its next
-    /// request, so an idle connection is closed after it too. `None` turns the limit off.
-    ///
-    /// On a `bind_tls` listener, the limit also applies to the TLS handshake. An HTTP/2
-    /// connection, which sends its requests side by side, is closed once it has had no request in
-    /// flight for as long; a request that takes longer keeps it open.
+    /// Sets how long a client may take to send the headers of a request. See
+    /// [Connections](Server#connections) for more details.
     pub fn header_read_timeout(mut self, timeout: impl Into<Option<Duration>>) -> Self {
         self.connections.header_read_timeout = timeout.into();
         self
     }
 
-    /// How many requests one HTTP/2 connection may have in flight at once, 200 by default. The
-    /// server tells each client the limit, and a client that has that many waits for one to
-    /// finish before it sends the next. All the requests of a connection run on one worker, so a
-    /// lower limit keeps one busy client from crowding out the worker's other connections.
+    /// Sets how many requests one HTTP/2 connection may have in flight. See
+    /// [Connections](Server#connections) for more details.
     #[cfg(feature = "http2")]
     pub fn http2_max_concurrent_streams(mut self, max: u32) -> Self {
         self.connections.http2_max_concurrent_streams = max;
         self
     }
 
+    /// Stops handling `SIGINT` and `SIGTERM`. See [Graceful shutdown](Server#graceful-shutdown) for
+    /// more details.
     pub fn disable_signals(mut self) -> Self {
         self.signals = false;
         self
     }
 
-    /// Stops the server gracefully when the future of `signal` resolves, instead of on SIGINT
-    /// and SIGTERM. `signal` is an async closure or an `async fn`, such as
-    /// `.shutdown_signal(stop_trigger)`. It is called on a thread of its own, inside that thread's
-    /// runtime, so its future needn't be `Send`, and it can create the runtime's signal and timer
-    /// futures.
+    /// Stops the server gracefully when `signal` returns. See
+    /// [Graceful shutdown](Server#graceful-shutdown) for more details.
     pub fn shutdown_signal(mut self, signal: impl AsyncFnOnce() + Send + 'static) -> Self {
         self.signals = false;
         self.shutdown_signal = Some(Box::new(move || Box::pin(async move { signal().await })));
         self
     }
 
-    /// Runs `job` alongside the server, once every worker has started. A job is a future, an async
-    /// closure without arguments, or one that takes the server's `&ShutdownHandle`. Jobs run on the
-    /// thread that calls `run`, so they needn't be `Send` or `'static`, and a graceful stop waits
-    /// for them.
+    /// Runs `task` alongside the server. See [Server tasks](Server#server-tasks) for more details.
     #[track_caller]
-    pub fn job<J, K>(self, job: J) -> Server<F, A, M, (B, Job<J, K>)>
+    pub fn spawn<T, K>(self, task: T) -> Server<F, A, M, (B, PendingTask<T, K>)>
     where
-        J: ServerJob<K>,
+        T: IntoServerTask<K>,
     {
         Server {
             factory: self.factory,
@@ -364,15 +306,22 @@ where
             shutdown_signal: self.shutdown_signal,
             shutdown_timeout: self.shutdown_timeout,
             connections: self.connections,
-            jobs: (self.jobs, Job(job, Location::caller(), PhantomData)),
+            tasks: (
+                self.tasks,
+                PendingTask(task, Location::caller(), PhantomData),
+            ),
             _marker: PhantomData,
         }
     }
 
+    /// Returns a handle that stops the server from any thread. See
+    /// [Graceful shutdown](Server#graceful-shutdown) for more details.
     pub fn shutdown_handle(&self) -> ShutdownHandle {
         ShutdownHandle(Arc::clone(&self.control))
     }
 
+    /// Starts the server, and blocks until it has stopped. See the [`Server`] overview for more
+    /// details.
     pub fn run(self)
     where
         A: IsBound,
@@ -405,7 +354,7 @@ where
             });
         }
 
-        let shutdown = Shutdown {
+        let shutdown_context = ShutdownContext {
             control: self.control,
             signals: self.signals,
             timeout: self.shutdown_timeout,
@@ -414,11 +363,11 @@ where
             core_ids,
             listeners,
             &Arc::new(app_factory),
-            self.jobs,
-            &shutdown,
+            self.tasks,
+            &shutdown_context,
             self.connections,
         );
-        shutdown.control.draining.fire();
+        shutdown_context.control.draining.fire();
         for path in socket_files {
             let _ = std::fs::remove_file(path);
         }
@@ -440,11 +389,11 @@ fn spawn_workers<R, F, B>(
     core_ids: Vec<Option<core_affinity::CoreId>>,
     listeners: Vec<acceptor::Listener>,
     factory: &Arc<F>,
-    jobs: B,
-    shutdown: &Shutdown,
+    tasks: B,
+    shutdown_context: &ShutdownContext,
     connections: worker::ConnectionConfig,
 ) where
-    B: ServerJobs,
+    B: PendingTasks,
     R: IntoApp,
     F: Send + Sync + 'static + AsyncFn() -> R,
 {
@@ -479,7 +428,7 @@ fn spawn_workers<R, F, B>(
                     async move { factory().await },
                     inbox,
                     ready_tx,
-                    shutdown,
+                    shutdown_context,
                     connections,
                 );
             });
@@ -488,25 +437,32 @@ fn spawn_workers<R, F, B>(
         drop(ready_tx);
 
         let accept = move || {
-            let guard = acceptor.run(listeners, ready_rx, &shutdown.control, shutdown.signals);
-            let control = &shutdown.control;
+            let guard = acceptor.run(
+                listeners,
+                ready_rx,
+                &shutdown_context.control,
+                shutdown_context.signals,
+            );
+            let control = &shutdown_context.control;
             if control.draining.has_fired() && !control.forced.has_fired() {
                 info!(
                     target: "monet::server",
                     "stopped accepting connections; waiting up to {:?} for open ones and tasks",
-                    shutdown.timeout
+                    shutdown_context.timeout
                 );
             }
             guard
         };
-        if jobs.is_empty() {
-            return accept();
+
+        if tasks.is_empty() {
+            accept()
+        } else {
+            let acceptor = scope.spawn(accept);
+            task::run(tasks, &shutdown_context.control, shutdown_context.timeout);
+            acceptor
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
         }
-        let acceptor = scope.spawn(accept);
-        job::run(jobs, &shutdown.control, shutdown.timeout);
-        acceptor
-            .join()
-            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
     });
 }
 

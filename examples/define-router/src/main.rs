@@ -1,8 +1,8 @@
 use http::StatusCode;
 use monet::{
-    Path, Request, Router, get,
+    Path, Request, Router,
     response::Result,
-    router::{any, patch},
+    router::{any, get, patch},
 };
 use serde::Deserialize;
 

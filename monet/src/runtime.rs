@@ -20,24 +20,20 @@ pub(crate) use imp::{Connection, connection, fs, sleep, timer};
 #[cfg(all(feature = "tokio-rt", not(feature = "compio-rt")))]
 use self::tokio as imp;
 
-pub(crate) const NAME: &str = if cfg!(feature = "compio-rt") {
+pub(crate) const RUNTIME_NAME: &str = if cfg!(feature = "compio-rt") {
     "compio"
 } else {
     "tokio"
 };
 
-/// The HTTP version that a connection speaks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Protocol {
     Http1,
-    /// A TLS connection whose client picked `h2` during the handshake, or a plain one that opened
-    /// with HTTP/2's preface.
     #[cfg(feature = "http2")]
     Http2,
 }
 
 impl Protocol {
-    /// The version for the protocol that a TLS handshake negotiated, if any.
     #[cfg(feature = "tls")]
     fn negotiated(alpn: Option<&[u8]>) -> Self {
         match alpn {
@@ -47,9 +43,6 @@ impl Protocol {
     }
 }
 
-/// The transport that a connection runs over, a TCP or a Unix socket, or TLS over TCP, so that
-/// a worker serves all of them as one type. A runtime fills in the TCP type for a transport that
-/// isn't available, which is then never built.
 #[cfg_attr(not(all(unix, feature = "tls")), allow(dead_code))]
 pub(crate) enum Transport<T, U, V> {
     Tcp(T),
@@ -131,19 +124,10 @@ where
     }
 }
 
-/// Runs `future` to its end on a new runtime of the kind that monet uses, on this thread. It takes
-/// anything that can be awaited.
 pub fn block_on<F: IntoFuture>(future: F) -> F::Output {
     imp::block_on(future.into_future())
 }
 
-/// Resolves when the process next receives the Unix signal `signum`, such as `libc::SIGHUP`, on
-/// either runtime. It fails for a signal that can't be caught, such as `SIGKILL`.
-///
-/// Call it inside monet's runtime: in a handler, a job, or a
-/// [`shutdown_signal`](crate::Server::shutdown_signal) trigger. The signal is caught from the
-/// first call on, so a signal that arrives before then keeps its default action, which for most
-/// signals ends the process.
 #[cfg(unix)]
 pub async fn signal(signum: i32) -> std::io::Result<()> {
     imp::signal(signum).await

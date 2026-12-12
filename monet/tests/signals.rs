@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use monet::{Request, Router, Server, get};
+use monet::{Request, Router, Server, router::get};
 
 const PORT: u16 = 39651;
 // POSIX fixes these two numbers (the `kill` utility's table), so they are the same on every Unix.

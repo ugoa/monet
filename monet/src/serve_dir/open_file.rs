@@ -111,9 +111,8 @@ pub(super) async fn open_file<B: Backend>(
             redirect_to_trailing_slash,
             html_as_default_extension,
         } => {
-            // Might already at this point know a redirect or not found result should be
-            // returned which corresponds to a Some(output). Otherwise the path might be
-            // modified and proceed to the open file/metadata future.
+            // `Some` is the answer already: a redirect or a not found. With `None`, the file is
+            // opened below, at a path that may now end in `index.html` or `.html`.
             if let Some(output) = maybe_redirect_or_append_path(
                 &mut path_to_file,
                 req.uri(),
@@ -303,8 +302,7 @@ impl Preconditions {
     }
 }
 
-// Returns the preferred_encoding encoding and modifies the path extension
-// to the corresponding file extension for the encoding.
+// Returns the preferred encoding, and adds its file extension (such as `.gz`) to the path.
 fn preferred_encoding(
     path: &mut PathBuf,
     negotiated_encoding: &[(Encoding, QValue)],
@@ -329,26 +327,23 @@ fn preferred_encoding(
     preferred_encoding
 }
 
-// Attempts to open the file with any of the possible negotiated_encodings in the
-// preferred order. If none of the negotiated_encodings have a corresponding precompressed
-// file the uncompressed file is used as a fallback.
+// Opens the precompressed file of the most preferred encoding that has one, or else the
+// uncompressed file.
 async fn open_file_with_fallback<B: Backend>(
     backend: &B,
     mut path: PathBuf,
     mut negotiated_encoding: Vec<(Encoding, QValue)>,
 ) -> io::Result<(B::File, Option<Encoding>)> {
     let (file, encoding) = loop {
-        // Get the preferred encoding among the negotiated ones.
         let encoding = preferred_encoding(&mut path, &negotiated_encoding);
         match (backend.open(path.clone()).await, encoding) {
             (Ok(file), maybe_encoding) => break (file, maybe_encoding),
             (Err(err), Some(encoding))
                 if err.kind() == io::ErrorKind::NotFound && encoding != Encoding::Identity =>
             {
-                // Remove the extension corresponding to a precompressed file (.gz, .br, .zz)
-                // to reset the path before the next iteration.
+                // That precompressed file doesn't exist. Remove its extension (such as `.gz` or
+                // `.br`) and its encoding, and try the next encoding.
                 path.set_extension(OsStr::new(""));
-                // Remove the encoding from the negotiated_encodings since the file doesn't exist
                 negotiated_encoding
                     .retain(|(negotiated_encoding, _)| *negotiated_encoding != encoding);
             }
@@ -358,26 +353,23 @@ async fn open_file_with_fallback<B: Backend>(
     Ok((file, encoding))
 }
 
-// Attempts to get the file metadata with any of the possible negotiated_encodings in the
-// preferred order. If none of the negotiated_encodings have a corresponding precompressed
-// file the uncompressed file is used as a fallback.
+// Reads the metadata of the precompressed file of the most preferred encoding that has one, or
+// else of the uncompressed file.
 async fn file_metadata_with_fallback<B: Backend>(
     backend: &B,
     mut path: PathBuf,
     mut negotiated_encoding: Vec<(Encoding, QValue)>,
 ) -> io::Result<(B::Metadata, Option<Encoding>)> {
     let (meta, encoding) = loop {
-        // Get the preferred encoding among the negotiated ones.
         let encoding = preferred_encoding(&mut path, &negotiated_encoding);
         match (backend.metadata(path.clone()).await, encoding) {
             (Ok(meta), maybe_encoding) => break (meta, maybe_encoding),
             (Err(err), Some(encoding))
                 if err.kind() == io::ErrorKind::NotFound && encoding != Encoding::Identity =>
             {
-                // Remove the extension corresponding to a precompressed file (.gz, .br, .zz)
-                // to reset the path before the next iteration.
+                // That precompressed file doesn't exist. Remove its extension (such as `.gz` or
+                // `.br`) and its encoding, and try the next encoding.
                 path.set_extension(OsStr::new(""));
-                // Remove the encoding from the negotiated_encodings since the file doesn't exist
                 negotiated_encoding
                     .retain(|(negotiated_encoding, _)| *negotiated_encoding != encoding);
             }
@@ -472,8 +464,8 @@ fn try_parse_range(
     };
 
     if parsed.len() > 1 {
-        // ServeDir/ServeFile do not support multipart responses. Optionally ignore
-        // the Range header before validate() runs semantic and overlap checks.
+        // A response with several ranges would need a multipart body, which isn't supported.
+        // With `ignore_multi_range_requests`, the whole file is sent instead of an error.
         return if ignore_multi_range_requests {
             None
         } else {

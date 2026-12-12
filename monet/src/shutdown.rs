@@ -15,10 +15,10 @@ use futures::{
 };
 use tracing::{info, warn};
 
-pub struct Shutdown {
-    pub control: Arc<Control>,
-    pub signals: bool,
-    pub timeout: Duration,
+pub(crate) struct ShutdownContext {
+    pub(crate) control: Arc<Control>,
+    pub(crate) signals: bool,
+    pub(crate) timeout: Duration,
 }
 
 #[derive(Clone)]
@@ -149,7 +149,8 @@ fn servers() -> std::sync::MutexGuard<'static, Vec<Weak<Control>>> {
 fn on_signal() {
     let running: Vec<_> = servers().iter().filter_map(Weak::upgrade).collect();
     if running.is_empty() {
-        std::process::exit(130); // 128 + 2(SIGINT)
+        // The shell's exit status for a process stopped by SIGINT: 128 + 2.
+        std::process::exit(130);
     }
     for control in running {
         let shutdown = ShutdownHandle(control);

@@ -8,7 +8,7 @@ publish = false
 compio = ["monet/compio-rt"]
 
 [dependencies]
-monet = { workspace = true, features = ["ws"] }
+monet = { workspace = true, features = ["websocket"] }
 tokio = { version = "1.54.1", features = ["sync"] }
 tracing-subscriber = "0.3.23"
 

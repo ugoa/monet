@@ -20,14 +20,14 @@ use futures::{
     future::{Either, Shared, pending, poll_fn, select},
 };
 use futures_concurrency::future::{FutureGroup, Race};
-use futures_util::{FutureExt, Stream};
+use futures_util::{FutureExt, Stream, future::LocalBoxFuture};
 use hyper::{server::conn::http1, service::service_fn};
 use tracing::{debug, error, info, warn};
 
 use crate::{
     IntoResponse, Response, Router, acceptor, runtime,
     server::IntoApp,
-    shutdown::{Shutdown, ShutdownHandle},
+    shutdown::{ShutdownContext, ShutdownHandle},
     state::{State, StateType},
     stream::StreamExt,
 };
@@ -35,9 +35,7 @@ use crate::{
 /// Numbers the background tasks of all workers, so that the log lines of one task can be matched.
 static NEXT_TASK_ID: AtomicU64 = AtomicU64::new(1);
 
-pub(crate) type TaskFut<'a> = Pin<Box<dyn Future<Output = ()> + 'a>>;
-
-type Task = Box<dyn for<'a> FnOnce(&'a State) -> TaskFut<'a>>;
+type Task = Box<dyn for<'a> FnOnce(&'a State) -> LocalBoxFuture<'a, ()>>;
 
 pub struct Worker(pub(crate) Rc<Queue>);
 
@@ -55,7 +53,7 @@ impl Worker {
     }
 
     #[track_caller]
-    pub fn spawn<M>(&self, task: impl IntoTask<M>) {
+    pub fn spawn<M>(&self, task: impl IntoWorkerTask<M>) {
         let PendingTask { run, needs } = task.into_task();
         self.0.check_state("spawn", &needs);
 
@@ -72,7 +70,6 @@ impl Queue {
         *self.state.borrow_mut() = state.provided();
     }
 
-    /// Panics, naming `caller`, if this worker lacks any of the states in `needs`.
     pub(crate) fn check_state(&self, caller: &str, needs: &[StateType]) {
         let provided = self.state.borrow();
         let missing: Vec<&str> = needs
@@ -100,7 +97,7 @@ impl Queue {
         &self,
         cx: &mut Context<'_>,
         state: &'a State,
-        tasks: &mut FutureGroup<TaskFut<'a>>,
+        tasks: &mut FutureGroup<LocalBoxFuture<'a, ()>>,
     ) -> Poll<()> {
         *self.waker.borrow_mut() = Some(cx.waker().clone());
 
@@ -159,11 +156,11 @@ pub struct StateTask<T>(PhantomData<fn() -> T>);
             each as `&T`, in any order: `async |db: &Db, cfg: &Config| {{ .. }}`",
     note = "a state parameter needs its type written out, like `|db: &Db|`"
 )]
-pub trait IntoTask<M>: 'static {
+pub trait IntoWorkerTask<M>: 'static {
     fn into_task(self) -> PendingTask;
 }
 
-impl<F> IntoTask<FutureTask> for F
+impl<F> IntoWorkerTask<FutureTask> for F
 where
     F: Future<Output = ()> + 'static,
 {
@@ -175,7 +172,7 @@ where
     }
 }
 
-impl<F> IntoTask<NoStateTask> for F
+impl<F> IntoWorkerTask<NoStateTask> for F
 where
     F: AsyncFnOnce() + 'static,
 {
@@ -198,7 +195,7 @@ enum Event {
 
 macro_rules! impl_task {
     ($($a:ident),+) => {
-        impl<F, $($a),+> IntoTask<StateTask<($($a,)+)>> for F
+        impl<F, $($a),+> IntoWorkerTask<StateTask<($($a,)+)>> for F
         where
             F: AsyncFnOnce($(&$a),+) + 'static,
             $($a: 'static,)+
@@ -222,35 +219,33 @@ pub fn run<R>(
     init: impl Future<Output = R>,
     mut inbox: acceptor::Inbox,
     ready_tx: std::sync::mpsc::Sender<()>,
-    shutdown: &Shutdown,
+    shutdown_context: &ShutdownContext,
     config: ConnectionConfig,
 ) where
     R: IntoApp,
 {
-    crate::shutdown::enter_worker(ShutdownHandle(Arc::clone(&shutdown.control)));
+    crate::shutdown::enter_worker(ShutdownHandle(Arc::clone(&shutdown_context.control)));
     let app = async {
         let (router, mut state) = init.await.into_app();
         if !state.contains::<ShutdownHandle>() {
-            state = state.add(ShutdownHandle(Arc::clone(&shutdown.control)));
+            state = state.add(ShutdownHandle(Arc::clone(&shutdown_context.control)));
         }
         let (worker, queue) = Worker::new();
         let state = state.add(worker);
-        #[cfg(feature = "view")]
-        crate::view::enter(state.get::<crate::View>().cloned());
 
         if let Err(message) = router.validate(&state) {
             panic!("{message}");
         }
         queue.set_state(&state);
 
-        let mut tasks: FutureGroup<TaskFut<'_>> = FutureGroup::new();
+        let mut tasks: FutureGroup<LocalBoxFuture<'_, ()>> = FutureGroup::new();
         let mut connections = FutureGroup::new();
 
         let (drain_tx, drain_rx) = oneshot::channel::<()>();
         let mut drain_tx = Some(drain_tx);
         let drain = drain_rx.shared();
-        let mut deadline: Option<Pin<Box<dyn Future<Output = ()>>>> = None;
-        let mut forced = pin!(shutdown.control.forced.wait());
+        let mut deadline: Option<LocalBoxFuture<'static, ()>> = None;
+        let mut forced = pin!(shutdown_context.control.forced.wait());
 
         debug!(target: "monet::worker", "worker {id} is ready");
         let _ = ready_tx.send(());
@@ -314,7 +309,7 @@ pub fn run<R>(
                     if let Some(drain_tx) = drain_tx.take() {
                         let _ = drain_tx.send(());
                     }
-                    deadline = Some(Box::pin(runtime::sleep(shutdown.timeout)));
+                    deadline = Some(Box::pin(runtime::sleep(shutdown_context.timeout)));
                 }
                 Event::ConnectionClosed => (),
                 Event::TaskCompleted => (),
@@ -388,22 +383,22 @@ async fn serve(
         None => return Ok(()),
     };
     // The WebSocket of an HTTP/1.1 connection, which runs once hyper hands the connection over.
-    #[cfg(feature = "ws")]
+    #[cfg(feature = "websocket")]
     let upgraded = std::cell::Cell::new(None);
     #[cfg(feature = "http2")]
     let tasks = crate::http2::Tasks::default();
-    #[cfg(all(feature = "ws", feature = "http2"))]
+    #[cfg(all(feature = "websocket", feature = "http2"))]
     let spawner = tasks.spawner();
     let service = service_fn(|req: hyper::Request<_>| {
-        #[cfg(all(feature = "ws", feature = "http2"))]
+        #[cfg(all(feature = "websocket", feature = "http2"))]
         let spawner = spawner.clone();
-        #[cfg(feature = "ws")]
+        #[cfg(feature = "websocket")]
         let upgraded = &upgraded;
         async move {
             let (method, uri, start) = (req.method().clone(), req.uri().clone(), Instant::now());
-            #[cfg(feature = "ws")]
+            #[cfg(feature = "websocket")]
             let (mut req, slot) = crate::websocket::SocketSlot::attach(req, state);
-            #[cfg(not(feature = "ws"))]
+            #[cfg(not(feature = "websocket"))]
             let mut req = crate::Request::from(req);
             req.parts.peer_addr = peer_addr;
             req.parts.tls = tls;
@@ -420,7 +415,7 @@ async fn serve(
                 start.elapsed()
             );
             // An HTTP/2 socket is a stream of the connection, and runs beside its other requests.
-            #[cfg(feature = "ws")]
+            #[cfg(feature = "websocket")]
             if let Some(task) = slot.and_then(|slot| slot.take()) {
                 match protocol {
                     runtime::Protocol::Http1 => upgraded.set(Some(task)),
@@ -447,12 +442,11 @@ async fn serve(
             builder
                 .timer(runtime::timer())
                 .max_concurrent_streams(config.http2_max_concurrent_streams);
-            #[cfg(feature = "ws")]
+            #[cfg(feature = "websocket")]
             builder.enable_connect_protocol();
             let conn = builder.serve_connection(io, service);
-            // An HTTP/2 connection with no request in flight for as long as a client has for a
-            // request's headers closes, as an HTTP/1.1 connection waiting for its next request
-            // does.
+            // An HTTP/2 connection closes when no request is in flight for the header read timeout,
+            // just as an HTTP/1.1 connection closes while it waits for its next request.
             let idle = async {
                 match header_read_timeout {
                     Some(limit) => tasks.idle_for(limit).await,
@@ -465,7 +459,7 @@ async fn serve(
                 .await
         }
     };
-    #[cfg(feature = "ws")]
+    #[cfg(feature = "websocket")]
     if let Some(task) = upgraded.take() {
         crate::websocket::run(task, state).await;
     }
@@ -570,7 +564,6 @@ mod tests {
 
     use super::*;
 
-    /// The events that are ready, in the order that the worker loop passes them.
     fn first_of(stop: bool, connections: bool, tasks: bool, accept: bool) -> Event {
         let event =
             |ready: bool, event: Event| async move { if ready { event } else { pending().await } };

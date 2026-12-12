@@ -4,12 +4,7 @@ use std::{
 };
 
 use monet::{
-    Html, Request, Response, Router,
-    body::Body,
-    get,
-    rt::time::sleep,
-    sse::{Event, Sse},
-    stream,
+    Body, Html, Request, Response, Router, Sse, router::get, rt::time::sleep, sse::Event, stream,
 };
 
 const PAGE: &str = r#"<!doctype html>

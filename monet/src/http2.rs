@@ -24,10 +24,9 @@ use std::{
 
 use bytes::Bytes;
 use futures_concurrency::future::FutureGroup;
+use futures_util::future::LocalBoxFuture;
 
 use crate::{runtime::Protocol, stream::StreamExt};
-
-type Task<'a> = Pin<Box<dyn Future<Output = ()> + 'a>>;
 
 /// The executor of one HTTP/2 connection, whose tasks may borrow for `'a`.
 #[derive(Clone, Default)]
@@ -35,7 +34,7 @@ pub(crate) struct Tasks<'a>(Rc<RefCell<Spawned<'a>>>);
 
 struct Spawned<'a> {
     /// The tasks that hyper spawned since `run` last took them.
-    new: Vec<Task<'a>>,
+    new: Vec<LocalBoxFuture<'a, ()>>,
     /// Wakes `run` to pick up a new task.
     waker: Option<Waker>,
     /// Since when no task has been running, or `None` while one is.
@@ -67,11 +66,11 @@ where
 
 /// A handle that spawns onto a connection's [`Tasks`] without keeping them alive, for the futures
 /// that the tasks hold themselves, such as a request that starts a WebSocket.
-#[cfg(feature = "ws")]
+#[cfg(feature = "websocket")]
 #[derive(Clone)]
 pub(crate) struct Spawner<'a>(std::rc::Weak<RefCell<Spawned<'a>>>);
 
-#[cfg(feature = "ws")]
+#[cfg(feature = "websocket")]
 impl<'a> Spawner<'a> {
     pub(crate) fn spawn(&self, task: impl Future<Output = ()> + 'a) {
         if let Some(spawned) = self.0.upgrade() {
@@ -81,7 +80,7 @@ impl<'a> Spawner<'a> {
 }
 
 impl<'a> Tasks<'a> {
-    #[cfg(feature = "ws")]
+    #[cfg(feature = "websocket")]
     pub(crate) fn spawner(&self) -> Spawner<'a> {
         Spawner(Rc::downgrade(&self.0))
     }
@@ -263,7 +262,8 @@ mod tests {
                 "closed"
             };
             let run = async { (tasks.run(connection).await, done.get()) };
-            // Opens the task's way out only after `run` has had a few chances to return.
+            // Lets the task finish only after `run` has been polled a few times, so `run` must wait
+            // for it after the connection has closed.
             let open_later = async {
                 for _ in 0..3 {
                     futures_lite::future::yield_now().await;
@@ -305,7 +305,7 @@ mod tests {
                 (run, idle).race().await,
                 "the connection should become idle"
             );
-            // Idle only from when the task finished, three limits in, and then for one limit.
+            // The idle time starts when the task finishes, after three limits, and lasts one limit.
             assert!(start.elapsed() >= limit * 4, "{:?}", start.elapsed());
         });
     }

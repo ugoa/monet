@@ -1,12 +1,8 @@
 use std::time::Duration;
 
 use http_body_util::BodyExt;
+use monet::{IntoResponse, Sse, sse::Event, stream};
 use serde_json::json;
-use monet::{
-    IntoResponse,
-    sse::{Event, Sse},
-    stream,
-};
 
 fn text(event: Event) -> String {
     let resp = Sse::new(stream::iter([event])).into_response();

@@ -1,14 +1,12 @@
 use std::{
-    future::Future,
     marker::PhantomData,
     panic::{AssertUnwindSafe, Location},
-    pin::Pin,
     sync::Arc,
     time::{Duration, Instant},
 };
 
 use futures_concurrency::{future::FutureGroup, prelude::*};
-use futures_util::{FutureExt, StreamExt};
+use futures_util::{FutureExt, StreamExt, future::LocalBoxFuture};
 use tracing::{error, info, warn};
 
 use crate::{
@@ -17,53 +15,51 @@ use crate::{
     worker::panic_message,
 };
 
-type JobFut<'h> = Pin<Box<dyn Future<Output = ()> + 'h>>;
-
-/// A started job, and where the application passed it to `Server::job`.
-type Started<'h> = (JobFut<'h>, &'static Location<'static>);
+/// A task's future, made by `start`, and where the application passed it to `Server::spawn`.
+type StartedTask<'h> = (LocalBoxFuture<'h, ()>, &'static Location<'static>);
 
 #[doc(hidden)]
-pub trait ServerJobs {
+pub trait PendingTasks {
     fn is_empty(&self) -> bool;
 
-    fn start<'h>(self, shutdown: &'h ShutdownHandle, jobs: &mut Vec<Started<'h>>)
+    fn start<'h>(self, shutdown: &'h ShutdownHandle, tasks: &mut Vec<StartedTask<'h>>)
     where
         Self: 'h;
 }
 
-impl ServerJobs for () {
+impl PendingTasks for () {
     fn is_empty(&self) -> bool {
         true
     }
 
-    fn start<'h>(self, _shutdown: &'h ShutdownHandle, _jobs: &mut Vec<Started<'h>>)
+    fn start<'h>(self, _shutdown: &'h ShutdownHandle, _tasks: &mut Vec<StartedTask<'h>>)
     where
         Self: 'h,
     {
     }
 }
 
-impl<B, J, K> ServerJobs for (B, Job<J, K>)
+impl<B, J, K> PendingTasks for (B, PendingTask<J, K>)
 where
-    B: ServerJobs,
-    J: ServerJob<K>,
+    B: PendingTasks,
+    J: IntoServerTask<K>,
 {
     fn is_empty(&self) -> bool {
         false
     }
 
-    fn start<'h>(self, shutdown: &'h ShutdownHandle, jobs: &mut Vec<Started<'h>>)
+    fn start<'h>(self, shutdown: &'h ShutdownHandle, tasks: &mut Vec<StartedTask<'h>>)
     where
         Self: 'h,
     {
-        let (before, Job(job, location, _)) = self;
-        before.start(shutdown, jobs);
-        jobs.push((job.start(shutdown), location));
+        let (before, PendingTask(task, location, _)) = self;
+        before.start(shutdown, tasks);
+        tasks.push((task.start(shutdown), location));
     }
 }
 
 #[doc(hidden)]
-pub struct Job<J, K>(
+pub struct PendingTask<J, K>(
     pub(crate) J,
     pub(crate) &'static Location<'static>,
     pub(crate) PhantomData<fn() -> K>,
@@ -78,23 +74,23 @@ pub struct HandleForm;
 
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
-    message = "`{Self}` can't be used as a server job",
-    label = "not a server job",
-    note = "a server job is a future (`async {{ .. }}`), an async closure without arguments \
+    message = "`{Self}` can't be spawned on the server",
+    label = "not a server task",
+    note = "a server task is a future (`async {{ .. }}`), an async closure without arguments \
             (`async || {{ .. }}`), or one that takes the server's handle: \
             `async |shutdown: &ShutdownHandle| {{ .. }}`"
 )]
-pub trait ServerJob<K> {
-    fn start<'h>(self, shutdown: &'h ShutdownHandle) -> JobFut<'h>
+pub trait IntoServerTask<K> {
+    fn start<'h>(self, shutdown: &'h ShutdownHandle) -> LocalBoxFuture<'h, ()>
     where
         Self: 'h;
 }
 
-impl<F> ServerJob<FutureForm> for F
+impl<F> IntoServerTask<FutureForm> for F
 where
     F: Future<Output = ()>,
 {
-    fn start<'h>(self, _shutdown: &'h ShutdownHandle) -> JobFut<'h>
+    fn start<'h>(self, _shutdown: &'h ShutdownHandle) -> LocalBoxFuture<'h, ()>
     where
         Self: 'h,
     {
@@ -102,11 +98,11 @@ where
     }
 }
 
-impl<F> ServerJob<NoArgsForm> for F
+impl<F> IntoServerTask<NoArgsForm> for F
 where
     F: AsyncFnOnce(),
 {
-    fn start<'h>(self, _shutdown: &'h ShutdownHandle) -> JobFut<'h>
+    fn start<'h>(self, _shutdown: &'h ShutdownHandle) -> LocalBoxFuture<'h, ()>
     where
         Self: 'h,
     {
@@ -114,11 +110,11 @@ where
     }
 }
 
-impl<F> ServerJob<HandleForm> for F
+impl<F> IntoServerTask<HandleForm> for F
 where
     F: AsyncFnOnce(&ShutdownHandle),
 {
-    fn start<'h>(self, shutdown: &'h ShutdownHandle) -> JobFut<'h>
+    fn start<'h>(self, shutdown: &'h ShutdownHandle) -> LocalBoxFuture<'h, ()>
     where
         Self: 'h,
     {
@@ -132,7 +128,7 @@ enum End {
     Forced,
 }
 
-pub(crate) fn run(jobs: impl ServerJobs, control: &Arc<Control>, timeout: Duration) {
+pub(crate) fn run(tasks: impl PendingTasks, control: &Arc<Control>, timeout: Duration) {
     runtime::block_on(async {
         let ready = control.ready.wait().map(|_| true);
         let stopped = control.draining.wait().map(|_| false);
@@ -142,23 +138,23 @@ pub(crate) fn run(jobs: impl ServerJobs, control: &Arc<Control>, timeout: Durati
 
         let shutdown = ShutdownHandle(Arc::clone(control));
         let mut started = Vec::new();
-        jobs.start(&shutdown, &mut started);
+        tasks.start(&shutdown, &mut started);
         let mut group = FutureGroup::new();
-        for (job, location) in started {
-            info!(target: "monet::server::job", at = %location, "server job started");
+        for (task, location) in started {
+            info!(target: "monet::server::task", at = %location, "server task started");
             let start = Instant::now();
             group.insert(async move {
-                match AssertUnwindSafe(job).catch_unwind().await {
+                match AssertUnwindSafe(task).catch_unwind().await {
                     Ok(()) => info!(
-                        target: "monet::server::job",
+                        target: "monet::server::task",
                         at = %location,
-                        "server job finished in {:.1?}",
+                        "server task finished in {:.1?}",
                         start.elapsed()
                     ),
                     Err(panic) => error!(
-                        target: "monet::server::job",
+                        target: "monet::server::task",
                         at = %location,
-                        "server job panicked: {}",
+                        "server task panicked: {}",
                         panic_message(&*panic)
                     ),
                 }
@@ -181,11 +177,11 @@ pub(crate) fn run(jobs: impl ServerJobs, control: &Arc<Control>, timeout: Durati
         match end {
             End::Done => {}
             End::Timeout => warn!(
-                target: "monet::server::job",
-                "The shutdown timeout has passed: dropping {left} server job(s)"
+                target: "monet::server::task",
+                "The shutdown timeout has passed: dropping {left} server task(s)"
             ),
             End::Forced => {
-                warn!(target: "monet::server::job", "Stopping now: dropping {left} server job(s)")
+                warn!(target: "monet::server::task", "Stopping now: dropping {left} server task(s)")
             }
         }
     });

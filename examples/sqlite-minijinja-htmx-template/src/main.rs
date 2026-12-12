@@ -9,12 +9,9 @@ mod store;
 mod store;
 
 use monet::{
-    Form, Path, Rendered, Request, Router, ServeDir, State, View,
-    error::MultipartError,
-    get,
-    multipart::{MultipartForm, UploadedFile},
-    post, render,
-    router::delete,
+    Form, Path, Rendered, Request, Router, ServeDir, State, View, context,
+    multipart::{MultipartError, MultipartForm, UploadedFile},
+    router::{delete, get, post},
 };
 use serde::{Deserialize, Serialize};
 use tracing_subscriber::EnvFilter;
@@ -88,7 +85,7 @@ fn parse_todo_list(text: &str) -> Result<Vec<String>, String> {
     }
 }
 
-/// `..list` in `render!` makes each field a template variable, such as `{{ left }}`.
+/// Each field is a template variable
 #[derive(Serialize)]
 struct TodoList {
     todos: Vec<Todo>,
@@ -102,60 +99,60 @@ async fn list(store: &Store) -> Result<TodoList, AppError> {
     Ok(TodoList { todos, left, done })
 }
 
-async fn render_list(store: &Store) -> Result<Rendered, AppError> {
+async fn render_list(store: &Store, view: &View) -> Result<Rendered, AppError> {
     let list = list(store).await?;
-    Ok(render!("todos.html", ..list)?)
+    Ok(view.render("todos.html", context! { ..list })?)
 }
 
-async fn index(_req: Request, store: &Store) -> Result<Rendered, AppError> {
+async fn index(_req: Request, store: &Store, view: &View) -> Result<Rendered, AppError> {
     let list = list(store).await?;
-    Ok(render!("index.html", ..list)?)
+    Ok(view.render("index.html", context! { ..list })?)
 }
 
-async fn add(req: Request, store: &Store) -> Result<Rendered, AppError> {
+async fn add(req: Request, store: &Store, view: &View) -> Result<Rendered, AppError> {
     let Form(TitleForm { title }) = req.into_form().await?;
     let title = valid_title(&title, "#form-error".to_owned())?;
     store.add(title).await?;
-    render_list(store).await
+    render_list(store, view).await
 }
 
-async fn show(req: Request, store: &Store) -> Result<Rendered, AppError> {
+async fn show(req: Request, store: &Store, view: &View) -> Result<Rendered, AppError> {
     let Path(TodoId { id }) = req.path()?;
     let todo = store.get(id).await?.ok_or(AppError::NotFound)?;
     // A variable alone keeps its name: the template sees `{{ todo }}`.
-    Ok(render!("item.html", todo)?)
+    Ok(view.render("item.html", context! { todo })?)
 }
 
-async fn edit(req: Request, store: &Store) -> Result<Rendered, AppError> {
+async fn edit(req: Request, store: &Store, view: &View) -> Result<Rendered, AppError> {
     let Path(TodoId { id }) = req.path()?;
     let todo = store.get(id).await?.ok_or(AppError::NotFound)?;
-    Ok(render!("edit.html", todo)?)
+    Ok(view.render("edit.html", context! { todo })?)
 }
 
-async fn rename(req: Request, store: &Store) -> Result<Rendered, AppError> {
+async fn rename(req: Request, store: &Store, view: &View) -> Result<Rendered, AppError> {
     let Path(TodoId { id }) = req.path()?;
     let Form(TitleForm { title }) = req.into_form().await?;
     let title = valid_title(&title, format!("#edit-error-{id}"))?;
     if !store.rename(id, title).await? {
         return Err(AppError::NotFound);
     }
-    render_list(store).await
+    render_list(store, view).await
 }
 
-async fn toggle(req: Request, store: &Store) -> Result<Rendered, AppError> {
+async fn toggle(req: Request, store: &Store, view: &View) -> Result<Rendered, AppError> {
     let Path(TodoId { id }) = req.path()?;
     if !store.toggle(id).await? {
         return Err(AppError::NotFound);
     }
-    render_list(store).await
+    render_list(store, view).await
 }
 
-async fn remove(req: Request, store: &Store) -> Result<Rendered, AppError> {
+async fn remove(req: Request, store: &Store, view: &View) -> Result<Rendered, AppError> {
     let Path(TodoId { id }) = req.path()?;
     if !store.delete(id).await? {
         return Err(AppError::NotFound);
     }
-    render_list(store).await
+    render_list(store, view).await
 }
 
 #[derive(Deserialize)]
@@ -163,7 +160,7 @@ struct ImportForm {
     file: UploadedFile,
 }
 
-async fn import(req: Request, store: &Store) -> Result<Rendered, AppError> {
+async fn import(req: Request, store: &Store, view: &View) -> Result<Rendered, AppError> {
     let form = req.into_multipart_form::<ImportForm>().await;
     let MultipartForm(ImportForm { file }) = form.map_err(|err| match err {
         MultipartError::TooLarge { limit } => {
@@ -175,12 +172,12 @@ async fn import(req: Request, store: &Store) -> Result<Rendered, AppError> {
         .map_err(|_| AppError::InvalidFile("The file must be UTF-8 text.".to_owned()))?;
     let titles = parse_todo_list(text).map_err(AppError::InvalidFile)?;
     store.add_many(titles).await?;
-    render_list(store).await
+    render_list(store, view).await
 }
 
-async fn clear_completed(_req: Request, store: &Store) -> Result<Rendered, AppError> {
+async fn clear_completed(_req: Request, store: &Store, view: &View) -> Result<Rendered, AppError> {
     store.clear_completed().await?;
-    render_list(store).await
+    render_list(store, view).await
 }
 
 fn main() {

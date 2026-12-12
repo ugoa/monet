@@ -4,24 +4,7 @@ use http::StatusCode;
 
 use crate::{Middleware, Next, Request, ResponseFut, error::reject, fc::future::Race, runtime};
 
-/// Answers a request that the routes it wraps don't answer within a time limit, with a
-/// `503 Service Unavailable` by default. The handler, and the middlewares inside this one, are
-/// dropped at that point, which cancels them at their current `.await`. The limit includes
-/// reading the request body, because handlers read it themselves.
-///
-/// ```
-/// use std::time::Duration;
-///
-/// use monet::{Request, Router, Timeout, get};
-///
-/// async fn report(_req: Request) -> &'static str {
-///     "done"
-/// }
-///
-/// let router = Router::new()
-///     .at("/report", get(report))
-///     .wrap(Timeout::new(Duration::from_secs(10)));
-/// ```
+/// Answers requests that take too long. See [Timeout](crate::middleware#timeout) for more details.
 #[derive(Clone, Copy, Debug)]
 pub struct Timeout {
     limit: Duration,

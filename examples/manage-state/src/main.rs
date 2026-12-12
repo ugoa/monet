@@ -4,7 +4,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use monet::{Next, Request, Response, Router, State, get};
+use monet::{Next, Request, Response, Router, State, router::get};
 
 struct Config {
     name: String,
@@ -53,7 +53,7 @@ async fn stats(_req: Request, visits: &Visits, served: &Served) -> String {
 mod auth {
     use std::cell::Cell;
 
-    use monet::{Request, Router, State, get};
+    use monet::{Request, Router, State, router::get};
 
     #[derive(Default)]
     struct Logins(Cell<u64>);

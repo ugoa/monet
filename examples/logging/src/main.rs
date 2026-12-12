@@ -1,6 +1,8 @@
 use std::time::Duration;
 
-use monet::{Path, PathError, Request, Router, ShutdownHandle, Worker, get, rt::time::sleep};
+use monet::{
+    Path, Request, Router, ShutdownHandle, Worker, error::PathError, router::get, rt::time::sleep,
+};
 use serde::Deserialize;
 use tracing_subscriber::EnvFilter;
 
@@ -44,6 +46,6 @@ fn main() {
     })
     .bind("127.0.0.1:9527")
     .workers(2)
-    .job(flush_metrics)
+    .spawn(flush_metrics)
     .run();
 }

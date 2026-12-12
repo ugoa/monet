@@ -1,4 +1,4 @@
-use monet::{Request, Router, Server, get};
+use monet::{Request, Router, Server, router::get};
 
 async fn hello(req: Request) -> String {
     match req.peer_addr() {
