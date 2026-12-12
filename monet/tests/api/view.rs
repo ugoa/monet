@@ -7,13 +7,13 @@ use std::{
 };
 
 use http::{StatusCode, header};
-use serde::Serialize;
 use monet::{
     Context, IntoResponse, Page, Rendered, Request, Router, State, View, Worker, block_on, context,
     response::Result,
     router::{get, post},
     test_util::{TestClient, text},
 };
+use serde::Serialize;
 
 /// A directory of templates that's removed at the end of the test.
 struct Views(PathBuf);

@@ -12,6 +12,10 @@ use std::{
     time::Duration,
 };
 
+pub use async_tungstenite::tungstenite::{
+    Bytes, Error, Message, Utf8Bytes,
+    protocol::{CloseFrame, frame::coding::CloseCode},
+};
 use async_tungstenite::{
     WebSocketStream,
     tungstenite::{
@@ -29,10 +33,6 @@ use hyper::{
     upgrade::{OnUpgrade, Upgraded},
 };
 use thiserror::Error as ThisError;
-pub use async_tungstenite::tungstenite::{
-    Bytes, Error, Message, Utf8Bytes,
-    protocol::{CloseFrame, frame::coding::CloseCode},
-};
 
 use crate::{
     Request, ShutdownHandle, State,

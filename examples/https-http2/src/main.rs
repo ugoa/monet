@@ -1,9 +1,12 @@
 use std::{env, sync::Arc, time::Duration};
 
 use monet::{
-    Html, Request, Router, Server, router::get, rt::time::sleep,
+    Html, Request, Router, Server,
+    router::get,
+    rt::time::sleep,
     rustls::{
-        ServerConfig, crypto::ring,
+        ServerConfig,
+        crypto::ring,
         pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject},
     },
 };

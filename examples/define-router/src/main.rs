@@ -1,5 +1,9 @@
 use http::StatusCode;
-use monet::{Path, Request, Router, response::Result, router::{any, get, patch}};
+use monet::{
+    Path, Request, Router,
+    response::Result,
+    router::{any, get, patch},
+};
 use serde::Deserialize;
 
 async fn route(req: Request) -> String {
