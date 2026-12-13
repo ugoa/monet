@@ -3,7 +3,7 @@ use http::{HeaderMap, StatusCode};
 use http_body_util::BodyExt;
 use monet::{
     Body, IntoResponse, Request, Response, Router,
-    grpc::{Code, Reply, ReplyStream, Status},
+    grpc::{Code, Reply, ReplyStream, Status, Trailers},
     middleware::BodyLimit,
     router::post,
     stream::{self, StreamExt},
@@ -52,7 +52,7 @@ async fn double(req: Request) -> Result<Reply<Num>, Status> {
     if num.n < 0 {
         return Err(Status::new(Code::InvalidArgument, "n is negative"));
     }
-    Ok(Reply(Num { n: num.n * 2 }))
+    Ok(Reply::new(Num { n: num.n * 2 }))
 }
 
 async fn sum(req: Request) -> Result<Reply<Num>, Status> {
@@ -61,11 +61,11 @@ async fn sum(req: Request) -> Result<Reply<Num>, Status> {
     while let Some(num) = nums.next().await {
         n += num?.n;
     }
-    Ok(Reply(Num { n }))
+    Ok(Reply::new(Num { n }))
 }
 
 async fn echo(req: Request) -> ReplyStream<impl monet::stream::Stream<Item = Result<Num, Status>>> {
-    ReplyStream(req.into_grpc_stream::<Num>())
+    ReplyStream::new(req.into_grpc_stream::<Num>())
 }
 
 fn client() -> TestClient {
@@ -158,7 +158,7 @@ fn an_error_in_a_reply_stream_ends_it_with_that_status() {
             Err(Status::new(Code::Aborted, "stop")),
             Ok(Num { n: 2 }),
         ]);
-        let (messages, trailers) = read(ReplyStream(replies).into_response()).await;
+        let (messages, trailers) = read(ReplyStream::new(replies).into_response()).await;
         assert_eq!(messages, [1]);
         assert_eq!(status_of(&trailers), ("10", Some("stop")));
     });
@@ -217,5 +217,71 @@ fn a_request_that_isnt_grpc_keeps_its_response() {
     monet::block_on(async {
         let resp = client().post("/test.Math/Divide").body(frame(1)).await;
         assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    });
+}
+
+#[test]
+fn a_reply_sends_its_trailers_after_the_message() {
+    monet::block_on(async {
+        let reply = Reply::new(Num { n: 1 }).trailers([("x-cost-ms", "17"), ("grpc-status", "5")]);
+        let (messages, trailers) = read(reply.into_response()).await;
+        assert_eq!(messages, [1]);
+        assert_eq!(trailers["x-cost-ms"], "17");
+        assert_eq!(
+            status_of(&trailers),
+            ("0", None),
+            "the status wins over a trailer"
+        );
+    });
+}
+
+#[test]
+fn a_reply_stream_sends_the_trailers_as_they_are_at_its_end() {
+    monet::block_on(async {
+        let trailers = Trailers::new();
+        let counted = trailers.clone();
+        let replies = stream::iter(1..=3).map(move |n| {
+            counted.insert("x-items", n);
+            Ok(Num { n })
+        });
+        let reply = ReplyStream::new(replies).trailers(trailers);
+        let (messages, trailers) = read(reply.into_response()).await;
+        assert_eq!(messages, [1, 2, 3]);
+        assert_eq!(trailers["x-items"], "3");
+        assert_eq!(status_of(&trailers), ("0", None));
+    });
+}
+
+#[test]
+fn an_error_status_carries_its_trailers() {
+    monet::block_on(async {
+        let status = Status::new(Code::NotFound, "gone").trailers([("x-retry-after", 5)]);
+        let resp = status.clone().into_response();
+        assert_eq!(resp.headers()["x-retry-after"], "5");
+        assert_eq!(status_of(resp.headers()), ("5", Some("gone")));
+
+        let trailers = Trailers::new();
+        trailers.insert("x-items", 1);
+        let replies = stream::iter([Ok(Num { n: 1 }), Err(status)]);
+        let reply = ReplyStream::new(replies).trailers(trailers);
+        let (messages, trailers) = read(reply.into_response()).await;
+        assert_eq!(messages, [1]);
+        assert_eq!(trailers["x-items"], "1");
+        assert_eq!(trailers["x-retry-after"], "5");
+        assert_eq!(status_of(&trailers), ("5", Some("gone")));
+    });
+}
+
+#[test]
+fn an_invalid_trailer_ends_the_call_with_internal() {
+    monet::block_on(async {
+        let reply = Reply::new(Num { n: 1 }).trailers([("x-bad", "a\nb")]);
+        let (_, trailers) = read(reply.into_response()).await;
+        let (code, message) = status_of(&trailers);
+        assert_eq!(code, "13");
+        assert!(
+            message.unwrap().starts_with("invalid trailers: "),
+            "{message:?}"
+        );
     });
 }

@@ -1,16 +1,18 @@
 #![doc = include_str!("docs/grpc.md")]
 
 use std::{
+    cell::RefCell,
     convert::Infallible,
     fmt,
     marker::PhantomData,
     pin::Pin,
+    rc::Rc,
     task::{Context, Poll, ready},
 };
 
 use bytes::{Buf, BufMut, Bytes, BytesMut};
 use futures_util::{Stream, StreamExt, stream::LocalBoxStream};
-use http::{HeaderMap, HeaderValue, header};
+use http::{HeaderMap, HeaderName, HeaderValue, header};
 use http_body::{Body as _, Frame};
 use http_body_util::BodyExt;
 use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
@@ -18,7 +20,7 @@ use prost::Message;
 
 use crate::{
     body::Body,
-    response::{IntoResponse, Response},
+    response::{IntoHeaders, IntoResponse, Response},
 };
 
 const CONTENT_TYPE: &str = "application/grpc";
@@ -26,10 +28,10 @@ const CONTENT_TYPE: &str = "application/grpc";
 /// Each message starts with one byte that says if it is compressed, then four for its length.
 const PREFIX_LEN: usize = 5;
 
-/// The status codes of gRPC.
+/// The status codes of gRPC for a call that fails. OK isn't one of them: a call that succeeds ends
+/// with OK on its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Code {
-    Ok = 0,
     Cancelled = 1,
     Unknown = 2,
     InvalidArgument = 3,
@@ -48,11 +50,13 @@ pub enum Code {
     Unauthenticated = 16,
 }
 
-/// The outcome of a call. As an error, it ends the call with its code and message.
+/// An error that ends a call: its code is never OK. The client gets the code, the message and the
+/// trailers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Status {
     pub code: Code,
     pub message: String,
+    trailers: Pairs,
 }
 
 impl Status {
@@ -60,12 +64,24 @@ impl Status {
         Self {
             code,
             message: message.into(),
+            trailers: Ok(HeaderMap::new()),
         }
     }
 
-    fn to_headers(&self) -> HeaderMap {
-        let mut headers = HeaderMap::with_capacity(2);
+    /// Adds pairs to the trailers that end the call. An invalid pair turns the status into
+    /// `INTERNAL`.
+    pub fn trailers(mut self, pairs: impl IntoHeaders) -> Self {
+        add(&mut self.trailers, pairs);
+        self
+    }
+
+    fn into_trailers(self) -> HeaderMap {
+        let mut headers = match self.trailers {
+            Ok(headers) => headers,
+            Err(e) => return invalid_trailers(e),
+        };
         headers.insert("grpc-status", HeaderValue::from(self.code as i32));
+        headers.remove("grpc-message");
         if !self.message.is_empty() {
             headers.insert("grpc-message", percent_encode(&self.message));
         }
@@ -84,10 +100,41 @@ impl std::error::Error for Status {}
 /// A call that ends before any message: the status goes in the headers, with an empty body.
 impl IntoResponse for Status {
     fn into_response(self) -> Response {
-        let mut headers = self.to_headers();
+        let mut headers = self.into_trailers();
         headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(CONTENT_TYPE));
         headers.into_response()
     }
+}
+
+/// Trailers, or the error of the first pair that isn't valid.
+type Pairs = Result<HeaderMap, String>;
+
+fn add(pairs: &mut Pairs, more: impl IntoHeaders) {
+    let current = std::mem::replace(pairs, Ok(HeaderMap::new()));
+    *pairs = current.and_then(|mut headers| {
+        headers.extend(more.into_headers()?);
+        Ok(headers)
+    });
+}
+
+fn invalid_trailers(error: String) -> HeaderMap {
+    Status::new(Code::Internal, format!("invalid trailers: {error}")).into_trailers()
+}
+
+/// The last frame of a reply: its trailers, then the status, which they can't override.
+fn last_frame(pairs: Pairs, error: Option<Status>) -> HeaderMap {
+    let mut headers = match pairs {
+        Ok(headers) => headers,
+        Err(e) => return invalid_trailers(e),
+    };
+    match error {
+        Some(status) => headers.extend(status.into_trailers()),
+        None => {
+            headers.insert("grpc-status", HeaderValue::from_static("0"));
+            headers.remove("grpc-message");
+        }
+    }
+    headers
 }
 
 /// gRPC sends `grpc-message` with every byte outside printable ASCII, and `%`, as `%XX`.
@@ -100,17 +147,58 @@ fn percent_encode(message: &str) -> HeaderValue {
 
 /// A reply of one message.
 #[must_use]
-pub struct Reply<T>(pub T);
+pub struct Reply<T> {
+    message: T,
+    trailers: Pairs,
+}
+
+impl<T> Reply<T> {
+    pub fn new(message: T) -> Self {
+        Self {
+            message,
+            trailers: Ok(HeaderMap::new()),
+        }
+    }
+
+    /// Adds pairs to the trailers that follow the message. An invalid pair ends the call with
+    /// `INTERNAL` instead.
+    pub fn trailers(mut self, pairs: impl IntoHeaders) -> Self {
+        add(&mut self.trailers, pairs);
+        self
+    }
+}
 
 impl<T: Message + 'static> IntoResponse for Reply<T> {
     fn into_response(self) -> Response {
-        ReplyStream(futures_util::stream::iter([Ok(self.0)])).into_response()
+        let messages = futures_util::stream::iter([Ok(self.message)]);
+        let trailers = Trailers(Rc::new(RefCell::new(self.trailers)));
+        ReplyStream::new(messages)
+            .trailers(trailers)
+            .into_response()
     }
 }
 
 /// A reply that sends the messages of a stream. An error ends it with that status.
 #[must_use]
-pub struct ReplyStream<S>(pub S);
+pub struct ReplyStream<S> {
+    messages: S,
+    trailers: Trailers,
+}
+
+impl<S> ReplyStream<S> {
+    pub fn new(messages: S) -> Self {
+        Self {
+            messages,
+            trailers: Trailers::new(),
+        }
+    }
+
+    /// Sends the pairs of `trailers` after the last message, as they are when the stream ends.
+    pub fn trailers(mut self, trailers: Trailers) -> Self {
+        self.trailers = trailers;
+        self
+    }
+}
 
 impl<S, T> IntoResponse for ReplyStream<S>
 where
@@ -119,11 +207,47 @@ where
 {
     fn into_response(self) -> Response {
         let body = ReplyBody {
-            messages: self.0.map(|item| item.and_then(encode)).boxed_local(),
+            messages: self
+                .messages
+                .map(|item| item.and_then(encode))
+                .boxed_local(),
+            trailers: self.trailers,
             done: false,
         };
         let headers = [(header::CONTENT_TYPE, HeaderValue::from_static(CONTENT_TYPE))];
         (headers, Body::new(body)).into_response()
+    }
+}
+
+/// Pairs that a [`ReplyStream`] sends after its last message. Its clones share the pairs, so a
+/// stream can add them while it runs. Pairs added after the stream ends are lost.
+#[derive(Clone, Debug)]
+pub struct Trailers(Rc<RefCell<Pairs>>);
+
+impl Trailers {
+    pub fn new() -> Self {
+        Self(Rc::new(RefCell::new(Ok(HeaderMap::new()))))
+    }
+
+    /// Sets the pair. An invalid pair ends the call with `INTERNAL`.
+    pub fn insert<K, V>(&self, name: K, value: V)
+    where
+        K: TryInto<HeaderName>,
+        K::Error: fmt::Display,
+        V: TryInto<HeaderValue>,
+        V::Error: fmt::Display,
+    {
+        add(&mut self.0.borrow_mut(), [(name, value)]);
+    }
+
+    fn take(&self) -> Pairs {
+        std::mem::replace(&mut self.0.borrow_mut(), Ok(HeaderMap::new()))
+    }
+}
+
+impl Default for Trailers {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -142,9 +266,10 @@ fn encode(message: impl Message) -> Result<Bytes, Status> {
     Ok(buf.freeze())
 }
 
-/// Sends each message as a data frame, then the status as trailers.
+/// Sends each message as a data frame, then the trailers and the status.
 struct ReplyBody {
     messages: LocalBoxStream<'static, Result<Bytes, Status>>,
+    trailers: Trailers,
     done: bool,
 }
 
@@ -159,18 +284,14 @@ impl http_body::Body for ReplyBody {
         if self.done {
             return Poll::Ready(None);
         }
-        let frame = match ready!(self.messages.poll_next_unpin(cx)) {
-            Some(Ok(message)) => Frame::data(message),
-            Some(Err(status)) => {
-                self.done = true;
-                Frame::trailers(status.to_headers())
-            }
-            None => {
-                self.done = true;
-                Frame::trailers(Status::new(Code::Ok, "").to_headers())
-            }
+        let error = match ready!(self.messages.poll_next_unpin(cx)) {
+            Some(Ok(message)) => return Poll::Ready(Some(Ok(Frame::data(message)))),
+            Some(Err(status)) => Some(status),
+            None => None,
         };
-        Poll::Ready(Some(Ok(frame)))
+        self.done = true;
+        let trailers = last_frame(self.trailers.take(), error);
+        Poll::Ready(Some(Ok(Frame::trailers(trailers))))
     }
 
     fn is_end_stream(&self) -> bool {

@@ -2,7 +2,8 @@ gRPC calls, served by plain handlers.
 
 A gRPC method is a `POST` route at `/<package>.<Service>/<Method>`. Its handler reads the message
 with [`Request::into_grpc`](crate::Request::into_grpc), or the messages of a client stream with
-[`Request::into_grpc_stream`](crate::Request::into_grpc_stream), and replies with a [`Reply`], a [`ReplyStream`] or a [`Status`].
+[`Request::into_grpc_stream`](crate::Request::into_grpc_stream), and replies with a [`Reply`], a
+[`ReplyStream`] or a [`Status`].
 Handlers take states like any other handler, so a service can keep per-worker state such as an
 `Rc<RefCell<_>>`.
 
@@ -41,7 +42,7 @@ async fn say_hello(req: Request, greeted: &Greeted) -> Result<Reply<HelloReply>,
         return Err(Status::new(Code::InvalidArgument, "the name is empty"));
     }
     greeted.0.set(greeted.0.get() + 1);
-    Ok(Reply(HelloReply { message: format!("Hello {}", hello.name) }))
+    Ok(Reply::new(HelloReply { message: format!("Hello {}", hello.name) }))
 }
 
 // rpc Chat (stream HelloRequest) returns (stream HelloReply)
@@ -51,14 +52,14 @@ async fn chat(
     let replies = req.into_grpc_stream::<HelloRequest>().map(|hello| {
         hello.map(|hello| HelloReply { message: format!("Hi {}", hello.name) })
     });
-    ReplyStream(replies)
+    ReplyStream::new(replies)
 }
 
 // rpc Countdown (HelloRequest) returns (stream HelloReply)
 async fn countdown(req: Request) -> Result<ReplyStream<impl Stream<Item = Result<HelloReply, Status>>>, Status> {
     let hello: HelloRequest = req.into_grpc().await?;
     let replies = (1..=3).rev().map(move |n| Ok(HelloReply { message: format!("{n} {}", hello.name) }));
-    Ok(ReplyStream(stream::iter(replies)))
+    Ok(ReplyStream::new(stream::iter(replies)))
 }
 
 fn app() -> (Router, State) {
@@ -74,6 +75,31 @@ fn app() -> (Router, State) {
 A gRPC call that gets a response that isn't gRPC, such as a 404 for a method that the service
 doesn't have, a rejection, or a handler's panic, gets a status instead, which gRPC clients read:
 `UNIMPLEMENTED` for the 404, and the HTTP status and text in its message.
+
+# Trailers
+
+A call ends with trailers: its status, and pairs that a handler adds, such as totals that are only
+known once a stream ends. [`Reply::trailers`] and [`Status::trailers`] take pairs that are known
+up front. A [`ReplyStream`] takes a [`Trailers`] handle instead, which the stream fills while it
+runs:
+
+```rust
+# use monet::{Request, grpc::{ReplyStream, Status, Trailers}, stream::{self, Stream, StreamExt}};
+# #[derive(Clone, PartialEq, prost::Message)]
+# struct Item { #[prost(uint32, tag = "1")] n: u32 }
+async fn list(_req: Request) -> ReplyStream<impl Stream<Item = Result<Item, Status>>> {
+    let trailers = Trailers::new();
+    let counted = trailers.clone();
+    let items = stream::iter(1..=3).map(move |n| {
+        counted.insert("x-items-sent", n);
+        Ok(Item { n })
+    });
+    ReplyStream::new(items).trailers(trailers)
+}
+```
+
+The status always wins over a pair of the same name, and an invalid pair ends the call with
+`INTERNAL`.
 
 Limits:
 

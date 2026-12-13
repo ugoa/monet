@@ -54,7 +54,7 @@ fn serve(
             .at(
                 "/grpc",
                 monet::router::post(async |req: Request| {
-                    monet::grpc::ReplyStream(req.into_grpc_stream::<Bytes>())
+                    monet::grpc::ReplyStream::new(req.into_grpc_stream::<Bytes>())
                 }),
             )
             .at(

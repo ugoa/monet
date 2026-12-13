@@ -2,7 +2,7 @@ use std::{cell::Cell, time::Duration};
 
 use monet::{
     Request, Router, State,
-    grpc::{Code, Reply, ReplyStream, Status},
+    grpc::{Code, Reply, ReplyStream, Status, Trailers},
     router::post,
     rt::time::sleep,
     stream::{self, Stream, StreamExt},
@@ -18,19 +18,18 @@ use greeter::{HelloReply, HelloRequest};
 /// How many greetings this worker sent. Each worker has its own, so it needs no lock.
 struct Greeted(Cell<u32>);
 
-/// `rpc SayHello (HelloRequest) returns (HelloReply)`
+/// `rpc SayHello (HelloRequest) returns (HelloReply)`. The count is known before the reply, so it
+/// goes in the trailers as a plain pair.
 async fn say_hello(req: Request, greeted: &Greeted) -> Result<Reply<HelloReply>, Status> {
     let hello: HelloRequest = req.into_grpc().await?;
     if hello.name.is_empty() {
-        return Err(Status::new(Code::InvalidArgument, "the name is empty"));
+        // An error carries trailers too, here the field that is wrong.
+        let status = Status::new(Code::InvalidArgument, "the name is empty");
+        return Err(status.trailers([("x-invalid-field", "name")]));
     }
     greeted.0.set(greeted.0.get() + 1);
-    let message = format!(
-        "Hello {}, greeting {} of this worker",
-        hello.name,
-        greeted.0.get()
-    );
-    Ok(Reply(HelloReply { message }))
+    let message = format!("Hello {}", hello.name);
+    Ok(Reply::new(HelloReply { message }).trailers([("x-worker-greetings", greeted.0.get())]))
 }
 
 /// `rpc Countdown (HelloRequest) returns (stream HelloReply)`: one reply every half second.
@@ -51,18 +50,25 @@ async fn countdown(
             Some((Ok(reply), n - 1))
         }
     });
-    Ok(ReplyStream(replies))
+    Ok(ReplyStream::new(replies))
 }
 
 /// `rpc Chat (stream HelloRequest) returns (stream HelloReply)`: answers each message as it
-/// arrives.
+/// arrives. How many it answered is only known once the client ends the stream, so the stream
+/// updates a `Trailers` handle, which the reply reads at the end.
 async fn chat(req: Request) -> ReplyStream<impl Stream<Item = Result<HelloReply, Status>>> {
-    let replies = req.into_grpc_stream::<HelloRequest>().map(|hello| {
-        hello.map(|hello| HelloReply {
-            message: format!("Hi {}", hello.name),
-        })
-    });
-    ReplyStream(replies)
+    let trailers = Trailers::new();
+    let answered = trailers.clone();
+    let replies = req
+        .into_grpc_stream::<HelloRequest>()
+        .enumerate()
+        .map(move |(i, hello)| {
+            answered.insert("x-answered", i + 1);
+            hello.map(|hello| HelloReply {
+                message: format!("Hi {}", hello.name),
+            })
+        });
+    ReplyStream::new(replies).trailers(trailers)
 }
 
 fn main() {

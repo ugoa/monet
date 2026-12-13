@@ -36,6 +36,10 @@ grpcurl -plaintext -proto proto/greeter.proto -d '{"name": "Ada"} {"name": "Bob"
 
 A method that the service doesn't have gets `UNIMPLEMENTED`.
 
+Each call also ends with trailers, which `grpcurl -v` shows under "Response trailers received":
+`x-worker-greetings` on `SayHello`, `x-invalid-field` on its error, and `x-answered` on `Chat`,
+which is counted while the stream runs.
+
 ## Re-generate the message
 
 `src/greeter.rs` holds the messages of `proto/greeter.proto` as prost types. It was generated with
