@@ -76,6 +76,6 @@ fn main() {
         let router = Router::new().nest("/greeter.Greeter", greeter);
         (router, State::new().add(Greeted(Cell::new(0))))
     })
-    .bind("127.0.0.1:9527")
+    .bind(("127.0.0.1", 9527))
     .run();
 }
