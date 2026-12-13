@@ -48,9 +48,20 @@ fn serve(
                 "waited"
             }),
         );
+        /// Replies with its message once the server has started to stop.
+        #[cfg(feature = "grpc")]
+        async fn reply_after_stop(
+            req: Request,
+            shutdown: &ShutdownHandle,
+        ) -> Result<monet::grpc::Reply<Bytes>, monet::grpc::Status> {
+            let message: Bytes = req.into_grpc().await?;
+            shutdown.started().await;
+            Ok(monet::grpc::Reply::new(message))
+        }
         // Replies with the messages it receives, as raw bytes.
         #[cfg(feature = "grpc")]
         let router = router
+            .at("/grpc-after-stop", monet::router::post(reply_after_stop))
             .at(
                 "/grpc",
                 monet::router::post(async |req: Request| {
@@ -295,7 +306,7 @@ fn a_grpc_reply_ends_with_its_status_in_the_trailers() {
 
 #[cfg(feature = "grpc")]
 #[test]
-fn a_grpc_reply_stream_ends_with_unavailable_when_the_server_stops() {
+fn a_grpc_reply_stream_ends_with_unavailable_when_the_server_stops_but_a_reply_doesnt() {
     let (shutdown, stopped) = serve(|server| server.bind(("127.0.0.1", 39704)));
     let stream = connect(39704);
     stream.set_nonblocking(true).unwrap();
@@ -305,8 +316,15 @@ fn a_grpc_reply_stream_ends_with_unavailable_when_the_server_stops() {
             .await
             .unwrap();
         tokio::spawn(conn);
-        // A stream that waits for its next message, and one that always has the next ready.
         let message = Bytes::from_static(&[0, 0, 0, 0, 4, 0x0a, 2, b'h', b'i']);
+        // A unary call whose reply is made after the stop starts.
+        let req = hyper::Request::post("http://localhost/grpc-after-stop")
+            .header("content-type", "application/grpc")
+            .body(http_body_util::Full::new(message.clone()))
+            .unwrap();
+        let unary = tokio::spawn(send.send_request(req));
+
+        // A stream that waits for its next message, and one that always has the next ready.
         let mut bodies = Vec::new();
         for path in ["/grpc-stall", "/grpc-flood"] {
             let req = hyper::Request::post(format!("http://localhost{path}"))
@@ -324,6 +342,16 @@ fn a_grpc_reply_stream_ends_with_unavailable_when_the_server_stops() {
             let rest = body.collect().await.unwrap();
             assert_eq!(rest.trailers().unwrap()["grpc-status"], "14", "{path}");
         }
+        let unary = unary
+            .await
+            .unwrap()
+            .unwrap()
+            .into_body()
+            .collect()
+            .await
+            .unwrap();
+        assert_eq!(unary.trailers().unwrap()["grpc-status"], "0");
+        assert_eq!(unary.to_bytes(), message);
     });
     stopped
         .recv_timeout(Duration::from_secs(5))

@@ -27,6 +27,10 @@ use crate::{
     runtime, shutdown,
 };
 
+mod health;
+
+pub use health::{Health, ServingStatus};
+
 const CONTENT_TYPE: &str = "application/grpc";
 
 pub(crate) const DEFAULT_MESSAGE_LIMIT: usize = 4 * 1024 * 1024;

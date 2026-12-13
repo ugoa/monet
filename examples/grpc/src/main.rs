@@ -2,7 +2,7 @@ use std::{cell::Cell, time::Duration};
 
 use monet::{
     Request, Router, State,
-    grpc::{Code, Reply, ReplyStream, Status, Trailers},
+    grpc::{Code, Health, Reply, ReplyStream, ServingStatus, Status, Trailers},
     router::post,
     rt::time::sleep,
     stream::{self, Stream, StreamExt},
@@ -75,12 +75,19 @@ async fn chat(req: Request) -> ReplyStream<impl Stream<Item = Result<HelloReply,
 fn main() {
     tracing_subscriber::fmt().init();
 
-    monet::Server::new(|| {
+    // Shared by all workers: a status set here, or from any thread later, reaches every health
+    // check.
+    let health = Health::new();
+    health.set("greeter.Greeter", ServingStatus::Serving);
+
+    monet::Server::new(move || {
         let greeter = Router::new()
             .at("/SayHello", post(say_hello))
             .at("/Countdown", post(countdown))
             .at("/Chat", post(chat));
-        let router = Router::new().nest("/greeter.Greeter", greeter);
+        let router = Router::new()
+            .nest("/greeter.Greeter", greeter)
+            .merge(health.router());
         (router, State::new().add(Greeted(Cell::new(0))))
     })
     .bind(("127.0.0.1", 9527))

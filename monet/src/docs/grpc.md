@@ -101,6 +101,27 @@ async fn list(_req: Request) -> ReplyStream<impl Stream<Item = Result<Item, Stat
 The status always wins over a pair of the same name, and an invalid pair ends the call with
 `INTERNAL`.
 
+# Health checks
+
+[`Health`] is the standard health service of gRPC, `grpc.health.v1.Health`, which Kubernetes
+probes, Envoy and gRPC clients call. Merge its routes into the app, and set the status of each
+service; the whole server, `""`, starts as serving:
+
+```rust
+use monet::{Router, Server, grpc::{Health, ServingStatus}};
+
+let health = Health::new();
+health.set("greeter.Greeter", ServingStatus::Serving);
+let status = health.clone();
+let server = Server::new(move || Router::new().merge(health.router()));
+
+// Later, from any thread: load balancers stop sending calls before the server stops.
+status.set("", ServingStatus::NotServing);
+```
+
+`Check` answers with the status, or `NOT_FOUND` for a service without one. `Watch` sends the status
+at once, then each change, and `SERVICE_UNKNOWN` until the service has a status.
+
 Limits:
 
 - The body limit applies to each message, and is 4 MiB without a

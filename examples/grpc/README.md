@@ -1,7 +1,8 @@
 # gRPC
 
 A gRPC service with plain handlers: a unary call, a server stream and a bidirectional stream, from
-`proto/greeter.proto`.
+`proto/greeter.proto`, and the standard health service that load balancers and Kubernetes probes
+call.
 
 ## Usage
 
@@ -39,6 +40,21 @@ grpcurl -plaintext -proto proto/greeter.proto -d '{"name": "Ada"} {"name": "Bob"
 ```
 
 A method that the service doesn't have gets `UNIMPLEMENTED`.
+
+The health service is built into monet; `proto/health.proto` only tells grpcurl its messages:
+
+```sh
+# the whole server: SERVING
+grpcurl -plaintext -proto proto/health.proto 127.0.0.1:9527 grpc.health.v1.Health/Check
+
+# one service; an unknown one gets NOT_FOUND
+grpcurl -plaintext -proto proto/health.proto -d '{"service": "greeter.Greeter"}' \
+  127.0.0.1:9527 grpc.health.v1.Health/Check
+
+# the status now, then each change, until Ctrl-C
+grpcurl -plaintext -proto proto/health.proto -d '{"service": "greeter.Greeter"}' \
+  127.0.0.1:9527 grpc.health.v1.Health/Watch
+```
 
 `-max-time` sends the deadline in the `grpc-timeout` header. The server ends the call at that
 deadline too, so `Countdown` stops its stream and doesn't keep working for a client that left. The

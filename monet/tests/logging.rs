@@ -231,3 +231,47 @@ fn server_and_worker_tasks_are_logged_with_where_they_were_started() {
         );
     }
 }
+
+#[cfg(feature = "grpc")]
+#[test]
+fn a_grpc_call_that_ends_early_logs_its_status() {
+    capture_logs();
+    async fn slow(_req: Request) -> &'static str {
+        monet::rt::time::sleep(Duration::from_secs(5)).await;
+        "too late"
+    }
+    async fn refuse(_req: Request) -> monet::grpc::Status {
+        monet::grpc::Status::new(monet::grpc::Code::NotFound, "no such thing")
+    }
+    thread::spawn(|| {
+        Server::new(|| {
+            Router::new()
+                .at("/test.Grpc/Slow", monet::router::post(slow))
+                .at("/test.Grpc/Refuse", monet::router::post(refuse))
+        })
+        .bind(("127.0.0.1", 39705))
+        .workers(1)
+        .disable_signals()
+        .run()
+    });
+    for path in ["/test.Grpc/Slow", "/test.Grpc/Refuse"] {
+        let mut stream = connect(39705);
+        let request = format!(
+            "POST {path} HTTP/1.1\r\nHost: t\r\nContent-Type: application/grpc\r\n\
+             Grpc-Timeout: 20m\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        );
+        stream.write_all(request.as_bytes()).unwrap();
+        let _ = stream.read_to_end(&mut Vec::new());
+    }
+
+    let logs = wait_for_log("/test.Grpc/Refuse 200");
+    for line in [
+        "POST /test.Grpc/Slow 200 grpc-status=4",
+        "POST /test.Grpc/Refuse 200 grpc-status=5",
+    ] {
+        assert!(
+            logs.contains(&format!("INFO monet::request: {line} ")),
+            "{logs}"
+        );
+    }
+}

@@ -410,10 +410,15 @@ async fn serve(
             let response = handler
                 .await
                 .unwrap_or_else(|panic| handler_panicked(&method, &uri, panic));
+            // A gRPC call that ends before any message, such as at its deadline, has its status here.
+            let grpc_status = match response.headers().get("grpc-status") {
+                Some(code) => format!(" grpc-status={}", code.to_str().unwrap_or("?")),
+                None => String::new(),
+            };
             // The query is left out, as it often holds tokens or other private data.
             info!(
                 target: "monet::request",
-                "{method} {} {} {:.1?}",
+                "{method} {} {}{grpc_status} {:.1?}",
                 uri.path(),
                 response.status().as_u16(),
                 start.elapsed()

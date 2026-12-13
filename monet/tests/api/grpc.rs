@@ -5,7 +5,7 @@ use http::{HeaderMap, StatusCode};
 use http_body_util::BodyExt;
 use monet::{
     Body, IntoResponse, Request, Response, Router,
-    grpc::{Code, Reply, ReplyStream, Status, Trailers},
+    grpc::{Code, Health, Reply, ReplyStream, ServingStatus, Status, Trailers},
     middleware::BodyLimit,
     router::post,
     stream::{self, StreamExt},
@@ -20,7 +20,11 @@ struct Num {
 }
 
 fn frame(n: i32) -> Vec<u8> {
-    let message = Num { n }.encode_to_vec();
+    frame_of(Num { n })
+}
+
+fn frame_of(message: impl Message) -> Vec<u8> {
+    let message = message.encode_to_vec();
     let mut frame = vec![0];
     frame.extend_from_slice(&(message.len() as u32).to_be_bytes());
     frame.extend_from_slice(&message);
@@ -365,5 +369,82 @@ fn a_message_can_be_4_mib_without_a_body_limit() {
             None => read(resp).await.1["grpc-status"].clone(),
         };
         assert_eq!(code, "8");
+    });
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+struct HealthCheckRequest {
+    #[prost(string, tag = "1")]
+    service: String,
+}
+
+async fn health_call(client: &TestClient, method: &str, service: Option<&str>) -> Response {
+    let req = client
+        .post(&format!("/grpc.health.v1.Health/{method}"))
+        .header("content-type", "application/grpc");
+    match service {
+        Some(service) => {
+            let service = service.to_owned();
+            req.body(frame_of(HealthCheckRequest { service })).await
+        }
+        None => req.await,
+    }
+}
+
+/// The status in the next message of a `Watch` reply.
+async fn next_status(body: &mut Body) -> i32 {
+    let data = body.frame().await.unwrap().unwrap().into_data().unwrap();
+    Num::decode(&data[5..]).unwrap().n
+}
+
+#[test]
+fn a_health_check_reports_the_status_of_a_service() {
+    monet::block_on(async {
+        let health = Health::new();
+        let client = TestClient::new(health.router());
+
+        let (statuses, trailers) = read(health_call(&client, "Check", Some("")).await).await;
+        assert_eq!(statuses, [1], "the whole server is serving");
+        assert_eq!(status_of(&trailers), ("0", None));
+        let (statuses, _) = read(health_call(&client, "Check", None).await).await;
+        assert_eq!(
+            statuses,
+            [1],
+            "a call without a message asks about the whole server"
+        );
+
+        let resp = health_call(&client, "Check", Some("greeter.Greeter")).await;
+        assert_eq!(
+            status_of(resp.headers()).0,
+            "5",
+            "an unknown service is NOT_FOUND"
+        );
+
+        health.set("greeter.Greeter", ServingStatus::NotServing);
+        let (statuses, _) =
+            read(health_call(&client, "Check", Some("greeter.Greeter")).await).await;
+        assert_eq!(statuses, [2]);
+    });
+}
+
+#[test]
+fn a_health_watch_sends_the_status_then_each_change() {
+    monet::block_on(async {
+        let health = Health::new();
+        let client = TestClient::new(health.router());
+        let resp = health_call(&client, "Watch", Some("greeter.Greeter")).await;
+        let mut body = resp.into_body();
+        assert_eq!(next_status(&mut body).await, 3, "SERVICE_UNKNOWN");
+
+        health.set("greeter.Greeter", ServingStatus::Serving);
+        assert_eq!(next_status(&mut body).await, 1);
+
+        // The same status again sends nothing, so the next message is the change after it.
+        health.set("greeter.Greeter", ServingStatus::Serving);
+        let other = health.clone();
+        std::thread::spawn(move || other.set("greeter.Greeter", ServingStatus::NotServing))
+            .join()
+            .unwrap();
+        assert_eq!(next_status(&mut body).await, 2);
     });
 }
