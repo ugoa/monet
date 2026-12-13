@@ -333,3 +333,37 @@ fn a_reply_stream_that_passes_the_deadline_ends_with_deadline_exceeded() {
         assert_eq!(status_of(&trailers).0, "4");
     });
 }
+
+#[test]
+fn a_message_can_be_4_mib_without_a_body_limit() {
+    monet::block_on(async {
+        let len = post(async |req: Request| {
+            let len = req
+                .into_grpc_stream::<Vec<u8>>()
+                .map(|m| m.map(|m| Num { n: m.len() as i32 }));
+            ReplyStream::new(len)
+        });
+        let client = TestClient::new(Router::new().at("/test.Bytes/Len", len));
+        let send = async |message: Vec<u8>| {
+            let message = message.encode_to_vec();
+            let mut body = vec![0];
+            body.extend_from_slice(&(message.len() as u32).to_be_bytes());
+            body.extend_from_slice(&message);
+            let req = client
+                .post("/test.Bytes/Len")
+                .header("content-type", "application/grpc");
+            req.body(body).await
+        };
+
+        let (messages, trailers) = read(send(vec![7; 4 * 1024 * 1024 - 8]).await).await;
+        assert_eq!(messages, [4 * 1024 * 1024 - 8]);
+        assert_eq!(status_of(&trailers), ("0", None));
+
+        let resp = send(vec![7; 4 * 1024 * 1024]).await;
+        let code = match resp.headers().get("grpc-status") {
+            Some(code) => code.clone(),
+            None => read(resp).await.1["grpc-status"].clone(),
+        };
+        assert_eq!(code, "8");
+    });
+}

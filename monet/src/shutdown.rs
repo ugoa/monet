@@ -56,7 +56,7 @@ pub(crate) fn enter_worker(shutdown: ShutdownHandle) {
 
 /// Resolves when the server of this thread's worker starts a graceful stop, or `None` off a
 /// worker thread.
-pub(crate) fn worker_stopping() -> Option<impl Future<Output = ()> + 'static> {
+pub(crate) fn worker_shutdown_started() -> Option<impl Future<Output = ()> + 'static> {
     WORKER_SHUTDOWN.with_borrow(|shutdown| shutdown.as_ref().map(ShutdownHandle::started))
 }
 

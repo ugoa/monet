@@ -68,6 +68,14 @@ fn serve(
                     let messages = req.into_grpc_stream::<Bytes>().take(1);
                     monet::grpc::ReplyStream::new(messages.chain(monet::stream::pending()))
                 }),
+            )
+            .at(
+                "/grpc-flood",
+                monet::router::post(async |_: Request| {
+                    // At least 256 bytes, or h2 clients refuse a flood of small frames.
+                    let message = Bytes::from(vec![7; 1024]);
+                    monet::grpc::ReplyStream::new(monet::stream::repeat(Ok(message)))
+                }),
             );
         router
     }
@@ -283,4 +291,41 @@ fn a_grpc_reply_ends_with_its_status_in_the_trailers() {
         assert_eq!(body.to_bytes(), message);
     });
     stop(&shutdown, &stopped);
+}
+
+#[cfg(feature = "grpc")]
+#[test]
+fn a_grpc_reply_stream_ends_with_unavailable_when_the_server_stops() {
+    let (shutdown, stopped) = serve(|server| server.bind(("127.0.0.1", 39704)));
+    let stream = connect(39704);
+    stream.set_nonblocking(true).unwrap();
+    block_on(async {
+        let io = TokioIo::new(tokio::net::TcpStream::from_std(stream).unwrap());
+        let (mut send, conn) = hyper::client::conn::http2::handshake(TokioExecutor::new(), io)
+            .await
+            .unwrap();
+        tokio::spawn(conn);
+        // A stream that waits for its next message, and one that always has the next ready.
+        let message = Bytes::from_static(&[0, 0, 0, 0, 4, 0x0a, 2, b'h', b'i']);
+        let mut bodies = Vec::new();
+        for path in ["/grpc-stall", "/grpc-flood"] {
+            let req = hyper::Request::post(format!("http://localhost{path}"))
+                .header("content-type", "application/grpc")
+                .body(http_body_util::Full::new(message.clone()))
+                .unwrap();
+            let mut body = send.send_request(req).await.unwrap().into_body();
+            let first = body.frame().await.unwrap().unwrap();
+            assert!(first.is_data(), "{path}");
+            bodies.push((path, body));
+        }
+
+        shutdown.start();
+        for (path, body) in bodies {
+            let rest = body.collect().await.unwrap();
+            assert_eq!(rest.trailers().unwrap()["grpc-status"], "14", "{path}");
+        }
+    });
+    stopped
+        .recv_timeout(Duration::from_secs(5))
+        .expect("`run` didn't return");
 }

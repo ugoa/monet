@@ -24,10 +24,12 @@ use crate::{
     body::Body,
     error::BodyError,
     response::{IntoHeaders, IntoResponse, Response},
-    runtime,
+    runtime, shutdown,
 };
 
 const CONTENT_TYPE: &str = "application/grpc";
+
+pub(crate) const DEFAULT_MESSAGE_LIMIT: usize = 4 * 1024 * 1024;
 
 /// Each message starts with one byte that says if it is compressed, then four for its length.
 const PREFIX_LEN: usize = 5;
@@ -176,9 +178,8 @@ impl<T: Message + 'static> IntoResponse for Reply<T> {
     fn into_response(self) -> Response {
         let messages = futures_util::stream::iter([Ok(self.message)]);
         let trailers = Trailers(Rc::new(RefCell::new(self.trailers)));
-        ReplyStream::new(messages)
-            .trailers(trailers)
-            .into_response()
+        // One message that is ready at once, so it needs no end on shutdown.
+        reply(messages, trailers, None)
     }
 }
 
@@ -210,17 +211,25 @@ where
     T: Message + 'static,
 {
     fn into_response(self) -> Response {
-        let body = ReplyBody {
-            messages: self
-                .messages
-                .map(|item| item.and_then(encode))
-                .boxed_local(),
-            trailers: self.trailers,
-            done: false,
-        };
-        let headers = [(header::CONTENT_TYPE, HeaderValue::from_static(CONTENT_TYPE))];
-        (headers, Body::new(body)).into_response()
+        let shutdown_started = shutdown::worker_shutdown_started()
+            .map(|shutdown_started| Box::pin(shutdown_started) as LocalBoxFuture<'static, ()>);
+        reply(self.messages, self.trailers, shutdown_started)
     }
+}
+
+fn reply<T: Message + 'static>(
+    messages: impl Stream<Item = Result<T, Status>> + 'static,
+    trailers: Trailers,
+    shutdown_started: Option<LocalBoxFuture<'static, ()>>,
+) -> Response {
+    let body = ReplyBody {
+        messages: messages.map(|item| item.and_then(encode)).boxed_local(),
+        trailers,
+        shutdown_started,
+        done: false,
+    };
+    let headers = [(header::CONTENT_TYPE, HeaderValue::from_static(CONTENT_TYPE))];
+    (headers, Body::new(body)).into_response()
 }
 
 /// Pairs that a [`ReplyStream`] sends after its last message. Its clones share the pairs, so a
@@ -270,10 +279,12 @@ fn encode(message: impl Message) -> Result<Bytes, Status> {
     Ok(buf.freeze())
 }
 
-/// Sends each message as a data frame, then the trailers and the status.
+/// Sends each message as a data frame, then the trailers and the status. A stream ends with
+/// `UNAVAILABLE`, which clients retry, when the server starts to stop.
 struct ReplyBody {
     messages: LocalBoxStream<'static, Result<Bytes, Status>>,
     trailers: Trailers,
+    shutdown_started: Option<LocalBoxFuture<'static, ()>>,
     done: bool,
 }
 
@@ -288,10 +299,21 @@ impl http_body::Body for ReplyBody {
         if self.done {
             return Poll::Ready(None);
         }
-        let error = match ready!(self.messages.poll_next_unpin(cx)) {
-            Some(Ok(message)) => return Poll::Ready(Some(Ok(Frame::data(message)))),
-            Some(Err(status)) => Some(status),
-            None => None,
+        let stopped = self
+            .shutdown_started
+            .as_mut()
+            .is_some_and(|shutdown_started| shutdown_started.as_mut().poll(cx).is_ready());
+        let error = if stopped {
+            Some(Status::new(
+                Code::Unavailable,
+                "the server is shutting down",
+            ))
+        } else {
+            match ready!(self.messages.poll_next_unpin(cx)) {
+                Some(Ok(message)) => return Poll::Ready(Some(Ok(Frame::data(message)))),
+                Some(Err(status)) => Some(status),
+                None => None,
+            }
         };
         self.done = true;
         let trailers = last_frame(self.trailers.take(), error);

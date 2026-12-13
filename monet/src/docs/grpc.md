@@ -103,8 +103,11 @@ The status always wins over a pair of the same name, and an invalid pair ends th
 
 Limits:
 
-- The body limit applies to each message, see [`BodyLimit`](crate::middleware::BodyLimit).
+- The body limit applies to each message, and is 4 MiB without a
+  [`BodyLimit`](crate::middleware::BodyLimit), as in other gRPC servers.
 - Compressed messages are refused with `UNIMPLEMENTED`, and replies are never compressed.
 - The client's deadline, from its `grpc-timeout` header, ends the call with `DEADLINE_EXCEEDED`:
   a handler that is still running is dropped, and a reply stream ends at once. Keep long streams
   out of the [`Timeout`](crate::middleware::Timeout) middleware.
+- When the server starts a graceful stop, a [`ReplyStream`] ends with `UNAVAILABLE`, which clients
+  retry on another server. A [`Reply`] still sends its message.

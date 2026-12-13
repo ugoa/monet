@@ -252,12 +252,13 @@ impl Request {
         }
     }
 
-    /// Reads the messages of a gRPC call as they arrive. The body limit applies to each message.
+    /// Reads the messages of a gRPC call as they arrive. The body limit applies to each message,
+    /// and is 4 MiB without a [`BodyLimit`], as in other gRPC servers.
     #[cfg(feature = "grpc")]
     pub fn into_grpc_stream<T>(self) -> crate::grpc::Streaming<T> {
         let limit = self
             .ext::<BodyLimit>()
-            .map_or(DEFAULT_BODY_LIMIT, |limit| limit.0);
+            .map_or(crate::grpc::DEFAULT_MESSAGE_LIMIT, |limit| limit.0);
         crate::grpc::Streaming::new(self.body, limit)
     }
 
