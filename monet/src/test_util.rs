@@ -98,16 +98,20 @@ impl TestClient {
         let req = req.into();
         let head = req.method() == Method::HEAD;
         #[cfg(feature = "grpc")]
-        let grpc = crate::grpc::is_grpc(req.headers());
+        let grpc = crate::grpc::GrpcCall::of(req.headers());
         let response = self.router.dispatch(req, &self.state);
         Box::pin(async move {
+            #[cfg(feature = "grpc")]
+            let Ok::<_, std::convert::Infallible>(mut response) =
+                crate::grpc::until_deadline(grpc.as_ref(), async { Ok(response.await) }).await;
+            #[cfg(not(feature = "grpc"))]
             let mut response = response.await;
             if head {
                 *response.body_mut() = Body::empty();
             }
             #[cfg(feature = "grpc")]
-            if grpc {
-                response = crate::grpc::into_status(response).await;
+            if let Some(call) = &grpc {
+                response = crate::grpc::finish(call, response).await;
             }
             response
         })

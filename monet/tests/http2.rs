@@ -60,6 +60,14 @@ fn serve(
             .at(
                 "/grpc-panic",
                 monet::router::post(async |_: Request| -> &'static str { panic!("on purpose") }),
+            )
+            .at(
+                "/grpc-stall",
+                monet::router::post(async |req: Request| {
+                    use monet::stream::StreamExt;
+                    let messages = req.into_grpc_stream::<Bytes>().take(1);
+                    monet::grpc::ReplyStream::new(messages.chain(monet::stream::pending()))
+                }),
             );
         router
     }
@@ -262,6 +270,17 @@ fn a_grpc_reply_ends_with_its_status_in_the_trailers() {
             assert_eq!(response.status(), 200, "{path}");
             assert_eq!(response.headers()["grpc-status"], code, "{path}");
         }
+
+        // A reply that is still running at the client's deadline ends with DEADLINE_EXCEEDED.
+        let req = hyper::Request::post("http://localhost/grpc-stall")
+            .header("content-type", "application/grpc")
+            .header("grpc-timeout", "100m")
+            .body(http_body_util::Full::new(message.clone()))
+            .unwrap();
+        let response = send.send_request(req).await.unwrap();
+        let body = response.into_body().collect().await.unwrap();
+        assert_eq!(body.trailers().unwrap()["grpc-status"], "4");
+        assert_eq!(body.to_bytes(), message);
     });
     stop(&shutdown, &stopped);
 }

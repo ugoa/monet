@@ -8,10 +8,12 @@ use std::{
     pin::Pin,
     rc::Rc,
     task::{Context, Poll, ready},
+    time::{Duration, Instant},
 };
 
 use bytes::{Buf, BufMut, Bytes, BytesMut};
-use futures_util::{Stream, StreamExt, stream::LocalBoxStream};
+use futures_concurrency::future::Race;
+use futures_util::{Stream, StreamExt, future::LocalBoxFuture, stream::LocalBoxStream};
 use http::{HeaderMap, HeaderName, HeaderValue, header};
 use http_body::{Body as _, Frame};
 use http_body_util::BodyExt;
@@ -20,7 +22,9 @@ use prost::Message;
 
 use crate::{
     body::Body,
+    error::BodyError,
     response::{IntoHeaders, IntoResponse, Response},
+    runtime,
 };
 
 const CONTENT_TYPE: &str = "application/grpc";
@@ -388,6 +392,116 @@ impl<T: Message + Default> Stream for Streaming<T> {
     }
 }
 
+/// A gRPC call, which always gets a gRPC status, and ends at the client's deadline.
+pub(crate) struct GrpcCall {
+    deadline: Option<Instant>,
+}
+
+impl GrpcCall {
+    /// The call that a request makes, if it is a gRPC one.
+    pub(crate) fn of(headers: &HeaderMap) -> Option<Self> {
+        let timeout = headers
+            .get("grpc-timeout")
+            .and_then(|value| value.to_str().ok())
+            .and_then(parse_timeout);
+        is_grpc(headers).then(|| Self {
+            deadline: timeout.and_then(|timeout| Instant::now().checked_add(timeout)),
+        })
+    }
+}
+
+/// Runs a handler, but stops it with `DEADLINE_EXCEEDED` once the call's deadline passes.
+pub(crate) async fn until_deadline<E>(
+    call: Option<&GrpcCall>,
+    handler: impl Future<Output = Result<Response, E>>,
+) -> Result<Response, E> {
+    let Some(deadline) = call.and_then(|call| call.deadline) else {
+        return handler.await;
+    };
+    let expired = async {
+        runtime::sleep(deadline.saturating_duration_since(Instant::now())).await;
+        Ok(deadline_exceeded().into_response())
+    };
+    (handler, expired).race().await
+}
+
+/// Makes the response of a call a gRPC one, whose reply stream ends at the deadline.
+pub(crate) async fn finish(call: &GrpcCall, response: Response) -> Response {
+    let response = into_status(response).await;
+    match call.deadline {
+        // A status in the headers already ended the call.
+        Some(deadline) if !response.headers().contains_key("grpc-status") => {
+            let expired = runtime::sleep(deadline.saturating_duration_since(Instant::now()));
+            response.map(|inner| {
+                Body::new(DeadlineBody {
+                    inner,
+                    expired: Box::pin(expired),
+                    done: false,
+                })
+            })
+        }
+        _ => response,
+    }
+}
+
+fn deadline_exceeded() -> Status {
+    Status::new(Code::DeadlineExceeded, "the call passed its deadline")
+}
+
+/// Reads `grpc-timeout`: up to 8 digits, then H, M, S, m, u or n for hours down to nanoseconds.
+fn parse_timeout(value: &str) -> Option<Duration> {
+    let (digits, unit) = value.split_at(value.len().checked_sub(1)?);
+    if digits.is_empty() || digits.len() > 8 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let n: u64 = digits.parse().ok()?;
+    Some(match unit {
+        "H" => Duration::from_secs(n * 3600),
+        "M" => Duration::from_secs(n * 60),
+        "S" => Duration::from_secs(n),
+        "m" => Duration::from_millis(n),
+        "u" => Duration::from_micros(n),
+        "n" => Duration::from_nanos(n),
+        _ => return None,
+    })
+}
+
+/// Ends a reply with `DEADLINE_EXCEEDED` if the deadline passes before its trailers.
+struct DeadlineBody {
+    inner: Body,
+    expired: LocalBoxFuture<'static, ()>,
+    done: bool,
+}
+
+impl http_body::Body for DeadlineBody {
+    type Data = Bytes;
+    type Error = BodyError;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, BodyError>>> {
+        if self.done {
+            return Poll::Ready(None);
+        }
+        if self.expired.as_mut().poll(cx).is_ready() {
+            self.done = true;
+            let trailers = deadline_exceeded().into_trailers();
+            return Poll::Ready(Some(Ok(Frame::trailers(trailers))));
+        }
+        let frame = ready!(Pin::new(&mut self.inner).poll_frame(cx));
+        match &frame {
+            Some(Ok(frame)) if !frame.is_trailers() => {}
+            _ => self.done = true,
+        }
+        Poll::Ready(frame)
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.done
+    }
+}
+
 pub(crate) fn is_grpc(headers: &HeaderMap) -> bool {
     headers
         .get(header::CONTENT_TYPE)
@@ -424,4 +538,33 @@ pub(crate) async fn into_status(response: Response) -> Response {
         _ => format!("HTTP {status}"),
     };
     Status::new(code, message).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::parse_timeout;
+
+    #[test]
+    fn a_timeout_has_up_to_8_digits_and_a_unit() {
+        let cases = [
+            ("1H", Some(Duration::from_secs(3600))),
+            ("2M", Some(Duration::from_secs(120))),
+            ("3S", Some(Duration::from_secs(3))),
+            ("4m", Some(Duration::from_millis(4))),
+            ("5u", Some(Duration::from_micros(5))),
+            ("99999999n", Some(Duration::from_nanos(99_999_999))),
+            ("123456789S", None),
+            ("S", None),
+            ("1", None),
+            ("", None),
+            ("1s", None),
+            ("-1S", None),
+            ("1.5S", None),
+        ];
+        for (value, expected) in cases {
+            assert_eq!(parse_timeout(value), expected, "{value:?}");
+        }
+    }
 }

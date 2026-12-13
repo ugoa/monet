@@ -29,12 +29,20 @@ grpcurl -plaintext -proto proto/greeter.proto -d '{}' 127.0.0.1:9527 greeter.Gre
 grpcurl -plaintext -proto proto/greeter.proto -d '{"name": "Ada"}' \
   127.0.0.1:9527 greeter.Greeter/Countdown
 
+# a deadline: only the first reply arrives within 1 s, then DEADLINE_EXCEEDED
+grpcurl -plaintext -max-time 1 -proto proto/greeter.proto -d '{"name": "Ada"}' \
+  127.0.0.1:9527 greeter.Greeter/Countdown
+
 # a reply to each message
 grpcurl -plaintext -proto proto/greeter.proto -d '{"name": "Ada"} {"name": "Bob"}' \
   127.0.0.1:9527 greeter.Greeter/Chat
 ```
 
 A method that the service doesn't have gets `UNIMPLEMENTED`.
+
+`-max-time` sends the deadline in the `grpc-timeout` header. The server ends the call at that
+deadline too, so `Countdown` stops its stream and doesn't keep working for a client that left. The
+handler needs no code for it.
 
 Each call also ends with trailers, which `grpcurl -v` shows under "Response trailers received":
 `x-worker-greetings` on `SayHello`, `x-invalid-field` on its error, and `x-answered` on `Chat`,

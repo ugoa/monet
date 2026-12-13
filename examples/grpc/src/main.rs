@@ -32,7 +32,8 @@ async fn say_hello(req: Request, greeted: &Greeted) -> Result<Reply<HelloReply>,
     Ok(Reply::new(HelloReply { message }).trailers([("x-worker-greetings", greeted.0.get())]))
 }
 
-/// `rpc Countdown (HelloRequest) returns (stream HelloReply)`: one reply every half second.
+/// `rpc Countdown (HelloRequest) returns (stream HelloReply)`: one reply every half second,
+/// so a client deadline under 1.5 s ends the stream with `DEADLINE_EXCEEDED`.
 async fn countdown(
     req: Request,
 ) -> Result<ReplyStream<impl Stream<Item = Result<HelloReply, Status>>>, Status> {

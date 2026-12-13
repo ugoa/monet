@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use bytes::Bytes;
 use http::{HeaderMap, StatusCode};
 use http_body_util::BodyExt;
@@ -68,13 +70,25 @@ async fn echo(req: Request) -> ReplyStream<impl monet::stream::Stream<Item = Res
     ReplyStream::new(req.into_grpc_stream::<Num>())
 }
 
+async fn slow(_: Request) -> Reply<Num> {
+    monet::rt::time::sleep(Duration::from_millis(200)).await;
+    Reply::new(Num { n: 1 })
+}
+
+/// Sends one message, then never ends.
+async fn stall(_: Request) -> ReplyStream<impl monet::stream::Stream<Item = Result<Num, Status>>> {
+    ReplyStream::new(stream::iter([Ok(Num { n: 1 })]).chain(stream::pending()))
+}
+
 fn client() -> TestClient {
     let service = Router::new()
         .at("/Double", post(double))
         .at("/Sum", post(sum))
         .at("/Echo", post(echo))
         .at("/Text", post(async |_: Request| "not gRPC"))
-        .at("/Locked", post(async |_: Request| StatusCode::UNAUTHORIZED));
+        .at("/Locked", post(async |_: Request| StatusCode::UNAUTHORIZED))
+        .at("/Slow", post(slow))
+        .at("/Stall", post(stall));
     TestClient::new(
         Router::new()
             .nest("/test.Math", service)
@@ -283,5 +297,39 @@ fn an_invalid_trailer_ends_the_call_with_internal() {
             message.unwrap().starts_with("invalid trailers: "),
             "{message:?}"
         );
+    });
+}
+
+async fn call_with_timeout(client: &TestClient, method: &str, timeout: &str) -> Response {
+    client
+        .post(&format!("/test.Math/{method}"))
+        .header("content-type", "application/grpc")
+        .header("grpc-timeout", timeout)
+        .body(frame(1))
+        .await
+}
+
+#[test]
+fn a_handler_that_passes_the_deadline_ends_with_deadline_exceeded() {
+    monet::block_on(async {
+        let resp = call_with_timeout(&client(), "Slow", "20m").await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(status_of(resp.headers()).0, "4");
+
+        for timeout in ["5S", "1s", "123456789m"] {
+            let (messages, trailers) =
+                read(call_with_timeout(&client(), "Slow", timeout).await).await;
+            assert_eq!(messages, [1], "{timeout}");
+            assert_eq!(status_of(&trailers), ("0", None), "{timeout}");
+        }
+    });
+}
+
+#[test]
+fn a_reply_stream_that_passes_the_deadline_ends_with_deadline_exceeded() {
+    monet::block_on(async {
+        let (messages, trailers) = read(call_with_timeout(&client(), "Stall", "50m").await).await;
+        assert_eq!(messages, [1]);
+        assert_eq!(status_of(&trailers).0, "4");
     });
 }

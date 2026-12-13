@@ -105,5 +105,6 @@ Limits:
 
 - The body limit applies to each message, see [`BodyLimit`](crate::middleware::BodyLimit).
 - Compressed messages are refused with `UNIMPLEMENTED`, and replies are never compressed.
-- monet doesn't enforce the client's deadline. Read it from the `grpc-timeout` header if a method
-  needs it, and keep long streams out of the [`Timeout`](crate::middleware::Timeout) middleware.
+- The client's deadline, from its `grpc-timeout` header, ends the call with `DEADLINE_EXCEEDED`:
+  a handler that is still running is dropped, and a reply stream ends at once. Keep long streams
+  out of the [`Timeout`](crate::middleware::Timeout) middleware.
