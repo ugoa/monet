@@ -12,11 +12,11 @@ use bytes::{Buf, BufMut, Bytes, BytesMut};
 use futures_util::{Stream, StreamExt, stream::LocalBoxStream};
 use http::{HeaderMap, HeaderValue, header};
 use http_body::{Body as _, Frame};
+use http_body_util::BodyExt;
 use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
 use prost::Message;
 
 use crate::{
-    Request,
     body::Body,
     response::{IntoResponse, Response},
 };
@@ -178,7 +178,7 @@ impl http_body::Body for ReplyBody {
     }
 }
 
-/// The messages of a request, from [`Request::into_grpc_stream`].
+/// The messages of a request, from [`Request::into_grpc_stream`](crate::Request::into_grpc_stream).
 pub struct Streaming<T> {
     body: Body,
     buf: BytesMut,
@@ -267,10 +267,40 @@ impl<T: Message + Default> Stream for Streaming<T> {
     }
 }
 
-/// A fallback for a service's router, which answers a method that it doesn't have.
-pub async fn unimplemented(req: Request) -> Status {
-    Status::new(
-        Code::Unimplemented,
-        format!("unknown method {}", req.uri().path()),
-    )
+pub(crate) fn is_grpc(headers: &HeaderMap) -> bool {
+    headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value == CONTENT_TYPE || value.starts_with("application/grpc+"))
+}
+
+/// Turns a response to a gRPC call that isn't gRPC, such as a 404 from the router, a rejection or
+/// a handler's plain text, into a status, which gRPC clients read. The codes follow gRPC's mapping
+/// of HTTP statuses.
+pub(crate) async fn into_status(response: Response) -> Response {
+    if is_grpc(response.headers()) {
+        return response;
+    }
+    let status = response.status();
+    let code = match status.as_u16() {
+        400 => Code::Internal,
+        401 => Code::Unauthenticated,
+        403 => Code::PermissionDenied,
+        404 => Code::Unimplemented,
+        429 | 502 | 503 | 504 => Code::Unavailable,
+        _ => Code::Unknown,
+    };
+    // A short body, such as a rejection's text, explains the status.
+    let body = response.into_body();
+    let text = match body.size_hint().upper() {
+        Some(len) if len <= 1024 => body.collect().await.ok().map(|body| body.to_bytes()),
+        _ => None,
+    };
+    let message = match text {
+        Some(text) if !text.is_empty() => {
+            format!("HTTP {status}: {}", String::from_utf8_lossy(&text))
+        }
+        _ => format!("HTTP {status}"),
+    };
+    Status::new(code, message).into_response()
 }

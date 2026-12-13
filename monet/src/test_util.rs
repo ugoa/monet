@@ -93,17 +93,22 @@ impl TestClient {
 
     /// Sends a request, such as one that `http::Request::builder()` builds, and returns the
     /// response. The request has no peer address and didn't come over TLS. The response to a
-    /// `HEAD` request has no body, as on a connection.
+    /// `HEAD` request has no body, and a gRPC call gets a gRPC status, as on a connection.
     pub fn send(&self, req: impl Into<Request>) -> ResponseFut<'_> {
         let req = req.into();
         let head = req.method() == Method::HEAD;
+        #[cfg(feature = "grpc")]
+        let grpc = crate::grpc::is_grpc(req.headers());
         let response = self.router.dispatch(req, &self.state);
-        if !head {
-            return response;
-        }
-        Box::pin(async {
+        Box::pin(async move {
             let mut response = response.await;
-            *response.body_mut() = Body::empty();
+            if head {
+                *response.body_mut() = Body::empty();
+            }
+            #[cfg(feature = "grpc")]
+            if grpc {
+                response = crate::grpc::into_status(response).await;
+            }
             response
         })
     }

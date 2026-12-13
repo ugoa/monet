@@ -50,12 +50,17 @@ fn serve(
         );
         // Replies with the messages it receives, as raw bytes.
         #[cfg(feature = "grpc")]
-        let router = router.at(
-            "/grpc",
-            monet::router::post(async |req: Request| {
-                monet::grpc::ReplyStream(req.into_grpc_stream::<Bytes>())
-            }),
-        );
+        let router = router
+            .at(
+                "/grpc",
+                monet::router::post(async |req: Request| {
+                    monet::grpc::ReplyStream(req.into_grpc_stream::<Bytes>())
+                }),
+            )
+            .at(
+                "/grpc-panic",
+                monet::router::post(async |_: Request| -> &'static str { panic!("on purpose") }),
+            );
         router
     }
     let server = server(Server::new(router as fn() -> Router))
@@ -246,6 +251,17 @@ fn a_grpc_reply_ends_with_its_status_in_the_trailers() {
         let body = response.into_body().collect().await.unwrap();
         assert_eq!(body.trailers().unwrap()["grpc-status"], "0");
         assert_eq!(body.to_bytes(), message);
+
+        // A response that isn't gRPC reaches the client as a status in the headers.
+        for (path, code) in [("/nowhere", "12"), ("/grpc-panic", "2")] {
+            let req = hyper::Request::post(format!("http://localhost{path}"))
+                .header("content-type", "application/grpc")
+                .body(http_body_util::Full::new(message.clone()))
+                .unwrap();
+            let response = send.send_request(req).await.unwrap();
+            assert_eq!(response.status(), 200, "{path}");
+            assert_eq!(response.headers()["grpc-status"], code, "{path}");
+        }
     });
     stop(&shutdown, &stopped);
 }

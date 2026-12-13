@@ -34,7 +34,7 @@ grpcurl -plaintext -proto proto/greeter.proto -d '{"name": "Ada"} {"name": "Bob"
   127.0.0.1:9527 greeter.Greeter/Chat
 ```
 
-A method that the service doesn't have gets `UNIMPLEMENTED` from the router's fallback.
+A method that the service doesn't have gets `UNIMPLEMENTED`.
 
 ## Re-generate the message
 

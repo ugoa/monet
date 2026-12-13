@@ -396,6 +396,8 @@ async fn serve(
         let upgraded = &upgraded;
         async move {
             let (method, uri, start) = (req.method().clone(), req.uri().clone(), Instant::now());
+            #[cfg(feature = "grpc")]
+            let is_grpc: bool = crate::grpc::is_grpc(req.headers());
             #[cfg(feature = "websocket")]
             let (mut req, slot) = crate::websocket::SocketSlot::attach(req, state);
             #[cfg(not(feature = "websocket"))]
@@ -423,6 +425,12 @@ async fn serve(
                     runtime::Protocol::Http2 => spawner.spawn(crate::websocket::run(task, state)),
                 }
             }
+            #[cfg(feature = "grpc")]
+            let response = if is_grpc {
+                crate::grpc::into_status(response).await
+            } else {
+                response
+            };
             Ok::<_, Infallible>(response)
         }
     });

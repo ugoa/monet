@@ -2,7 +2,7 @@ use std::{cell::Cell, time::Duration};
 
 use monet::{
     Request, Router, State,
-    grpc::{self, Code, Reply, ReplyStream, Status},
+    grpc::{Code, Reply, ReplyStream, Status},
     router::post,
     rt::time::sleep,
     stream::{self, Stream, StreamExt},
@@ -72,8 +72,7 @@ fn main() {
         let greeter = Router::new()
             .at("/SayHello", post(say_hello))
             .at("/Countdown", post(countdown))
-            .at("/Chat", post(chat))
-            .fallback(grpc::unimplemented);
+            .at("/Chat", post(chat));
         let router = Router::new().nest("/greeter.Greeter", greeter);
         (router, State::new().add(Greeted(Cell::new(0))))
     })

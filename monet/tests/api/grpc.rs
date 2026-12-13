@@ -3,7 +3,7 @@ use http::{HeaderMap, StatusCode};
 use http_body_util::BodyExt;
 use monet::{
     Body, IntoResponse, Request, Response, Router,
-    grpc::{self, Code, Reply, ReplyStream, Status},
+    grpc::{Code, Reply, ReplyStream, Status},
     middleware::BodyLimit,
     router::post,
     stream::{self, StreamExt},
@@ -73,7 +73,8 @@ fn client() -> TestClient {
         .at("/Double", post(double))
         .at("/Sum", post(sum))
         .at("/Echo", post(echo))
-        .fallback(grpc::unimplemented);
+        .at("/Text", post(async |_: Request| "not gRPC"))
+        .at("/Locked", post(async |_: Request| StatusCode::UNAUTHORIZED));
     TestClient::new(
         Router::new()
             .nest("/test.Math", service)
@@ -81,10 +82,19 @@ fn client() -> TestClient {
     )
 }
 
+/// Sends a gRPC call to a method of `test.Math`.
+async fn call(client: &TestClient, method: &str, body: impl Into<Body>) -> Response {
+    client
+        .post(&format!("/test.Math/{method}"))
+        .header("content-type", "application/grpc")
+        .body(body)
+        .await
+}
+
 #[test]
 fn a_unary_call_replies_one_message_then_an_ok_status() {
     monet::block_on(async {
-        let resp = client().post("/test.Math/Double").body(frame(21)).await;
+        let resp = call(&client(), "Double", frame(21)).await;
         let (messages, trailers) = read(resp).await;
         assert_eq!(messages, [42]);
         assert_eq!(status_of(&trailers), ("0", None));
@@ -94,7 +104,7 @@ fn a_unary_call_replies_one_message_then_an_ok_status() {
 #[test]
 fn an_error_status_ends_the_call_in_the_headers() {
     monet::block_on(async {
-        let resp = client().post("/test.Math/Double").body(frame(-1)).await;
+        let resp = call(&client(), "Double", frame(-1)).await;
         assert_eq!(resp.headers()["content-type"], "application/grpc");
         assert_eq!(status_of(resp.headers()), ("3", Some("n is negative")));
         assert!(
@@ -124,7 +134,7 @@ fn messages_split_across_frames_are_read_whole() {
             .map(|c| Ok(Bytes::copy_from_slice(c)))
             .collect();
         let body = Body::from_stream(stream::iter(chunks));
-        let resp = client().post("/test.Math/Sum").body(body).await;
+        let resp = call(&client(), "Sum", body).await;
         assert_eq!(read(resp).await.0, [303]);
     });
 }
@@ -133,7 +143,7 @@ fn messages_split_across_frames_are_read_whole() {
 fn a_reply_stream_sends_each_message_as_it_arrives() {
     monet::block_on(async {
         let body: Vec<u8> = [frame(1), frame(2), frame(3)].concat();
-        let resp = client().post("/test.Math/Echo").body(body).await;
+        let resp = call(&client(), "Echo", body).await;
         let (messages, trailers) = read(resp).await;
         assert_eq!(messages, [1, 2, 3]);
         assert_eq!(status_of(&trailers), ("0", None));
@@ -158,31 +168,54 @@ fn an_error_in_a_reply_stream_ends_it_with_that_status() {
 fn a_bad_request_ends_the_call_with_a_status() {
     monet::block_on(async {
         let client = client();
-        let call = async |method: &str, body: Vec<u8>| {
-            let resp = client
-                .post(&format!("/test.Math/{method}"))
-                .body(body)
-                .await;
-            let (code, _) = status_of(resp.headers());
-            code.to_owned()
+        let code = async |body: Vec<u8>| {
+            let resp = call(&client, "Double", body).await;
+            status_of(resp.headers()).0.to_owned()
         };
         let mut compressed = frame(1);
         compressed[0] = 1;
-        assert_eq!(call("Double", compressed).await, "12", "compressed");
-        let truncated = frame(300)[..6].to_vec();
-        assert_eq!(call("Double", truncated).await, "13", "truncated");
+        assert_eq!(code(compressed).await, "12", "compressed");
+        assert_eq!(code(frame(300)[..6].to_vec()).await, "13", "truncated");
         let too_large = [0, 0, 0, 0, 17].to_vec();
+        assert_eq!(code(too_large).await, "8", "larger than the body limit");
+        assert_eq!(code(Vec::new()).await, "13", "no message");
+        let two = [frame(1), frame(2)].concat();
+        assert_eq!(code(two).await, "13", "two messages");
+    });
+}
+
+#[test]
+fn a_response_that_isnt_grpc_becomes_a_status() {
+    monet::block_on(async {
+        let client = client();
+        let status = async |method: &str| {
+            let resp = call(&client, method, frame(1)).await;
+            assert_eq!(resp.status(), StatusCode::OK);
+            assert_eq!(resp.headers()["content-type"], "application/grpc");
+            let (code, message) = status_of(resp.headers());
+            (code.to_owned(), message.unwrap().to_owned())
+        };
+        let (code, message) = status("Divide").await;
+        assert_eq!(code, "12", "an unknown method");
+        assert!(message.starts_with("HTTP 404 Not Found"), "{message}");
+        assert_eq!(status("Locked").await.0, "16", "a 401");
         assert_eq!(
-            call("Double", too_large).await,
-            "8",
-            "larger than the body limit"
+            status("Text").await,
+            ("2".to_owned(), "HTTP 200 OK: not gRPC".to_owned()),
+            "a handler that replies with text"
         );
-        assert_eq!(call("Double", Vec::new()).await, "13", "no message");
-        assert_eq!(
-            call("Double", [frame(1), frame(2)].concat()).await,
-            "13",
-            "two messages"
-        );
-        assert_eq!(call("Divide", frame(1)).await, "12", "unknown method");
+        let get = client
+            .get("/test.Math/Double")
+            .header("content-type", "application/grpc")
+            .await;
+        assert_eq!(status_of(get.headers()).0, "2", "a 405");
+    });
+}
+
+#[test]
+fn a_request_that_isnt_grpc_keeps_its_response() {
+    monet::block_on(async {
+        let resp = client().post("/test.Math/Divide").body(frame(1)).await;
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
     });
 }

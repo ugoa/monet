@@ -1,8 +1,8 @@
 gRPC calls, served by plain handlers.
 
 A gRPC method is a `POST` route at `/<package>.<Service>/<Method>`. Its handler reads the message
-with [`Request::into_grpc`], or the messages of a client stream with
-[`Request::into_grpc_stream`], and replies with a [`Reply`], a [`ReplyStream`] or a [`Status`].
+with [`Request::into_grpc`](crate::Request::into_grpc), or the messages of a client stream with
+[`Request::into_grpc_stream`](crate::Request::into_grpc_stream), and replies with a [`Reply`], a [`ReplyStream`] or a [`Status`].
 Handlers take states like any other handler, so a service can keep per-worker state such as an
 `Rc<RefCell<_>>`.
 
@@ -15,7 +15,7 @@ use std::{cell::Cell, rc::Rc};
 
 use monet::{
     Request, Router, State,
-    grpc::{self, Code, Reply, ReplyStream, Status},
+    grpc::{Code, Reply, ReplyStream, Status},
     router::post,
     stream::{self, Stream, StreamExt},
 };
@@ -65,15 +65,15 @@ fn app() -> (Router, State) {
     let greeter = Router::new()
         .at("/SayHello", post(say_hello))
         .at("/Chat", post(chat))
-        .at("/Countdown", post(countdown))
-        .fallback(grpc::unimplemented);
+        .at("/Countdown", post(countdown));
     let router = Router::new().nest("/hello.Greeter", greeter);
     (router, State::new().add(Greeted(Rc::default())))
 }
 ```
 
-The fallback answers a method that the service doesn't have with `UNIMPLEMENTED`, which is what
-gRPC clients expect, instead of a 404.
+A gRPC call that gets a response that isn't gRPC, such as a 404 for a method that the service
+doesn't have, a rejection, or a handler's panic, gets a status instead, which gRPC clients read:
+`UNIMPLEMENTED` for the 404, and the HTTP status and text in its message.
 
 Limits:
 
