@@ -49,7 +49,7 @@ async fn chat(req: Request) -> Result<Response> {
 
 [`WebSocketUpgrade`] lets the handler pick a subprotocol from the ones the client offers, limit the
 size of a message, and send pings at an interval to keep idle connections open. Once the server
-starts a graceful stop, [`WebSocket::server_stopping`] resolves, and the callback can say goodbye
+starts a graceful stop, [`WebSocket::shutdown_started`] resolves, and the callback can say goodbye
 and end the socket with [`WebSocket::close`].
 
 # Security

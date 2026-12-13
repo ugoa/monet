@@ -45,7 +45,7 @@ struct WorkerName(String);
 enum Event {
     FromGuest(Option<Message>),
     FromRoom(Result<Utf8Bytes, RecvError>),
-    ServerStopping,
+    ShutdownStarted,
 }
 
 async fn chat(req: Request) -> Result<Response> {
@@ -58,13 +58,13 @@ async fn handle_socket(mut socket: WebSocket, room: &Room, worker: &WorkerName) 
     let mut lines = room.lines.subscribe();
     room.say(format!("{name} joined, served by {}", worker.0));
     loop {
-        let stopping = socket.server_stopping();
+        let shutdown_started = socket.shutdown_started();
         let event = (
             async { Event::FromGuest(socket.recv().await.and_then(Result::ok)) },
             async { Event::FromRoom(lines.recv().await) },
             async {
-                stopping.await;
-                Event::ServerStopping
+                shutdown_started.await;
+                Event::ShutdownStarted
             },
         )
             .race()
@@ -78,7 +78,7 @@ async fn handle_socket(mut socket: WebSocket, room: &Room, worker: &WorkerName) 
                 }
             }
             Event::FromGuest(None) | Event::FromRoom(Err(RecvError::Closed)) => break,
-            Event::ServerStopping => {
+            Event::ShutdownStarted => {
                 let frame = CloseFrame {
                     code: CloseCode::Away,
                     reason: "the server is stopping".into(),
