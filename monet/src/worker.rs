@@ -396,20 +396,29 @@ async fn serve(
         let upgraded = &upgraded;
         async move {
             let (method, uri, start) = (req.method().clone(), req.uri().clone(), Instant::now());
+            #[cfg(feature = "grpc")]
+            let grpc = crate::grpc::GrpcCall::of(req.headers());
             #[cfg(feature = "websocket")]
             let (mut req, slot) = crate::websocket::SocketSlot::attach(req, state);
             #[cfg(not(feature = "websocket"))]
             let mut req = crate::Request::from(req);
             req.parts.peer_addr = peer_addr;
             req.parts.tls = tls;
-            let response = AssertUnwindSafe(router.dispatch(req, state))
-                .catch_unwind()
+            let handler = AssertUnwindSafe(router.dispatch(req, state)).catch_unwind();
+            #[cfg(feature = "grpc")]
+            let handler = crate::grpc::until_deadline(grpc.as_ref(), handler);
+            let response = handler
                 .await
                 .unwrap_or_else(|panic| handler_panicked(&method, &uri, panic));
+            // A gRPC call that ends before any message, such as at its deadline, has its status here.
+            let grpc_status = match response.headers().get("grpc-status") {
+                Some(code) => format!(" grpc-status={}", code.to_str().unwrap_or("?")),
+                None => String::new(),
+            };
             // The query is left out, as it often holds tokens or other private data.
             info!(
                 target: "monet::request",
-                "{method} {} {} {:.1?}",
+                "{method} {} {}{grpc_status} {:.1?}",
                 uri.path(),
                 response.status().as_u16(),
                 start.elapsed()
@@ -423,6 +432,11 @@ async fn serve(
                     runtime::Protocol::Http2 => spawner.spawn(crate::websocket::run(task, state)),
                 }
             }
+            #[cfg(feature = "grpc")]
+            let response = match &grpc {
+                Some(call) => crate::grpc::finish(call, response).await,
+                None => response,
+            };
             Ok::<_, Infallible>(response)
         }
     });

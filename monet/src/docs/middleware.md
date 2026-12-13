@@ -170,7 +170,8 @@ the response, such as `504 Gateway Timeout` for a proxy.
 # Body size limit
 
 [`BodyLimit`] sets the largest request body, in bytes, that the routes it wraps accept. Without
-it, the limit is 2 MiB. A route that takes file uploads usually needs a larger one:
+it, the limit is 2 MiB, or 4 MiB for each message of a gRPC call. A route that takes file uploads
+usually needs a larger one:
 
 ```rust
 use monet::{Request, Router, middleware::BodyLimit, router::post};

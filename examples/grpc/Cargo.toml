@@ -1,0 +1,16 @@
+[package]
+name = "grpc"
+version = "0.0.0"
+edition = { workspace = true }
+publish = false
+
+[features]
+compio = ["monet/compio-rt"]
+
+[dependencies]
+monet = { workspace = true, features = ["grpc"] }
+prost = "0.14.3"
+tracing-subscriber = "0.3.23"
+
+[lints]
+workspace = true

@@ -228,6 +228,40 @@ impl Request {
         }
     }
 
+    /// Reads the one message of a gRPC call.
+    #[cfg(feature = "grpc")]
+    pub async fn into_grpc<T>(self) -> Result<T, crate::grpc::Status>
+    where
+        T: prost::Message + Default,
+    {
+        use crate::grpc::{Code, Status};
+        use futures_util::StreamExt;
+
+        let mut messages = self.into_grpc_stream::<T>();
+        let message = messages
+            .next()
+            .await
+            .unwrap_or_else(|| Err(Status::new(Code::Internal, "the request has no message")))?;
+        match messages.next().await {
+            None => Ok(message),
+            Some(Err(status)) => Err(status),
+            Some(Ok(_)) => Err(Status::new(
+                Code::Internal,
+                "the request has more than one message",
+            )),
+        }
+    }
+
+    /// Reads the messages of a gRPC call as they arrive. The body limit applies to each message,
+    /// and is 4 MiB without a [`BodyLimit`], as in other gRPC servers.
+    #[cfg(feature = "grpc")]
+    pub fn into_grpc_stream<T>(self) -> crate::grpc::Streaming<T> {
+        let limit = self
+            .ext::<BodyLimit>()
+            .map_or(crate::grpc::DEFAULT_MESSAGE_LIMIT, |limit| limit.0);
+        crate::grpc::Streaming::new(self.body, limit)
+    }
+
     pub fn ext<T: 'static>(&self) -> Option<&T> {
         self.parts.extensions.get()
     }

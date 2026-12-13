@@ -50,8 +50,8 @@ impl IntoResponse for Sse {
                 interval,
                 next: Box::pin(runtime::sleep(interval)),
             }),
-            stopping: shutdown::worker_stopping()
-                .map(|stopping| Box::pin(stopping) as LocalBoxFuture<'static, ()>),
+            shutdown_started: shutdown::worker_shutdown_started()
+                .map(|shutdown_started| Box::pin(shutdown_started) as LocalBoxFuture<'static, ()>),
             done: false,
         };
         let headers = [
@@ -68,7 +68,7 @@ impl IntoResponse for Sse {
 struct SseBody {
     events: Pin<Box<dyn Stream<Item = Event>>>,
     keep_alive: Option<KeepAlive>,
-    stopping: Option<LocalBoxFuture<'static, ()>>,
+    shutdown_started: Option<LocalBoxFuture<'static, ()>>,
     done: bool,
 }
 
@@ -88,8 +88,8 @@ impl http_body::Body for SseBody {
         if self.done {
             return Poll::Ready(None);
         }
-        if let Some(stopping) = &mut self.stopping
-            && stopping.as_mut().poll(cx).is_ready()
+        if let Some(shutdown_started) = &mut self.shutdown_started
+            && shutdown_started.as_mut().poll(cx).is_ready()
         {
             self.done = true;
             return Poll::Ready(None);

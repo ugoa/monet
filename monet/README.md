@@ -87,6 +87,8 @@ monet = { version = "0.4", default-features = false, features = ["compio-rt"] }
   Zstandard, gzip or deflate.
 - `http2`: serves HTTP/2 next to HTTP/1.1, including HTTP/2 without TLS (h2c).
 - `tls`: serves HTTPS with rustls through `bind_tls`, and turns on `http2`.
+- `grpc`: serves gRPC calls with plain handlers, with `req.into_grpc()` and `grpc::Reply`, and
+  turns on `http2`.
 - `view`: renders Jinja templates with `View::render` and `context!`, built on minijinja.
 
 ## Examples

@@ -40,14 +40,55 @@ fn serve(
     server: impl FnOnce(Server<fn() -> Router>) -> Server<fn() -> Router, monet::test_util::Bound>,
 ) -> (ShutdownHandle, mpsc::Receiver<()>) {
     fn router() -> Router {
-        Router::new().at("/", get(hello)).at(
+        let router = Router::new().at("/", get(hello)).at(
             "/wait",
             get(async |_: Request| {
                 let opened = WAIT.opened.lock().unwrap().take().unwrap();
                 let _ = opened.await;
                 "waited"
             }),
-        )
+        );
+        /// Replies with its message once the server has started to stop.
+        #[cfg(feature = "grpc")]
+        async fn reply_after_stop(
+            req: Request,
+            shutdown: &ShutdownHandle,
+        ) -> Result<monet::grpc::Reply<Bytes>, monet::grpc::Status> {
+            let message: Bytes = req.into_grpc().await?;
+            shutdown.started().await;
+            Ok(monet::grpc::Reply::new(message))
+        }
+        // Replies with the messages it receives, as raw bytes.
+        #[cfg(feature = "grpc")]
+        let router = router
+            .at("/grpc-after-stop", monet::router::post(reply_after_stop))
+            .at(
+                "/grpc",
+                monet::router::post(async |req: Request| {
+                    monet::grpc::ReplyStream::new(req.into_grpc_stream::<Bytes>())
+                }),
+            )
+            .at(
+                "/grpc-panic",
+                monet::router::post(async |_: Request| -> &'static str { panic!("on purpose") }),
+            )
+            .at(
+                "/grpc-stall",
+                monet::router::post(async |req: Request| {
+                    use monet::stream::StreamExt;
+                    let messages = req.into_grpc_stream::<Bytes>().take(1);
+                    monet::grpc::ReplyStream::new(messages.chain(monet::stream::pending()))
+                }),
+            )
+            .at(
+                "/grpc-flood",
+                monet::router::post(async |_: Request| {
+                    // At least 256 bytes, or h2 clients refuse a flood of small frames.
+                    let message = Bytes::from(vec![7; 1024]);
+                    monet::grpc::ReplyStream::new(monet::stream::repeat(Ok(message)))
+                }),
+            );
+        router
     }
     let server = server(Server::new(router as fn() -> Router))
         .workers(1)
@@ -213,4 +254,106 @@ fn a_connection_has_no_more_requests_in_flight_than_the_limit() {
         assert_eq!(next.await.unwrap().1, "HTTP/2.0");
     });
     stop(&shutdown, &stopped);
+}
+
+#[cfg(feature = "grpc")]
+#[test]
+fn a_grpc_reply_ends_with_its_status_in_the_trailers() {
+    let (shutdown, stopped) = serve(|server| server.bind(("127.0.0.1", 39703)));
+    let stream = connect(39703);
+    stream.set_nonblocking(true).unwrap();
+    block_on(async {
+        let io = TokioIo::new(tokio::net::TcpStream::from_std(stream).unwrap());
+        let (mut send, conn) = hyper::client::conn::http2::handshake(TokioExecutor::new(), io)
+            .await
+            .unwrap();
+        tokio::spawn(conn);
+        // A `BytesValue` of "hi", prefixed with its compression flag and length.
+        let message = Bytes::from_static(&[0, 0, 0, 0, 4, 0x0a, 2, b'h', b'i']);
+        let req = hyper::Request::post("http://localhost/grpc")
+            .header("content-type", "application/grpc")
+            .body(http_body_util::Full::new(message.clone()))
+            .unwrap();
+        let response = send.send_request(req).await.unwrap();
+        let body = response.into_body().collect().await.unwrap();
+        assert_eq!(body.trailers().unwrap()["grpc-status"], "0");
+        assert_eq!(body.to_bytes(), message);
+
+        // A response that isn't gRPC reaches the client as a status in the headers.
+        for (path, code) in [("/nowhere", "12"), ("/grpc-panic", "2")] {
+            let req = hyper::Request::post(format!("http://localhost{path}"))
+                .header("content-type", "application/grpc")
+                .body(http_body_util::Full::new(message.clone()))
+                .unwrap();
+            let response = send.send_request(req).await.unwrap();
+            assert_eq!(response.status(), 200, "{path}");
+            assert_eq!(response.headers()["grpc-status"], code, "{path}");
+        }
+
+        // A reply that is still running at the client's deadline ends with DEADLINE_EXCEEDED.
+        let req = hyper::Request::post("http://localhost/grpc-stall")
+            .header("content-type", "application/grpc")
+            .header("grpc-timeout", "100m")
+            .body(http_body_util::Full::new(message.clone()))
+            .unwrap();
+        let response = send.send_request(req).await.unwrap();
+        let body = response.into_body().collect().await.unwrap();
+        assert_eq!(body.trailers().unwrap()["grpc-status"], "4");
+        assert_eq!(body.to_bytes(), message);
+    });
+    stop(&shutdown, &stopped);
+}
+
+#[cfg(feature = "grpc")]
+#[test]
+fn a_grpc_reply_stream_ends_with_unavailable_when_the_server_stops_but_a_reply_doesnt() {
+    let (shutdown, stopped) = serve(|server| server.bind(("127.0.0.1", 39704)));
+    let stream = connect(39704);
+    stream.set_nonblocking(true).unwrap();
+    block_on(async {
+        let io = TokioIo::new(tokio::net::TcpStream::from_std(stream).unwrap());
+        let (mut send, conn) = hyper::client::conn::http2::handshake(TokioExecutor::new(), io)
+            .await
+            .unwrap();
+        tokio::spawn(conn);
+        let message = Bytes::from_static(&[0, 0, 0, 0, 4, 0x0a, 2, b'h', b'i']);
+        // A unary call whose reply is made after the stop starts.
+        let req = hyper::Request::post("http://localhost/grpc-after-stop")
+            .header("content-type", "application/grpc")
+            .body(http_body_util::Full::new(message.clone()))
+            .unwrap();
+        let unary = tokio::spawn(send.send_request(req));
+
+        // A stream that waits for its next message, and one that always has the next ready.
+        let mut bodies = Vec::new();
+        for path in ["/grpc-stall", "/grpc-flood"] {
+            let req = hyper::Request::post(format!("http://localhost{path}"))
+                .header("content-type", "application/grpc")
+                .body(http_body_util::Full::new(message.clone()))
+                .unwrap();
+            let mut body = send.send_request(req).await.unwrap().into_body();
+            let first = body.frame().await.unwrap().unwrap();
+            assert!(first.is_data(), "{path}");
+            bodies.push((path, body));
+        }
+
+        shutdown.start();
+        for (path, body) in bodies {
+            let rest = body.collect().await.unwrap();
+            assert_eq!(rest.trailers().unwrap()["grpc-status"], "14", "{path}");
+        }
+        let unary = unary
+            .await
+            .unwrap()
+            .unwrap()
+            .into_body()
+            .collect()
+            .await
+            .unwrap();
+        assert_eq!(unary.trailers().unwrap()["grpc-status"], "0");
+        assert_eq!(unary.to_bytes(), message);
+    });
+    stopped
+        .recv_timeout(Duration::from_secs(5))
+        .expect("`run` didn't return");
 }
