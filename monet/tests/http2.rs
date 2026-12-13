@@ -40,14 +40,23 @@ fn serve(
     server: impl FnOnce(Server<fn() -> Router>) -> Server<fn() -> Router, monet::test_util::Bound>,
 ) -> (ShutdownHandle, mpsc::Receiver<()>) {
     fn router() -> Router {
-        Router::new().at("/", get(hello)).at(
+        let router = Router::new().at("/", get(hello)).at(
             "/wait",
             get(async |_: Request| {
                 let opened = WAIT.opened.lock().unwrap().take().unwrap();
                 let _ = opened.await;
                 "waited"
             }),
-        )
+        );
+        // Replies with the messages it receives, as raw bytes.
+        #[cfg(feature = "grpc")]
+        let router = router.at(
+            "/grpc",
+            monet::router::post(async |req: Request| {
+                monet::grpc::ReplyStream(req.into_grpc_stream::<Bytes>())
+            }),
+        );
+        router
     }
     let server = server(Server::new(router as fn() -> Router))
         .workers(1)
@@ -211,6 +220,32 @@ fn a_connection_has_no_more_requests_in_flight_than_the_limit() {
         let _ = WAIT.open.lock().unwrap().take().unwrap().send(());
         assert_eq!(waiting.await.unwrap().1, "waited");
         assert_eq!(next.await.unwrap().1, "HTTP/2.0");
+    });
+    stop(&shutdown, &stopped);
+}
+
+#[cfg(feature = "grpc")]
+#[test]
+fn a_grpc_reply_ends_with_its_status_in_the_trailers() {
+    let (shutdown, stopped) = serve(|server| server.bind(("127.0.0.1", 39703)));
+    let stream = connect(39703);
+    stream.set_nonblocking(true).unwrap();
+    block_on(async {
+        let io = TokioIo::new(tokio::net::TcpStream::from_std(stream).unwrap());
+        let (mut send, conn) = hyper::client::conn::http2::handshake(TokioExecutor::new(), io)
+            .await
+            .unwrap();
+        tokio::spawn(conn);
+        // A `BytesValue` of "hi", prefixed with its compression flag and length.
+        let message = Bytes::from_static(&[0, 0, 0, 0, 4, 0x0a, 2, b'h', b'i']);
+        let req = hyper::Request::post("http://localhost/grpc")
+            .header("content-type", "application/grpc")
+            .body(http_body_util::Full::new(message.clone()))
+            .unwrap();
+        let response = send.send_request(req).await.unwrap();
+        let body = response.into_body().collect().await.unwrap();
+        assert_eq!(body.trailers().unwrap()["grpc-status"], "0");
+        assert_eq!(body.to_bytes(), message);
     });
     stop(&shutdown, &stopped);
 }

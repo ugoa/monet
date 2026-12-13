@@ -41,6 +41,9 @@ pub mod multipart;
 #[cfg(feature = "websocket")]
 pub mod websocket;
 
+#[cfg(feature = "grpc")]
+pub mod grpc;
+
 #[doc(inline)]
 pub use crate::{
     body::Body,

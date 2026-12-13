@@ -1,0 +1,188 @@
+use bytes::Bytes;
+use http::{HeaderMap, StatusCode};
+use http_body_util::BodyExt;
+use monet::{
+    Body, IntoResponse, Request, Response, Router,
+    grpc::{self, Code, Reply, ReplyStream, Status},
+    middleware::BodyLimit,
+    router::post,
+    stream::{self, StreamExt},
+    test_util::TestClient,
+};
+use prost::Message;
+
+#[derive(Clone, PartialEq, prost::Message)]
+struct Num {
+    #[prost(int32, tag = "1")]
+    n: i32,
+}
+
+fn frame(n: i32) -> Vec<u8> {
+    let message = Num { n }.encode_to_vec();
+    let mut frame = vec![0];
+    frame.extend_from_slice(&(message.len() as u32).to_be_bytes());
+    frame.extend_from_slice(&message);
+    frame
+}
+
+/// Splits a reply into its messages and its trailers.
+async fn read(resp: Response) -> (Vec<i32>, HeaderMap) {
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(resp.headers()["content-type"], "application/grpc");
+    let body = resp.into_body().collect().await.unwrap();
+    let trailers = body.trailers().cloned().unwrap_or_default();
+    let mut data = body.to_bytes();
+    let mut messages = Vec::new();
+    while !data.is_empty() {
+        assert_eq!(data[0], 0, "a reply message is never compressed");
+        let len = u32::from_be_bytes(data[1..5].try_into().unwrap()) as usize;
+        messages.push(Num::decode(&data[5..5 + len]).unwrap().n);
+        data = data.slice(5 + len..);
+    }
+    (messages, trailers)
+}
+
+fn status_of(headers: &HeaderMap) -> (&str, Option<&str>) {
+    let message = headers.get("grpc-message").map(|v| v.to_str().unwrap());
+    (headers["grpc-status"].to_str().unwrap(), message)
+}
+
+async fn double(req: Request) -> Result<Reply<Num>, Status> {
+    let num: Num = req.into_grpc().await?;
+    if num.n < 0 {
+        return Err(Status::new(Code::InvalidArgument, "n is negative"));
+    }
+    Ok(Reply(Num { n: num.n * 2 }))
+}
+
+async fn sum(req: Request) -> Result<Reply<Num>, Status> {
+    let mut nums = req.into_grpc_stream::<Num>();
+    let mut n = 0;
+    while let Some(num) = nums.next().await {
+        n += num?.n;
+    }
+    Ok(Reply(Num { n }))
+}
+
+async fn echo(req: Request) -> ReplyStream<impl monet::stream::Stream<Item = Result<Num, Status>>> {
+    ReplyStream(req.into_grpc_stream::<Num>())
+}
+
+fn client() -> TestClient {
+    let service = Router::new()
+        .at("/Double", post(double))
+        .at("/Sum", post(sum))
+        .at("/Echo", post(echo))
+        .fallback(grpc::unimplemented);
+    TestClient::new(
+        Router::new()
+            .nest("/test.Math", service)
+            .wrap(BodyLimit(16)),
+    )
+}
+
+#[test]
+fn a_unary_call_replies_one_message_then_an_ok_status() {
+    monet::block_on(async {
+        let resp = client().post("/test.Math/Double").body(frame(21)).await;
+        let (messages, trailers) = read(resp).await;
+        assert_eq!(messages, [42]);
+        assert_eq!(status_of(&trailers), ("0", None));
+    });
+}
+
+#[test]
+fn an_error_status_ends_the_call_in_the_headers() {
+    monet::block_on(async {
+        let resp = client().post("/test.Math/Double").body(frame(-1)).await;
+        assert_eq!(resp.headers()["content-type"], "application/grpc");
+        assert_eq!(status_of(resp.headers()), ("3", Some("n is negative")));
+        assert!(
+            resp.into_body()
+                .collect()
+                .await
+                .unwrap()
+                .to_bytes()
+                .is_empty()
+        );
+    });
+}
+
+#[test]
+fn a_status_message_is_percent_encoded() {
+    let resp = Status::new(Code::Internal, "naïve 100%").into_response();
+    assert_eq!(status_of(resp.headers()), ("13", Some("na%C3%AFve 100%25")));
+}
+
+#[test]
+fn messages_split_across_frames_are_read_whole() {
+    monet::block_on(async {
+        let bytes: Vec<u8> = [frame(1), frame(2), frame(300)].concat();
+        // Chunks of 3 bytes cut every prefix and every message.
+        let chunks: Vec<Result<Bytes, std::io::Error>> = bytes
+            .chunks(3)
+            .map(|c| Ok(Bytes::copy_from_slice(c)))
+            .collect();
+        let body = Body::from_stream(stream::iter(chunks));
+        let resp = client().post("/test.Math/Sum").body(body).await;
+        assert_eq!(read(resp).await.0, [303]);
+    });
+}
+
+#[test]
+fn a_reply_stream_sends_each_message_as_it_arrives() {
+    monet::block_on(async {
+        let body: Vec<u8> = [frame(1), frame(2), frame(3)].concat();
+        let resp = client().post("/test.Math/Echo").body(body).await;
+        let (messages, trailers) = read(resp).await;
+        assert_eq!(messages, [1, 2, 3]);
+        assert_eq!(status_of(&trailers), ("0", None));
+    });
+}
+
+#[test]
+fn an_error_in_a_reply_stream_ends_it_with_that_status() {
+    monet::block_on(async {
+        let replies = stream::iter([
+            Ok(Num { n: 1 }),
+            Err(Status::new(Code::Aborted, "stop")),
+            Ok(Num { n: 2 }),
+        ]);
+        let (messages, trailers) = read(ReplyStream(replies).into_response()).await;
+        assert_eq!(messages, [1]);
+        assert_eq!(status_of(&trailers), ("10", Some("stop")));
+    });
+}
+
+#[test]
+fn a_bad_request_ends_the_call_with_a_status() {
+    monet::block_on(async {
+        let client = client();
+        let call = async |method: &str, body: Vec<u8>| {
+            let resp = client
+                .post(&format!("/test.Math/{method}"))
+                .body(body)
+                .await;
+            let (code, _) = status_of(resp.headers());
+            code.to_owned()
+        };
+        let mut compressed = frame(1);
+        compressed[0] = 1;
+        assert_eq!(call("Double", compressed).await, "12", "compressed");
+        let truncated = frame(300)[..6].to_vec();
+        assert_eq!(call("Double", truncated).await, "13", "truncated");
+        let too_large = [0, 0, 0, 0, 17].to_vec();
+        assert_eq!(
+            call("Double", too_large).await,
+            "8",
+            "larger than the body limit"
+        );
+        assert_eq!(call("Double", Vec::new()).await, "13", "no message");
+        assert_eq!(
+            call("Double", [frame(1), frame(2)].concat()).await,
+            "13",
+            "two messages"
+        );
+        assert_eq!(call("Divide", frame(1)).await, "12", "unknown method");
+    });
+}

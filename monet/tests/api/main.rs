@@ -18,6 +18,8 @@ mod worker;
 mod compression;
 #[cfg(feature = "cookie")]
 mod cookies;
+#[cfg(feature = "grpc")]
+mod grpc;
 #[cfg(feature = "multipart")]
 mod multipart;
 #[cfg(feature = "view")]

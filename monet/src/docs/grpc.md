@@ -1,0 +1,83 @@
+gRPC calls, served by plain handlers.
+
+A gRPC method is a `POST` route at `/<package>.<Service>/<Method>`. Its handler reads the message
+with [`Request::into_grpc`], or the messages of a client stream with
+[`Request::into_grpc_stream`], and replies with a [`Reply`], a [`ReplyStream`] or a [`Status`].
+Handlers take states like any other handler, so a service can keep per-worker state such as an
+`Rc<RefCell<_>>`.
+
+Messages are [prost](https://docs.rs/prost) types: generate them from `.proto` files with
+`prost-build`, or derive them as below. gRPC runs over HTTP/2, which this feature turns on; clients
+connect with TLS through [`Server::bind_tls`](crate::Server::bind_tls), or without it (h2c).
+
+```rust
+use std::{cell::Cell, rc::Rc};
+
+use monet::{
+    Request, Router, State,
+    grpc::{self, Code, Reply, ReplyStream, Status},
+    router::post,
+    stream::{self, Stream, StreamExt},
+};
+
+#[derive(Clone, PartialEq, prost::Message)]
+struct HelloRequest {
+    #[prost(string, tag = "1")]
+    name: String,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+struct HelloReply {
+    #[prost(string, tag = "1")]
+    message: String,
+}
+
+struct Greeted(Rc<Cell<u32>>);
+
+// rpc SayHello (HelloRequest) returns (HelloReply)
+async fn say_hello(req: Request, greeted: &Greeted) -> Result<Reply<HelloReply>, Status> {
+    let hello: HelloRequest = req.into_grpc().await?;
+    if hello.name.is_empty() {
+        return Err(Status::new(Code::InvalidArgument, "the name is empty"));
+    }
+    greeted.0.set(greeted.0.get() + 1);
+    Ok(Reply(HelloReply { message: format!("Hello {}", hello.name) }))
+}
+
+// rpc Chat (stream HelloRequest) returns (stream HelloReply)
+async fn chat(
+    req: Request,
+) -> ReplyStream<impl Stream<Item = Result<HelloReply, Status>>> {
+    let replies = req.into_grpc_stream::<HelloRequest>().map(|hello| {
+        hello.map(|hello| HelloReply { message: format!("Hi {}", hello.name) })
+    });
+    ReplyStream(replies)
+}
+
+// rpc Countdown (HelloRequest) returns (stream HelloReply)
+async fn countdown(req: Request) -> Result<ReplyStream<impl Stream<Item = Result<HelloReply, Status>>>, Status> {
+    let hello: HelloRequest = req.into_grpc().await?;
+    let replies = (1..=3).rev().map(move |n| Ok(HelloReply { message: format!("{n} {}", hello.name) }));
+    Ok(ReplyStream(stream::iter(replies)))
+}
+
+fn app() -> (Router, State) {
+    let greeter = Router::new()
+        .at("/SayHello", post(say_hello))
+        .at("/Chat", post(chat))
+        .at("/Countdown", post(countdown))
+        .fallback(grpc::unimplemented);
+    let router = Router::new().nest("/hello.Greeter", greeter);
+    (router, State::new().add(Greeted(Rc::default())))
+}
+```
+
+The fallback answers a method that the service doesn't have with `UNIMPLEMENTED`, which is what
+gRPC clients expect, instead of a 404.
+
+Limits:
+
+- The body limit applies to each message, see [`BodyLimit`](crate::middleware::BodyLimit).
+- Compressed messages are refused with `UNIMPLEMENTED`, and replies are never compressed.
+- monet doesn't enforce the client's deadline. Read it from the `grpc-timeout` header if a method
+  needs it, and keep long streams out of the [`Timeout`](crate::middleware::Timeout) middleware.

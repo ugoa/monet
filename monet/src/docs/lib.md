@@ -238,6 +238,7 @@ signal stops it right away. [`Server::shutdown_timeout`], [`Server::shutdown_sig
 - `compression`: adds the [`Compression`](middleware::Compression) middleware.
 - `http2`: serves HTTP/2 next to HTTP/1.1.
 - `tls`: serves HTTPS with rustls through [`Server::bind_tls`], and turns on `http2`.
+- `grpc`: serves gRPC calls with plain handlers, see [`grpc`], and turns on `http2`.
 - `view`: renders Jinja templates, see [`view`].
 
 # Examples
