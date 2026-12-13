@@ -16,45 +16,31 @@ The server listens on `127.0.0.1:9527`, with HTTP/2 without TLS (h2c).
 
 ## Try it
 
-With [grpcurl](https://github.com/fullstorydev/grpcurl), from this folder:
+With [grpcurl](https://github.com/fullstorydev/grpcurl). The server has the reflection service, so
+grpcurl learns the services and messages from it and needs no `.proto` files:
 
 ```sh
+# the services, and the methods and messages of one
+grpcurl -plaintext 127.0.0.1:9527 list
+grpcurl -plaintext 127.0.0.1:9527 describe greeter.Greeter
+
 # one reply
-grpcurl -plaintext -proto proto/greeter.proto -d '{"name": "Ada"}' \
-  127.0.0.1:9527 greeter.Greeter/SayHello
+grpcurl -plaintext -d '{"name": "Ada"}' 127.0.0.1:9527 greeter.Greeter/SayHello
 
 # an error status: INVALID_ARGUMENT
-grpcurl -plaintext -proto proto/greeter.proto -d '{}' 127.0.0.1:9527 greeter.Greeter/SayHello
+grpcurl -plaintext -d '{}' 127.0.0.1:9527 greeter.Greeter/SayHello
 
 # three replies, one every half second
-grpcurl -plaintext -proto proto/greeter.proto -d '{"name": "Ada"}' \
-  127.0.0.1:9527 greeter.Greeter/Countdown
+grpcurl -plaintext -d '{"name": "Ada"}' 127.0.0.1:9527 greeter.Greeter/Countdown
 
 # a deadline: only the first reply arrives within 1 s, then DEADLINE_EXCEEDED
-grpcurl -plaintext -max-time 1 -proto proto/greeter.proto -d '{"name": "Ada"}' \
-  127.0.0.1:9527 greeter.Greeter/Countdown
+grpcurl -plaintext -max-time 1 -d '{"name": "Ada"}' 127.0.0.1:9527 greeter.Greeter/Countdown
 
 # a reply to each message
-grpcurl -plaintext -proto proto/greeter.proto -d '{"name": "Ada"} {"name": "Bob"}' \
-  127.0.0.1:9527 greeter.Greeter/Chat
+grpcurl -plaintext -d '{"name": "Ada"} {"name": "Bob"}' 127.0.0.1:9527 greeter.Greeter/Chat
 ```
 
 A method that the service doesn't have gets `UNIMPLEMENTED`.
-
-The health service is built into monet; `proto/health.proto` only tells grpcurl its messages:
-
-```sh
-# the whole server: SERVING
-grpcurl -plaintext -proto proto/health.proto 127.0.0.1:9527 grpc.health.v1.Health/Check
-
-# one service; an unknown one gets NOT_FOUND
-grpcurl -plaintext -proto proto/health.proto -d '{"service": "greeter.Greeter"}' \
-  127.0.0.1:9527 grpc.health.v1.Health/Check
-
-# the status now, then each change, until Ctrl-C
-grpcurl -plaintext -proto proto/health.proto -d '{"service": "greeter.Greeter"}' \
-  127.0.0.1:9527 grpc.health.v1.Health/Watch
-```
 
 `-max-time` sends the deadline in the `grpc-timeout` header. The server ends the call at that
 deadline too, so `Countdown` stops its stream and doesn't keep working for a client that left. The
@@ -63,6 +49,21 @@ handler needs no code for it.
 Each call also ends with trailers, which `grpcurl -v` shows under "Response trailers received":
 `x-worker-greetings` on `SayHello`, `x-invalid-field` on its error, and `x-answered` on `Chat`,
 which is counted while the stream runs.
+
+### Health checks
+
+The standard health service, which load balancers and Kubernetes probes call, is built into monet:
+
+```sh
+# the whole server: SERVING
+grpcurl -plaintext 127.0.0.1:9527 grpc.health.v1.Health/Check
+
+# one service; an unknown one gets NOT_FOUND
+grpcurl -plaintext -d '{"service": "greeter.Greeter"}' 127.0.0.1:9527 grpc.health.v1.Health/Check
+
+# the status now, then each change, until Ctrl-C
+grpcurl -plaintext -d '{"service": "greeter.Greeter"}' 127.0.0.1:9527 grpc.health.v1.Health/Watch
+```
 
 ## Re-generate the message
 
@@ -79,3 +80,13 @@ protoc --proto_path=proto --prost_out=src --prost_opt=flat_output_dir greeter.pr
 ```
 
 * `flat_output_dir` writes `src/greeter.rs` directly, instead of into a `greeter/` folder.
+
+The reflection service reads `src/descriptors.bin`, the descriptions of both `.proto` files.
+`proto/health.proto` has the messages of the health service that monet has built in, so it is only
+in the descriptions, not in the generated code. After a change to a `.proto` file, write the
+descriptions again:
+
+```sh
+protoc --proto_path=proto --include_imports --descriptor_set_out=src/descriptors.bin \
+  greeter.proto health.proto
+```

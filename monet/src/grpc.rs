@@ -28,8 +28,10 @@ use crate::{
 };
 
 mod health;
+mod reflection;
 
 pub use health::{Health, ServingStatus};
+pub use reflection::Reflection;
 
 const CONTENT_TYPE: &str = "application/grpc";
 

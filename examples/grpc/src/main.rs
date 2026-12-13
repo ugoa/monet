@@ -2,7 +2,7 @@ use std::{cell::Cell, time::Duration};
 
 use monet::{
     Request, Router, State,
-    grpc::{Code, Health, Reply, ReplyStream, ServingStatus, Status, Trailers},
+    grpc::{Code, Health, Reflection, Reply, ReplyStream, ServingStatus, Status, Trailers},
     router::post,
     rt::time::sleep,
     stream::{self, Stream, StreamExt},
@@ -79,6 +79,9 @@ fn main() {
     // check.
     let health = Health::new();
     health.set("greeter.Greeter", ServingStatus::Serving);
+    // The descriptions of `proto/*.proto`, for tools such as grpcurl. See the README to write
+    // them again.
+    let reflection = Reflection::new(include_bytes!("descriptors.bin")).expect("a descriptor set");
 
     monet::Server::new(move || {
         let greeter = Router::new()
@@ -87,7 +90,8 @@ fn main() {
             .at("/Chat", post(chat));
         let router = Router::new()
             .nest("/greeter.Greeter", greeter)
-            .merge(health.router());
+            .merge(health.router())
+            .merge(reflection.router());
         (router, State::new().add(Greeted(Cell::new(0))))
     })
     .bind(("127.0.0.1", 9527))

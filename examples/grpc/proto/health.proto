@@ -1,5 +1,5 @@
-// The Check and Watch methods of gRPC's grpc/health/v1/health.proto, for grpcurl. monet has the
-// health service built in, so no code is generated from this file.
+// The Check and Watch methods of gRPC's grpc/health/v1/health.proto, for the reflection service.
+// monet has the health service built in, so no code is generated from this file.
 syntax = "proto3";
 
 package grpc.health.v1;

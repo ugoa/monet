@@ -122,6 +122,28 @@ status.set("", ServingStatus::NotServing);
 `Check` answers with the status, or `NOT_FOUND` for a service without one. `Watch` sends the status
 at once, then each change, and `SERVICE_UNKNOWN` until the service has a status.
 
+# Reflection
+
+[`Reflection`] is the standard reflection service of gRPC. Tools such as grpcurl, grpcui and
+Postman call it to learn the services and messages of a server, so their users need no `.proto`
+files. prost doesn't keep the descriptions of messages in the code it generates, so they come from
+a descriptor set that protoc writes beside the code:
+
+```sh
+protoc --proto_path=proto --include_imports --descriptor_set_out=src/descriptors.bin greeter.proto
+```
+
+```rust
+use monet::{Router, Server, grpc::Reflection};
+# macro_rules! include_bytes { ($path:literal) => { &[] as &[u8] } }
+
+let reflection = Reflection::new(include_bytes!("descriptors.bin")).expect("a descriptor set");
+let server = Server::new(move || Router::new().merge(reflection.router()));
+```
+
+The service lists every service in the set. Reflection shows the whole API, so public servers often
+leave it out.
+
 Limits:
 
 - The body limit applies to each message, and is 4 MiB without a

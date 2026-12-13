@@ -5,7 +5,7 @@ use http::{HeaderMap, StatusCode};
 use http_body_util::BodyExt;
 use monet::{
     Body, IntoResponse, Request, Response, Router,
-    grpc::{Code, Health, Reply, ReplyStream, ServingStatus, Status, Trailers},
+    grpc::{Code, Health, Reflection, Reply, ReplyStream, ServingStatus, Status, Trailers},
     middleware::BodyLimit,
     router::post,
     stream::{self, StreamExt},
@@ -447,4 +447,250 @@ fn a_health_watch_sends_the_status_then_each_change() {
             .unwrap();
         assert_eq!(next_status(&mut body).await, 2);
     });
+}
+
+/// The parts of `descriptor.proto` and `reflection.proto` that the reflection test uses.
+mod reflect {
+    #[derive(Clone, PartialEq, prost::Message)]
+    pub struct FileSet {
+        #[prost(message, repeated, tag = "1")]
+        pub file: Vec<File>,
+    }
+
+    #[derive(Clone, PartialEq, prost::Message)]
+    pub struct File {
+        #[prost(string, tag = "1")]
+        pub name: String,
+        #[prost(string, tag = "2")]
+        pub package: String,
+        #[prost(string, repeated, tag = "3")]
+        pub dependency: Vec<String>,
+        #[prost(message, repeated, tag = "4")]
+        pub message_type: Vec<Msg>,
+        #[prost(message, repeated, tag = "6")]
+        pub service: Vec<Service>,
+        #[prost(message, repeated, tag = "7")]
+        pub extension: Vec<Field>,
+    }
+
+    #[derive(Clone, PartialEq, prost::Message)]
+    pub struct Msg {
+        #[prost(string, tag = "1")]
+        pub name: String,
+        #[prost(message, repeated, tag = "3")]
+        pub nested_type: Vec<Msg>,
+    }
+
+    #[derive(Clone, PartialEq, prost::Message)]
+    pub struct Service {
+        #[prost(string, tag = "1")]
+        pub name: String,
+        #[prost(message, repeated, tag = "2")]
+        pub method: Vec<Named>,
+    }
+
+    #[derive(Clone, PartialEq, prost::Message)]
+    pub struct Named {
+        #[prost(string, tag = "1")]
+        pub name: String,
+    }
+
+    #[derive(Clone, PartialEq, prost::Message)]
+    pub struct Field {
+        #[prost(string, tag = "2")]
+        pub extendee: String,
+        #[prost(int32, tag = "3")]
+        pub number: i32,
+    }
+
+    /// A question; each one sets one of the fields from 3 on.
+    #[derive(Clone, PartialEq, prost::Message)]
+    pub struct Question {
+        #[prost(string, optional, tag = "3")]
+        pub file_by_filename: Option<String>,
+        #[prost(string, optional, tag = "4")]
+        pub file_containing_symbol: Option<String>,
+        #[prost(message, optional, tag = "5")]
+        pub file_containing_extension: Option<Extension>,
+        #[prost(string, optional, tag = "6")]
+        pub all_extension_numbers_of_type: Option<String>,
+        #[prost(string, optional, tag = "7")]
+        pub list_services: Option<String>,
+    }
+
+    #[derive(Clone, PartialEq, prost::Message)]
+    pub struct Extension {
+        #[prost(string, tag = "1")]
+        pub containing_type: String,
+        #[prost(int32, tag = "2")]
+        pub extension_number: i32,
+    }
+
+    #[derive(Clone, PartialEq, prost::Message)]
+    pub struct Answer {
+        #[prost(message, optional, tag = "4")]
+        pub files: Option<Files>,
+        #[prost(message, optional, tag = "5")]
+        pub numbers: Option<Numbers>,
+        #[prost(message, optional, tag = "6")]
+        pub services: Option<Services>,
+        #[prost(message, optional, tag = "7")]
+        pub error: Option<Error>,
+    }
+
+    #[derive(Clone, PartialEq, prost::Message)]
+    pub struct Files {
+        #[prost(bytes = "vec", repeated, tag = "1")]
+        pub file: Vec<Vec<u8>>,
+    }
+
+    #[derive(Clone, PartialEq, prost::Message)]
+    pub struct Numbers {
+        #[prost(int32, repeated, tag = "2")]
+        pub number: Vec<i32>,
+    }
+
+    #[derive(Clone, PartialEq, prost::Message)]
+    pub struct Services {
+        #[prost(message, repeated, tag = "1")]
+        pub service: Vec<Named>,
+    }
+
+    #[derive(Clone, PartialEq, prost::Message)]
+    pub struct Error {
+        #[prost(int32, tag = "1")]
+        pub code: i32,
+    }
+}
+
+#[test]
+fn reflection_describes_the_services_and_their_files() {
+    use reflect::*;
+    let named = |name: &str| Named { name: name.into() };
+    let base = File {
+        name: "base.proto".into(),
+        package: "test.base".into(),
+        message_type: vec![Msg {
+            name: "Ping".into(),
+            nested_type: vec![Msg {
+                name: "Inner".into(),
+                nested_type: vec![],
+            }],
+        }],
+        ..File::default()
+    };
+    let svc = File {
+        name: "svc.proto".into(),
+        package: "test.svc".into(),
+        dependency: vec!["base.proto".into()],
+        service: vec![Service {
+            name: "Pinger".into(),
+            method: vec![named("Ping")],
+        }],
+        extension: vec![Field {
+            extendee: ".test.base.Ping".into(),
+            number: 100,
+        }],
+        ..File::default()
+    };
+    let set = FileSet {
+        file: vec![base.clone(), svc.clone()],
+    }
+    .encode_to_vec();
+    let client = TestClient::new(Reflection::new(&set).unwrap().router());
+    let names = |answer: &Answer| -> Vec<String> {
+        let files = &answer.files.as_ref().expect("files").file;
+        files
+            .iter()
+            .map(|file| File::decode(&file[..]).unwrap().name)
+            .collect()
+    };
+
+    monet::block_on(async {
+        let questions = [
+            Question {
+                list_services: Some(String::new()),
+                ..Question::default()
+            },
+            Question {
+                file_containing_symbol: Some("test.svc.Pinger.Ping".into()),
+                ..Question::default()
+            },
+            Question {
+                file_containing_symbol: Some("test.base.Ping.Inner".into()),
+                ..Question::default()
+            },
+            Question {
+                file_by_filename: Some("nope.proto".into()),
+                ..Question::default()
+            },
+            Question {
+                all_extension_numbers_of_type: Some("test.base.Ping".into()),
+                ..Question::default()
+            },
+            Question {
+                file_containing_extension: Some(Extension {
+                    containing_type: "test.base.Ping".into(),
+                    extension_number: 100,
+                }),
+                ..Question::default()
+            },
+        ];
+        let body: Vec<u8> = questions.into_iter().flat_map(frame_of).collect();
+        let path = "/grpc.reflection.v1.ServerReflection/ServerReflectionInfo";
+        let resp = client
+            .post(path)
+            .header("content-type", "application/grpc")
+            .body(body)
+            .await;
+        let body = resp.into_body().collect().await.unwrap();
+        assert_eq!(body.trailers().unwrap()["grpc-status"], "0");
+        let mut data = body.to_bytes();
+        let mut answers = Vec::new();
+        while !data.is_empty() {
+            let len = u32::from_be_bytes(data[1..5].try_into().unwrap()) as usize;
+            answers.push(Answer::decode(&data[5..5 + len]).unwrap());
+            data = data.slice(5 + len..);
+        }
+
+        assert_eq!(answers.len(), 6);
+        assert_eq!(
+            answers[0].services.as_ref().unwrap().service,
+            [named("test.svc.Pinger")]
+        );
+        assert_eq!(
+            names(&answers[1]),
+            ["svc.proto", "base.proto"],
+            "a file, then its imports"
+        );
+        let sent = &answers[1].files.as_ref().unwrap().file[0];
+        assert_eq!(
+            *sent,
+            svc.encode_to_vec(),
+            "a file is sent as it is in the set"
+        );
+        assert_eq!(names(&answers[2]), ["base.proto"]);
+        assert_eq!(answers[3].error.as_ref().unwrap().code, 5, "NOT_FOUND");
+        assert_eq!(answers[4].numbers.as_ref().unwrap().number, [100]);
+        assert_eq!(names(&answers[5]), ["svc.proto", "base.proto"]);
+
+        let path = "/grpc.reflection.v1alpha.ServerReflection/ServerReflectionInfo";
+        let question = Question {
+            list_services: Some(String::new()),
+            ..Question::default()
+        };
+        let resp = client
+            .post(path)
+            .header("content-type", "application/grpc")
+            .body(frame_of(question))
+            .await;
+        let data = resp.into_body().collect().await.unwrap().to_bytes();
+        let answer = Answer::decode(&data[5..]).unwrap();
+        assert_eq!(answer.services.unwrap().service, [named("test.svc.Pinger")]);
+    });
+}
+
+#[test]
+fn reflection_refuses_bytes_that_arent_a_descriptor_set() {
+    assert!(Reflection::new(b"not a descriptor set").is_err());
 }
