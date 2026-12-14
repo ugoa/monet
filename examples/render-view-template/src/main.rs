@@ -68,13 +68,13 @@ async fn index(_req: Request, view: &View) -> Page {
 }
 
 // A name alone passes the variable of that name: the template reads `recipe.title`.
-async fn recipe(req: Request, view: &View) -> Page {
+async fn recipe(req: Request, view: &View) -> Result<Rendered> {
     let recipe = find(&req)?;
     Ok(view.render("recipe.html", context! { recipe })?)
 }
 
 // `..recipe` passes each field as its own variable: the template reads `title`.
-async fn card(req: Request, view: &View) -> Page {
+async fn card(req: Request, view: &View) -> Result<Rendered> {
     let recipe = find(&req)?;
     Ok(view.render("recipe/card.html", context! { ..recipe })?)
 }

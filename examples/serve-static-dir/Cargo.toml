@@ -5,7 +5,7 @@ edition = { workspace = true }
 publish = false
 
 [features]
-compio = ["monet/compio-rt"]
+compio-rt = ["monet/compio-rt"]
 
 [dependencies]
 monet = { workspace = true, features = ["compression"] }

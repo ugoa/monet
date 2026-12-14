@@ -10,7 +10,7 @@ database and table.
 ```sh
 cd examples/sqlite-minijinja-htmx-template
 cargo run                                           # tokio and SeaORM
-cargo run --no-default-features --features compio   # compio and Diesel
+cargo run --no-default-features --features compio-rt   # compio and Diesel
 ```
 
 Then visit http://127.0.0.1:9527.

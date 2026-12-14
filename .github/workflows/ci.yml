@@ -65,9 +65,9 @@ jobs:
           cargo clippy -p monet --all-targets --no-default-features \
             --features compio-rt,$FEATURES -- -D warnings
           cargo clippy --workspace --exclude monet --exclude sqlite-minijinja-htmx-template \
-            --all-targets --features compio -- -D warnings
+            --all-targets --features compio-rt -- -D warnings
           cargo clippy -p sqlite-minijinja-htmx-template --all-targets \
-            --no-default-features --features compio -- -D warnings
+            --no-default-features --features compio-rt -- -D warnings
 
   test:
     name: Test (${{ matrix.runtime }})

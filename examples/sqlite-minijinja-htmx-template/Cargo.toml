@@ -6,9 +6,9 @@ publish = false
 description = "Sample application that can run with both tokio/SeaORM or compio/Diesel"
 
 [features]
-default = ["tokio"]
-tokio = ["monet/tokio-rt", "dep:sea-orm"]
-compio = ["monet/compio-rt", "dep:diesel", "dep:libsqlite3-sys"]
+default = ["tokio-rt"]
+tokio-rt = ["monet/tokio-rt", "dep:sea-orm"]
+compio-rt = ["monet/compio-rt", "dep:diesel", "dep:libsqlite3-sys"]
 
 [dependencies]
 monet = { path = "../../monet", default-features = false, features = ["view", "multipart"] }

@@ -1,10 +1,10 @@
 mod error;
 
-#[cfg(not(feature = "compio"))]
+#[cfg(not(feature = "compio-rt"))]
 #[path = "store_seaorm.rs"]
 mod store;
 
-#[cfg(feature = "compio")]
+#[cfg(feature = "compio-rt")]
 #[path = "store_diesel.rs"]
 mod store;
 

@@ -12,7 +12,7 @@ deletes them.
 ```sh
 cargo run -p cookies
 # or on compio
-cargo run -p cookies --features compio
+cargo run -p cookies --features compio-rt
 ```
 
 The server listens on `127.0.0.1:9527`.

@@ -7,7 +7,7 @@ Responses that stream: server-sent events with `Sse`, and a plain body with `Bod
 ```sh
 cargo run -p server-sent-events
 # or on compio
-cargo run -p server-sent-events --features compio
+cargo run -p server-sent-events --features compio-rt
 ```
 
 Then open http://localhost:9527 in a browser. The server listens on `127.0.0.1:9527`.

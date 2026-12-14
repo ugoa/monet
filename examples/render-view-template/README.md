@@ -8,7 +8,7 @@ passes its variables to the template in one of the three forms of `context!`.
 ```sh
 cargo run -p render-view-templates
 # or on compio
-cargo run -p render-view-templates --features compio
+cargo run -p render-view-template --features compio-rt
 ```
 
 Then open http://localhost:9527 in a browser. The server listens on `127.0.0.1:9527`.
