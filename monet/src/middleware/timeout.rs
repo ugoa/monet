@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use http::StatusCode;
 
-use crate::{Middleware, Next, Request, Response, error::reject, fc::future::Race, runtime};
+use crate::{Middleware, Next, Request, Response, State, error::reject, fc::future::Race, runtime};
 
 /// Answers requests that take too long. See [Timeout](crate::middleware#timeout) for more details.
 #[derive(Clone, Copy, Debug)]
@@ -27,7 +27,7 @@ impl Timeout {
 }
 
 impl Middleware for Timeout {
-    async fn transform(&self, req: Request, next: Next<'_>) -> Response {
+    async fn transform(&self, req: Request, next: Next<'_>, _state: &State) -> Response {
         let answer = async { Some(next.run(req).await) };
         let expire = async {
             runtime::sleep(self.limit).await;

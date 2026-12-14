@@ -10,7 +10,7 @@ use http::{HeaderMap, HeaderValue, StatusCode, header};
 use http_body::{Body as _, Frame};
 
 use crate::{
-    Middleware, Next, Request, Response,
+    Middleware, Next, Request, Response, State,
     body::Body,
     content_encoding::{Encoding, SupportedEncodings, encodings},
     error::BodyError,
@@ -61,7 +61,7 @@ impl Compression {
 }
 
 impl Middleware for Compression {
-    async fn transform(&self, req: Request, next: Next<'_>) -> Response {
+    async fn transform(&self, req: Request, next: Next<'_>, _state: &State) -> Response {
         // `identity` first means the client wants the body as it is.
         let encoding =
             Encoding::preferred_encoding(encodings(req.headers(), AllEncodings).into_iter())

@@ -49,12 +49,12 @@ the ones in this module, and middleware that a library ships for others to use:
 
 ```rust
 use http::HeaderValue;
-use monet::{Middleware, Next, Request, Response};
+use monet::{Middleware, Next, Request, Response, State};
 
 struct PoweredBy(&'static str);
 
 impl Middleware for PoweredBy {
-    async fn transform(&self, req: Request, next: Next<'_>) -> Response {
+    async fn transform(&self, req: Request, next: Next<'_>, _state: &State) -> Response {
         let mut response = next.run(req).await;
         response
             .headers_mut()
@@ -64,9 +64,10 @@ impl Middleware for PoweredBy {
 }
 ```
 
-A middleware reads the worker's states via [`Next::state`], and lists their types in
-[`Middleware::required_state`](crate::Middleware::required_state), so that a worker that lacks one
-doesn't start.
+A middleware reads the worker's states from its `state` parameter, with
+[`State::expect`](crate::State::expect) or [`State::get`](crate::State::get). It lists their types
+in [`Middleware::required_state`](crate::Middleware::required_state), so that a worker that lacks
+one doesn't start.
 
 # CORS
 

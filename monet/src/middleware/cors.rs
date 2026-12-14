@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 
-use crate::{Middleware, Next, Request, Response, error::reject, response::IntoResponse};
+use crate::{Middleware, Next, Request, Response, State, error::reject, response::IntoResponse};
 
 /// Lets pages from other origins call the routes it wraps. See [CORS](crate::middleware#cors) for
 /// more details.
@@ -180,7 +180,7 @@ fn join<'a>(values: impl Iterator<Item = &'a str>) -> HeaderValue {
 }
 
 impl Middleware for Cors {
-    async fn transform(&self, req: Request, next: Next<'_>) -> Response {
+    async fn transform(&self, req: Request, next: Next<'_>, _state: &State) -> Response {
         let Some(origin) = req.headers().get(header::ORIGIN).cloned() else {
             return next.run(req).await;
         };

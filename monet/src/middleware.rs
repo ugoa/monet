@@ -26,7 +26,7 @@ pub use self::{body_limit::BodyLimit, cors::Cors, timeout::Timeout};
 /// details.
 #[allow(async_fn_in_trait)]
 pub trait Middleware: Any {
-    async fn transform(&self, request: Request, next: Next<'_>) -> Response;
+    async fn transform(&self, request: Request, next: Next<'_>, state: &State) -> Response;
 
     /// Adds the states that this middleware takes, which a worker checks when it starts.
     fn required_state(&self) -> Vec<StateType> {
@@ -40,7 +40,12 @@ pub trait Middleware: Any {
 
 /// A Erased [`Middleware`] that router actual uses to hide the lifetime in Middleware public API
 pub(crate) trait ErasedMiddleware {
-    fn transform_boxed<'a>(&'a self, request: Request, next: Next<'a>) -> ResponseFut<'a>;
+    fn transform_boxed<'a>(
+        &'a self,
+        request: Request,
+        next: Next<'a>,
+        state: &'a State,
+    ) -> ResponseFut<'a>;
 
     fn required_state(&self) -> Vec<StateType>;
 
@@ -48,8 +53,13 @@ pub(crate) trait ErasedMiddleware {
 }
 
 impl<M: Middleware> ErasedMiddleware for M {
-    fn transform_boxed<'a>(&'a self, request: Request, next: Next<'a>) -> ResponseFut<'a> {
-        Box::pin(self.transform(request, next))
+    fn transform_boxed<'a>(
+        &'a self,
+        request: Request,
+        next: Next<'a>,
+        state: &'a State,
+    ) -> ResponseFut<'a> {
+        Box::pin(self.transform(request, next, state))
     }
 
     fn required_state(&self) -> Vec<StateType> {
@@ -92,15 +102,12 @@ impl<'a> Next<'a> {
         }
     }
 
-    pub fn state<T: 'static>(&self) -> &'a T {
-        self.state.expect::<T>()
-    }
-
     pub async fn run(mut self, req: Request) -> Response {
         if self.cursor > 0 {
             self.cursor -= 1;
             let mw = &self.chain.middlewares[self.cursor];
-            mw.transform_boxed(req, self).await
+            let state = self.state;
+            mw.transform_boxed(req, self, state).await
         } else {
             self.chain.handler.call_boxed(req, self.state).await
         }
@@ -144,7 +151,7 @@ where
     F: 'static + AsyncFn(Request, Next<'_>) -> Resp,
     Resp: IntoResponse,
 {
-    async fn transform(&self, req: Request, next: Next<'_>) -> Response {
+    async fn transform(&self, req: Request, next: Next<'_>, _state: &State) -> Response {
         (self.0)(req, next).await.into_response()
     }
 
@@ -176,8 +183,7 @@ macro_rules! impl_middleware {
             Resp: IntoResponse,
             $($s: 'static,)+
         {
-            async fn transform(&self, req: Request, next: Next<'_>) -> Response {
-                let state = next.state;
+            async fn transform(&self, req: Request, next: Next<'_>, state: &State) -> Response {
                 (self.0)(req, next, $(state.expect::<$s>()),+).await.into_response()
             }
 

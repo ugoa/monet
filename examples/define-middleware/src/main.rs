@@ -42,7 +42,7 @@ mod rate_limit {
     };
 
     use http::StatusCode;
-    use monet::{IntoResponse, Middleware, Next, Request, Response, StateType};
+    use monet::{IntoResponse, Middleware, Next, Request, Response, State, StateType};
 
     /// How many requests a client can send each minute.
     pub struct Limit(pub u32);
@@ -53,9 +53,9 @@ mod rate_limit {
     pub struct RateLimit;
 
     impl Middleware for RateLimit {
-        async fn transform(&self, req: Request, next: Next<'_>) -> Response {
-            let limit: &Limit = next.state();
-            let usage: &Usage = next.state();
+        async fn transform(&self, req: Request, next: Next<'_>, state: &State) -> Response {
+            let limit: &Limit = state.expect();
+            let usage: &Usage = state.expect();
             let allowed = {
                 let mut usage = usage.0.borrow_mut();
                 let client = req.peer_addr().map(|addr| addr.ip());
