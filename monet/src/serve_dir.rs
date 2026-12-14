@@ -23,9 +23,9 @@ use percent_encoding::percent_decode;
 
 pub use self::serve_file::ServeFile;
 use crate::{
-    Handler, IntoResponse, NEVER_FAIL, Request, Response, ResponseFut,
+    Handler, IntoResponse, NEVER_FAIL, Request, Response,
     body::Body,
-    handler::IntoHandler,
+    handler::{ErasedHandler, IntoHandler},
     router::{method_not_allowed, url::MatchedNestedPath},
     serve_dir::{
         backend::{File, FsBackend},
@@ -41,7 +41,7 @@ const DEFAULT_CAPACITY: NonZeroUsize = NonZeroUsize::new(256 * 1024).unwrap();
 pub struct ServeDir<B = FsBackend> {
     base: PathBuf,
     mounted: bool,
-    fallback: Option<Rc<dyn Handler>>,
+    fallback: Option<Rc<dyn ErasedHandler>>,
     buf_chunk_size: NonZeroUsize,
     ignore_multi_range_requests: bool,
     precompressed_variants: Option<PrecompressedVariants>,
@@ -267,122 +267,120 @@ impl Handler for ServeDir {
             .map_or_else(Vec::new, |fallback| fallback.required_state())
     }
 
-    fn call<'a>(&'a self, req: Request, state: &'a State) -> ResponseFut<'a> {
-        Box::pin(async move {
-            if ![Method::GET, Method::HEAD].contains(req.method()) {
-                return method_not_allowed("GET, HEAD".to_string());
-            }
+    async fn call(&self, req: Request, state: &State) -> Response {
+        if ![Method::GET, Method::HEAD].contains(req.method()) {
+            return method_not_allowed("GET, HEAD".to_string());
+        }
 
-            let requested_path = if self.mounted {
-                req.ext::<MatchedNestedPath>().map_or("", |tail| &tail.0)
-            } else {
-                req.uri().path()
-            };
+        let requested_path = if self.mounted {
+            req.ext::<MatchedNestedPath>().map_or("", |tail| &tail.0)
+        } else {
+            req.uri().path()
+        };
 
-            let Some(path_to_file) = self
-                .variant
-                .build_and_validate_path(&self.base, requested_path)
-            else {
-                return self.call_fallback(state, req).await;
-            };
+        let Some(path_to_file) = self
+            .variant
+            .build_and_validate_path(&self.base, requested_path)
+        else {
+            return self.call_fallback(state, req).await;
+        };
 
-            let buf_chunk_size = self.buf_chunk_size;
-            let ignore_multi_range_requests = self.ignore_multi_range_requests;
-            let range_header = req
-                .headers()
-                .get(header::RANGE)
-                .and_then(|value| value.to_str().ok())
-                .map(|s| s.to_owned());
+        let buf_chunk_size = self.buf_chunk_size;
+        let ignore_multi_range_requests = self.ignore_multi_range_requests;
+        let range_header = req
+            .headers()
+            .get(header::RANGE)
+            .and_then(|value| value.to_str().ok())
+            .map(|s| s.to_owned());
 
-            let precompression_configured = self.precompressed_variants.is_some();
-            let negotiated_encodings: Vec<_> = encodings(
-                req.headers(),
-                self.precompressed_variants.unwrap_or_default(),
-            )
-            .collect();
+        let precompression_configured = self.precompressed_variants.is_some();
+        let negotiated_encodings: Vec<_> = encodings(
+            req.headers(),
+            self.precompressed_variants.unwrap_or_default(),
+        )
+        .collect();
 
-            let open_file_output = open_file::open_file(open_file::OpenFileRequest {
-                variant: self.variant.clone(),
-                path_to_file,
-                req: &req,
-                negotiated_encodings,
-                range_header,
-                buf_chunk_size,
-                ignore_multi_range_requests,
-                precompression_configured,
-                backend: self.backend.clone(),
-            })
-            .await;
-
-            match open_file_output {
-                Ok(OpenFileOutput::FileOpened(file_output)) => build_response(*file_output),
-
-                Ok(OpenFileOutput::Redirect { location }) => (
-                    StatusCode::TEMPORARY_REDIRECT,
-                    [(header::LOCATION, location)],
-                )
-                    .into_response(),
-
-                Ok(OpenFileOutput::FileNotFound | OpenFileOutput::InvalidFilename) => {
-                    self.call_fallback(state, req).await
-                }
-
-                Ok(OpenFileOutput::PreconditionFailed) => {
-                    StatusCode::PRECONDITION_FAILED.into_response()
-                }
-
-                Ok(OpenFileOutput::NotModified {
-                    etag,
-                    last_modified,
-                }) => {
-                    let mut resp = StatusCode::NOT_MODIFIED.into_response();
-                    // A 304 must carry the same Vary as the 200 it stands for.
-                    if precompression_configured {
-                        resp.headers_mut()
-                            .insert(header::VARY, HeaderValue::from_static("accept-encoding"));
-                    }
-                    if let Some(etag) = etag {
-                        resp.headers_mut()
-                            .insert(header::ETAG, etag.into_header_value());
-                    }
-                    if let Some(last_modified) = last_modified {
-                        resp.headers_mut().insert(
-                            header::LAST_MODIFIED,
-                            HeaderValue::from_str(&last_modified.0.to_string()).expect(NEVER_FAIL),
-                        );
-                    }
-                    resp
-                }
-
-                Ok(OpenFileOutput::InvalidRedirectUri) => {
-                    StatusCode::INTERNAL_SERVER_ERROR.into_response()
-                }
-
-                Err(err)
-                    if matches!(
-                        err.kind(),
-                        ErrorKind::NotFound
-                            | ErrorKind::PermissionDenied
-                            | ErrorKind::NotADirectory
-                            | ErrorKind::InvalidFilename
-                    ) =>
-                {
-                    self.call_fallback(state, req).await
-                }
-
-                Err(err) => {
-                    tracing::error!(error = %err, "Failed to read file");
-                    StatusCode::INTERNAL_SERVER_ERROR.into_response()
-                }
-            }
+        let open_file_output = open_file::open_file(open_file::OpenFileRequest {
+            variant: self.variant.clone(),
+            path_to_file,
+            req: &req,
+            negotiated_encodings,
+            range_header,
+            buf_chunk_size,
+            ignore_multi_range_requests,
+            precompression_configured,
+            backend: self.backend.clone(),
         })
+        .await;
+
+        match open_file_output {
+            Ok(OpenFileOutput::FileOpened(file_output)) => build_response(*file_output),
+
+            Ok(OpenFileOutput::Redirect { location }) => (
+                StatusCode::TEMPORARY_REDIRECT,
+                [(header::LOCATION, location)],
+            )
+                .into_response(),
+
+            Ok(OpenFileOutput::FileNotFound | OpenFileOutput::InvalidFilename) => {
+                self.call_fallback(state, req).await
+            }
+
+            Ok(OpenFileOutput::PreconditionFailed) => {
+                StatusCode::PRECONDITION_FAILED.into_response()
+            }
+
+            Ok(OpenFileOutput::NotModified {
+                etag,
+                last_modified,
+            }) => {
+                let mut resp = StatusCode::NOT_MODIFIED.into_response();
+                // A 304 must carry the same Vary as the 200 it stands for.
+                if precompression_configured {
+                    resp.headers_mut()
+                        .insert(header::VARY, HeaderValue::from_static("accept-encoding"));
+                }
+                if let Some(etag) = etag {
+                    resp.headers_mut()
+                        .insert(header::ETAG, etag.into_header_value());
+                }
+                if let Some(last_modified) = last_modified {
+                    resp.headers_mut().insert(
+                        header::LAST_MODIFIED,
+                        HeaderValue::from_str(&last_modified.0.to_string()).expect(NEVER_FAIL),
+                    );
+                }
+                resp
+            }
+
+            Ok(OpenFileOutput::InvalidRedirectUri) => {
+                StatusCode::INTERNAL_SERVER_ERROR.into_response()
+            }
+
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    ErrorKind::NotFound
+                        | ErrorKind::PermissionDenied
+                        | ErrorKind::NotADirectory
+                        | ErrorKind::InvalidFilename
+                ) =>
+            {
+                self.call_fallback(state, req).await
+            }
+
+            Err(err) => {
+                tracing::error!(error = %err, "Failed to read file");
+                StatusCode::INTERNAL_SERVER_ERROR.into_response()
+            }
+        }
     }
 }
 
 impl ServeDir {
     async fn call_fallback(&self, state: &State, req: Request) -> Response {
         match &self.fallback {
-            Some(fallback) => fallback.call(req, state).await,
+            Some(fallback) => fallback.call_boxed(req, state).await,
             None => StatusCode::NOT_FOUND.into_response(),
         }
     }

@@ -24,8 +24,10 @@ pub use self::{body_limit::BodyLimit, cors::Cors, timeout::Timeout};
 
 /// Runs around requests. See [Writing middleware](crate::middleware#writing-middleware) for more
 /// details.
+// monet runs each request on one thread, so the futures of middleware never need to be `Send`.
+#[allow(async_fn_in_trait)]
 pub trait Middleware: Any {
-    fn transform<'a>(&'a self, request: Request, next: Next<'a>) -> ResponseFut<'a>;
+    async fn transform(&self, request: Request, next: Next<'_>) -> Response;
 
     /// Adds the states that this middleware takes, which a worker checks when it starts.
     fn required_state(&self) -> Vec<StateType> {
@@ -37,7 +39,30 @@ pub trait Middleware: Any {
     }
 }
 
-impl std::fmt::Debug for dyn Middleware {
+/// A [`Middleware`] as the router keeps it: a trait object, which needs a boxed future.
+pub(crate) trait ErasedMiddleware {
+    fn transform_boxed<'a>(&'a self, request: Request, next: Next<'a>) -> ResponseFut<'a>;
+
+    fn required_state(&self) -> Vec<StateType>;
+
+    fn name(&self) -> &str;
+}
+
+impl<M: Middleware> ErasedMiddleware for M {
+    fn transform_boxed<'a>(&'a self, request: Request, next: Next<'a>) -> ResponseFut<'a> {
+        Box::pin(self.transform(request, next))
+    }
+
+    fn required_state(&self) -> Vec<StateType> {
+        Middleware::required_state(self)
+    }
+
+    fn name(&self) -> &str {
+        Middleware::name(self)
+    }
+}
+
+impl std::fmt::Debug for dyn ErasedMiddleware {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(f, "Middleware: {{{}}}", self.name())
     }
@@ -72,9 +97,9 @@ impl<'a> Next<'a> {
         if self.cursor > 0 {
             self.cursor -= 1;
             let mw = &self.chain.middlewares[self.cursor];
-            mw.transform(req, self).await
+            mw.transform_boxed(req, self).await
         } else {
-            self.chain.handler.call(req, self.state).await
+            self.chain.handler.call_boxed(req, self.state).await
         }
     }
 }
@@ -116,8 +141,8 @@ where
     F: 'static + AsyncFn(Request, Next<'_>) -> Resp,
     Resp: IntoResponse,
 {
-    fn transform<'a>(&'a self, req: Request, next: Next<'a>) -> ResponseFut<'a> {
-        Box::pin(async move { (self.0)(req, next).await.into_response() })
+    async fn transform(&self, req: Request, next: Next<'_>) -> Response {
+        (self.0)(req, next).await.into_response()
     }
 
     fn name(&self) -> &str {
@@ -148,11 +173,9 @@ macro_rules! impl_middleware {
             Resp: IntoResponse,
             $($s: 'static,)+
         {
-            fn transform<'a>(&'a self, req: Request, next: Next<'a>) -> ResponseFut<'a> {
-                Box::pin(async move {
-                    let state = next.state;
-                    (self.0)(req, next, $(state.expect::<$s>()),+).await.into_response()
-                })
+            async fn transform(&self, req: Request, next: Next<'_>) -> Response {
+                let state = next.state;
+                (self.0)(req, next, $(state.expect::<$s>()),+).await.into_response()
             }
 
             fn required_state(&self) -> Vec<StateType> {

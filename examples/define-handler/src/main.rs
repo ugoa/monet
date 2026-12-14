@@ -1,4 +1,4 @@
-use monet::{Handler, IntoResponse, Request, ResponseFut, Router, State, router::get};
+use monet::{Handler, IntoResponse, Request, Response, Router, State, router::get};
 
 struct Config {
     name: &'static str,
@@ -25,8 +25,8 @@ async fn with_states(_req: Request, greeting: &Greeting, config: &Config) -> Str
 struct Version(&'static str);
 
 impl Handler for Version {
-    fn call<'a>(&'a self, _req: Request, _state: &'a State) -> ResponseFut<'a> {
-        Box::pin(async move { format!("version {}", self.0).into_response() })
+    async fn call(&self, _req: Request, _state: &State) -> Response {
+        format!("version {}", self.0).into_response()
     }
 }
 

@@ -49,19 +49,17 @@ the ones in this module, and middleware that a library ships for others to use:
 
 ```rust
 use http::HeaderValue;
-use monet::{Middleware, Next, Request, ResponseFut};
+use monet::{Middleware, Next, Request, Response};
 
 struct PoweredBy(&'static str);
 
 impl Middleware for PoweredBy {
-    fn transform<'a>(&'a self, req: Request, next: Next<'a>) -> ResponseFut<'a> {
-        Box::pin(async move {
-            let mut response = next.run(req).await;
-            response
-                .headers_mut()
-                .insert("x-powered-by", HeaderValue::from_static(self.0));
-            response
-        })
+    async fn transform(&self, req: Request, next: Next<'_>) -> Response {
+        let mut response = next.run(req).await;
+        response
+            .headers_mut()
+            .insert("x-powered-by", HeaderValue::from_static(self.0));
+        response
     }
 }
 ```

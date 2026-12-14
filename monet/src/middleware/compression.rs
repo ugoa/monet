@@ -9,7 +9,7 @@ use flate2::write::{GzEncoder, ZlibEncoder};
 use http::{HeaderMap, HeaderValue, StatusCode, header};
 use http_body::{Body as _, Frame};
 
-use crate::{Middleware, Next, Request, Response, ResponseFut, body::Body, error::BodyError};
+use crate::{Middleware, Next, Request, Response, body::Body, error::BodyError};
 
 /// Compresses the responses of the routes it wraps. See
 /// [Compression](crate::middleware#compression) for more details.
@@ -56,50 +56,48 @@ impl Compression {
 }
 
 impl Middleware for Compression {
-    fn transform<'a>(&'a self, req: Request, next: Next<'a>) -> ResponseFut<'a> {
-        Box::pin(async move {
-            let encoding = Encoding::negotiate(req.headers());
-            let if_none_match = req.headers().get(header::IF_NONE_MATCH).cloned();
-            let mut resp = next.run(req).await;
-            if resp.status() == StatusCode::NOT_MODIFIED
-                && let Some(if_none_match) = if_none_match
-            {
-                weaken_etag_of_304(resp.headers_mut(), &if_none_match);
-            }
-            if !self.applies_to(&resp) {
-                return resp;
-            }
-            // The response depends on `Accept-Encoding`, even when it goes out uncompressed.
-            if !varies_on_accept_encoding(resp.headers()) {
-                resp.headers_mut()
-                    .append(header::VARY, HeaderValue::from_static("accept-encoding"));
-            }
-            let Some(encoding) = encoding else {
-                return resp;
-            };
-            let encoder = match Encoder::new(encoding) {
-                Ok(encoder) => encoder,
-                Err(_) => return resp,
-            };
+    async fn transform(&self, req: Request, next: Next<'_>) -> Response {
+        let encoding = Encoding::negotiate(req.headers());
+        let if_none_match = req.headers().get(header::IF_NONE_MATCH).cloned();
+        let mut resp = next.run(req).await;
+        if resp.status() == StatusCode::NOT_MODIFIED
+            && let Some(if_none_match) = if_none_match
+        {
+            weaken_etag_of_304(resp.headers_mut(), &if_none_match);
+        }
+        if !self.applies_to(&resp) {
+            return resp;
+        }
+        // The response depends on `Accept-Encoding`, even when it goes out uncompressed.
+        if !varies_on_accept_encoding(resp.headers()) {
+            resp.headers_mut()
+                .append(header::VARY, HeaderValue::from_static("accept-encoding"));
+        }
+        let Some(encoding) = encoding else {
+            return resp;
+        };
+        let encoder = match Encoder::new(encoding) {
+            Ok(encoder) => encoder,
+            Err(_) => return resp,
+        };
 
-            let (mut parts, body) = resp.into_parts();
-            let headers = &mut parts.headers;
-            headers.insert(
-                header::CONTENT_ENCODING,
-                HeaderValue::from_static(encoding.name()),
-            );
-            headers.remove(header::CONTENT_LENGTH);
-            // A range of the compressed body isn't a range of the file, so stop offering ranges.
-            headers.remove(header::ACCEPT_RANGES);
-            weaken_etag(headers);
+        let (mut parts, body) = resp.into_parts();
+        let headers = &mut parts.headers;
+        headers.insert(
+            header::CONTENT_ENCODING,
+            HeaderValue::from_static(encoding.name()),
+        );
+        headers.remove(header::CONTENT_LENGTH);
+        // A range of the compressed body isn't a range of the file, so stop offering ranges.
+        headers.remove(header::ACCEPT_RANGES);
+        weaken_etag(headers);
 
-            let body = CompressBody {
-                inner: body,
-                encoder: Some(encoder),
-                trailers: None,
-            };
-            Response::from_parts(parts, Body::new(body))
-        })
+        let body = CompressBody {
+            inner: body,
+            encoder: Some(encoder),
+            trailers: None,
+        };
+        Response::from_parts(parts, Body::new(body))
     }
 }
 

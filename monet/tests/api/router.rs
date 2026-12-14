@@ -94,7 +94,6 @@ mod state {
     use http::HeaderValue;
     use monet::{
         Middleware, Next, Request, Response, Router, ServeDir, State, StateType,
-        response::ResponseFut,
         router::{any, get},
         test_util::{TestClient, text},
     };
@@ -159,12 +158,10 @@ mod state {
 
     struct AuditMw;
     impl Middleware for AuditMw {
-        fn transform<'a>(&'a self, req: Request, next: Next<'a>) -> ResponseFut<'a> {
-            Box::pin(async move {
-                let audit = next.state.expect::<Audit>();
-                audit.0.set(audit.0.get() + 10);
-                next.run(req).await
-            })
+        async fn transform(&self, req: Request, next: Next<'_>) -> Response {
+            let audit = next.state.expect::<Audit>();
+            audit.0.set(audit.0.get() + 10);
+            next.run(req).await
         }
 
         fn required_state(&self) -> Vec<StateType> {

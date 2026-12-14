@@ -1,4 +1,4 @@
-use crate::{Middleware, Next, Request, ResponseFut};
+use crate::{Middleware, Next, Request, Response};
 
 pub const DEFAULT_BODY_LIMIT: usize = 2 * 1024 * 1024;
 
@@ -8,8 +8,8 @@ pub const DEFAULT_BODY_LIMIT: usize = 2 * 1024 * 1024;
 pub struct BodyLimit(pub usize);
 
 impl Middleware for BodyLimit {
-    fn transform<'a>(&'a self, mut req: Request, next: Next<'a>) -> ResponseFut<'a> {
+    async fn transform(&self, mut req: Request, next: Next<'_>) -> Response {
         req.insert_ext(*self);
-        Box::pin(next.run(req))
+        next.run(req).await
     }
 }
