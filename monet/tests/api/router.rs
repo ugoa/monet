@@ -95,7 +95,7 @@ mod state {
     use monet::{
         Middleware, Next, Request, Response, Router, ServeDir, State, StateType,
         router::{any, get},
-        test_util::{TestClient, text},
+        test_util::{TestClient, text, validate},
     };
 
     #[test]
@@ -159,9 +159,11 @@ mod state {
     struct AuditMw;
     impl Middleware for AuditMw {
         async fn transform(&self, req: Request, next: Next<'_>) -> Response {
-            let audit = next.state.expect::<Audit>();
+            assert!(next.state::<State>().contains::<Audit>(), "the whole state");
+            let audit: &Audit = next.state();
+            let resp = next.run(req).await;
             audit.0.set(audit.0.get() + 10);
-            next.run(req).await
+            resp
         }
 
         fn required_state(&self) -> Vec<StateType> {
@@ -265,7 +267,7 @@ mod state {
             .merge(Router::new().at("/banner", get(banner)))
             .nest("/a", auth_router())
             .nest("/b", auth_router());
-        router.validate(&all_states()).unwrap();
+        validate(&router, &all_states()).unwrap();
     }
 
     #[test]
@@ -275,7 +277,7 @@ mod state {
         }
 
         let router = Router::new().at("/any", any(any_method)).wrap(count_visits);
-        let message = router.validate(&State::new()).unwrap_err();
+        let message = validate(&router, &State::new()).unwrap_err();
         assert!(message.contains("count_visits"), "{message}");
         assert!(message.contains("Visits"), "{message}");
     }
@@ -294,7 +296,7 @@ mod state {
             .wrap(count_visits);
 
         let state = State::new().add(Auth(Cell::new(0)));
-        let message = router.validate(&state).unwrap_err();
+        let message = validate(&router, &state).unwrap_err();
 
         for expected in [
             "handler `",
@@ -318,7 +320,7 @@ mod state {
         assert!(!message.contains("`login` needs"), "{message}");
         assert_eq!(message.matches("AuditMw").count(), 1, "{message}");
 
-        router.validate(&all_states()).unwrap();
+        validate(&router, &all_states()).unwrap();
     }
 
     #[test]
@@ -329,7 +331,7 @@ mod state {
 
         let router =
             Router::new().serve_dir("/static", ServeDir::new("static").fallback(not_found));
-        let message = router.validate(&State::new()).unwrap_err();
+        let message = validate(&router, &State::new()).unwrap_err();
         assert!(message.contains("Config"), "{message}");
     }
 
@@ -447,7 +449,7 @@ numbered_states!(P1, P2, P3, P4, P5, P6, P7, P8, P9, P10, P11, P12);
     #[test]
     fn all_12_missing_states_are_reported() {
         let router = Router::new().at("/sum", get(sum_of_all));
-        let message = router.validate(&State::new()).unwrap_err();
+        let message = monet::test_util::validate(&router, &State::new()).unwrap_err();
 
         for n in 1..=12 {
             assert!(
@@ -697,6 +699,28 @@ mod fallbacks {
     }
 
     #[test]
+    fn a_query_request_reaches_its_handler_with_the_body() {
+        async fn search(req: Request) -> String {
+            format!(
+                "search {}",
+                String::from_utf8_lossy(&req.into_bytes().await.unwrap())
+            )
+        }
+
+        let client = TestClient::new(Router::new().at("/search", get(page).query(search)));
+        let (status, body) = send(
+            client
+                .request(http::Method::QUERY, "/search")
+                .body("q=monet"),
+        );
+        assert_eq!((status, body.as_str()), (StatusCode::OK, "search q=monet"));
+        assert_eq!(
+            allow(client.post("/search")).as_deref(),
+            Some("GET, HEAD, QUERY")
+        );
+    }
+
+    #[test]
     fn a_405_lists_the_allowed_methods() {
         let client = TestClient::new(
             Router::new()
@@ -883,7 +907,7 @@ mod fallbacks {
             "never"
         }
         let router = Router::new().nest("/api", Router::new().fallback(needs_state));
-        let message = router.validate(&monet::State::new()).unwrap_err();
+        let message = monet::test_util::validate(&router, &monet::State::new()).unwrap_err();
         assert!(message.contains("Missing"), "{message}");
     }
 

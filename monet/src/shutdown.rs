@@ -27,7 +27,9 @@ pub struct ShutdownHandle(pub(crate) Arc<Control>);
 impl ShutdownHandle {
     pub fn start(&self) {
         self.0.draining.fire();
-        self.0.wake_acceptor();
+        if let Some(waker) = self.0.waker.get() {
+            let _ = waker.wake();
+        }
     }
 
     pub fn force(&self) {
@@ -75,12 +77,6 @@ impl Control {
             forced: Signal::new(),
             waker: OnceLock::new(),
         })
-    }
-
-    fn wake_acceptor(&self) {
-        if let Some(waker) = self.waker.get() {
-            let _ = waker.wake();
-        }
     }
 }
 

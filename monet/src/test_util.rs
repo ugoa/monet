@@ -43,18 +43,23 @@ use std::{
     task::Poll,
 };
 
+use futures::future::LocalBoxFuture;
 use futures_concurrency::future::FutureGroup;
-use futures_util::future::LocalBoxFuture;
 use http::{HeaderName, HeaderValue, Method};
 use http_body_util::BodyExt;
 
 use crate::{
-    Request, Response, ResponseFut, Router, ShutdownHandle, State, Worker, body::Body,
+    Request, Response, Router, ShutdownHandle, State, Worker, body::Body, response::ResponseFut,
     shutdown::Control, worker::Queue,
 };
 
 /// Server types that the tests in `monet/tests` name, which the crate root does not export.
 pub use crate::server::{AppFactory, Bound, IntoApp};
+
+/// Checks that `state` has every state that `router` needs, as a worker does when it starts.
+pub fn validate(router: &Router, state: &State) -> Result<(), String> {
+    router.validate(state)
+}
 
 /// Sends requests to an app's router, as a worker of a running server would.
 ///

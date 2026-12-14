@@ -12,8 +12,8 @@ use std::{
 };
 
 use bytes::{Buf, BufMut, Bytes, BytesMut};
+use futures::{Stream, StreamExt, future::LocalBoxFuture, stream::LocalBoxStream};
 use futures_concurrency::future::Race;
-use futures_util::{Stream, StreamExt, future::LocalBoxFuture, stream::LocalBoxStream};
 use http::{HeaderMap, HeaderName, HeaderValue, header};
 use http_body::{Body as _, Frame};
 use http_body_util::BodyExt;
@@ -95,7 +95,9 @@ impl Status {
         headers.insert("grpc-status", HeaderValue::from(self.code as i32));
         headers.remove("grpc-message");
         if !self.message.is_empty() {
-            headers.insert("grpc-message", percent_encode(&self.message));
+            let encoded = utf8_percent_encode(&self.message, GRPC_MESSAGE).to_string();
+            let encoded = HeaderValue::try_from(encoded).expect(crate::NEVER_FAIL);
+            headers.insert("grpc-message", encoded);
         }
         headers
     }
@@ -152,11 +154,6 @@ fn last_frame(pairs: Pairs, error: Option<Status>) -> HeaderMap {
 /// gRPC sends `grpc-message` with every byte outside printable ASCII, and `%`, as `%XX`.
 const GRPC_MESSAGE: &AsciiSet = &CONTROLS.add(b'%');
 
-fn percent_encode(message: &str) -> HeaderValue {
-    let encoded = utf8_percent_encode(message, GRPC_MESSAGE).to_string();
-    HeaderValue::try_from(encoded).expect(crate::NEVER_FAIL)
-}
-
 /// A reply of one message.
 #[must_use]
 pub struct Reply<T> {
@@ -182,7 +179,7 @@ impl<T> Reply<T> {
 
 impl<T: Message + 'static> IntoResponse for Reply<T> {
     fn into_response(self) -> Response {
-        let messages = futures_util::stream::iter([Ok(self.message)]);
+        let messages = futures::stream::iter([Ok(self.message)]);
         let trailers = Trailers(Rc::new(RefCell::new(self.trailers)));
         // One message that is ready at once, so it needs no end on shutdown.
         reply(messages, trailers, None)

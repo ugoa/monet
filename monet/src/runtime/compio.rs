@@ -9,7 +9,7 @@ use compio::{
     io::{compat::AsyncStream, util::Splittable},
     net::TcpStream,
 };
-use futures_util::{AsyncBufRead, future::LocalBoxFuture};
+use futures::{AsyncBufRead, future::LocalBoxFuture};
 use send_wrapper::SendWrapper;
 use tracing::debug;
 
@@ -366,7 +366,7 @@ where
         // 16 KiB, so we zero only that much, instead of hyper's whole spare buffer.
         let len = buf.remaining().min(16 * 1024);
         let spare = buf.initialize_unfilled_to(len);
-        let bytes_read = ready!(futures_util::AsyncRead::poll_read(
+        let bytes_read = ready!(futures::AsyncRead::poll_read(
             Pin::new(&mut *self.0),
             cx,
             spare
@@ -384,7 +384,7 @@ where
     }
 }
 
-impl<T: futures_util::AsyncWrite + Unpin> hyper::rt::Write for HyperStream<T> {
+impl<T: futures::AsyncWrite + Unpin> hyper::rt::Write for HyperStream<T> {
     fn poll_write(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,

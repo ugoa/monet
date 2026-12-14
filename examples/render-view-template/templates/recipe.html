@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}{{ recipe.title }}{% endblock %}
+{% block content %}
+<h1>{{ recipe.title }}</h1>
+<p class="meta">{{ recipe.minutes }} min · serves {{ recipe.serves }}</p>
+<h2>Ingredients</h2>
+<ul>
+  {% for item in recipe.ingredients %}<li>{{ item }}</li>{% endfor %}
+</ul>
+<h2>Steps</h2>
+<ol>
+  {% for step in recipe.steps %}<li>{{ step }}</li>{% endfor %}
+</ol>
+{% endblock %}

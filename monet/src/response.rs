@@ -17,7 +17,7 @@ use crate::{
 
 pub type Response<T = Body> = HttpResponse<T>;
 
-pub type ResponseFut<'a> = Pin<Box<dyn Future<Output = Response> + 'a>>;
+pub(crate) type ResponseFut<'a> = Pin<Box<dyn Future<Output = Response> + 'a>>;
 
 pub trait IntoResponse {
     #[must_use]

@@ -7,7 +7,7 @@ Cross-origin requests with `Cors`: a page on one origin calls an API on another.
 ```sh
 cargo run -p cors
 # or on compio
-cargo run -p cors --features compio
+cargo run -p cors --features compio-rt
 ```
 
 Then open http://localhost:9527 in a browser. The server listens on `127.0.0.1:9527`.

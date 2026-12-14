@@ -40,6 +40,10 @@ async fn streamed(_req: Request) -> Response {
         .into_response()
 }
 
+async fn events(_req: Request) -> Response {
+    ([(header::CONTENT_TYPE, "text/event-stream")], text()).into_response()
+}
+
 async fn varied(_req: Request) -> Response {
     ([(header::VARY, "Accept-Encoding")], text()).into_response()
 }
@@ -62,6 +66,7 @@ fn send_with(path: &str, request_headers: &[(&str, &str)]) -> Response {
             .at("/tagged", get(tagged))
             .at("/no-transform", get(no_transform))
             .at("/streamed", get(streamed))
+            .at("/events", get(events))
             .at("/varied", get(varied))
             .at("/not-modified", get(not_modified))
             .wrap(Compression::new()),
@@ -117,7 +122,15 @@ fn the_client_weights_pick_the_encoding() {
         let encoding = resp.headers().get(header::CONTENT_ENCODING);
         encoding.map(|encoding| encoding.to_str().unwrap().to_owned())
     };
-    assert_eq!(pick("gzip, deflate, br, zstd").as_deref(), Some("br"));
+    assert_eq!(pick("gzip, deflate, br, zstd").as_deref(), Some("zstd"));
+    assert_eq!(pick("gzip, deflate, br").as_deref(), Some("br"));
+    assert_eq!(pick("x-gzip").as_deref(), Some("gzip"));
+    assert_eq!(
+        pick("br;q=abc, gzip").as_deref(),
+        Some("gzip"),
+        "an invalid weight"
+    );
+    assert_eq!(pick("identity, gzip;q=0.5"), None);
     assert_eq!(pick("gzip;q=1.0, br;q=0.5").as_deref(), Some("gzip"));
     assert_eq!(pick("br;q=0, *").as_deref(), Some("zstd"));
     assert_eq!(pick("*;q=0, deflate").as_deref(), Some("deflate"));
@@ -134,8 +147,8 @@ fn a_response_that_isnt_compressed_still_varies_on_accept_encoding() {
 }
 
 #[test]
-fn small_bodies_binary_types_and_no_transform_are_left_alone() {
-    for path in ["/short", "/png", "/no-transform"] {
+fn small_bodies_binary_types_event_streams_and_no_transform_are_left_alone() {
+    for path in ["/short", "/png", "/events", "/no-transform"] {
         let resp = send(path, Some("gzip"));
         assert!(
             !resp.headers().contains_key(header::CONTENT_ENCODING),

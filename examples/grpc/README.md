@@ -9,7 +9,7 @@ call.
 ```sh
 cargo run -p grpc
 # or on compio
-cargo run -p grpc --features compio
+cargo run -p grpc --features compio-rt
 ```
 
 The server listens on `127.0.0.1:9527`, with HTTP/2 without TLS (h2c).

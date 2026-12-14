@@ -244,7 +244,7 @@ signal stops it right away. [`Server::shutdown_timeout`], [`Server::shutdown_sig
 # Examples
 
 The [examples] folder has a small, runnable app for each topic above. Run one with
-`cargo run -p <name>`, and add `--features compio` to run it on compio.
+`cargo run -p <name>`, and add `--features compio-rt` to run it on compio.
 
 [hyper]: https://docs.rs/hyper
 [tokio]: https://docs.rs/tokio

@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{# Variables: each field of the recipe, such as `title` and `steps`, from `context! { ..recipe }`. #}
+{% block title %}{{ title }} card{% endblock %}
+{% block content %}
+<div class="card">
+  <h2>{{ title }}</h2>
+  <p class="meta">{{ minutes }} min · serves {{ serves }}</p>
+  <p><strong>You need:</strong> {{ ingredients | join(", ") }}</p>
+  <p>{{ steps | length }} steps. <a href="/recipes/{{ slug }}">Full recipe</a></p>
+</div>
+{% endblock %}

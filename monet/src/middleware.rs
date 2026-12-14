@@ -24,7 +24,6 @@ pub use self::{body_limit::BodyLimit, cors::Cors, timeout::Timeout};
 
 /// Runs around requests. See [Writing middleware](crate::middleware#writing-middleware) for more
 /// details.
-// monet runs each request on one thread, so the futures of middleware never need to be `Send`.
 #[allow(async_fn_in_trait)]
 pub trait Middleware: Any {
     async fn transform(&self, request: Request, next: Next<'_>) -> Response;
@@ -39,7 +38,7 @@ pub trait Middleware: Any {
     }
 }
 
-/// A [`Middleware`] as the router keeps it: a trait object, which needs a boxed future.
+/// A Erased [`Middleware`] that router actual uses to hide the lifetime in Middleware public API
 pub(crate) trait ErasedMiddleware {
     fn transform_boxed<'a>(&'a self, request: Request, next: Next<'a>) -> ResponseFut<'a>;
 
@@ -73,7 +72,7 @@ impl std::fmt::Debug for dyn ErasedMiddleware {
 pub struct Next<'a> {
     chain: &'a Chain,
     cursor: usize,
-    pub state: &'a State,
+    state: &'a State,
 }
 
 impl std::fmt::Debug for Next<'_> {
@@ -91,6 +90,10 @@ impl<'a> Next<'a> {
             state,
             cursor: chain.middlewares.len(),
         }
+    }
+
+    pub fn state<T: 'static>(&self) -> &'a T {
+        self.state.expect::<T>()
     }
 
     pub async fn run(mut self, req: Request) -> Response {

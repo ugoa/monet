@@ -10,6 +10,7 @@ pub mod middleware;
 pub mod error;
 
 mod body;
+mod content_encoding;
 mod handler;
 mod request;
 mod serve_dir;
@@ -50,7 +51,7 @@ pub use crate::{
     handler::{Handler, IntoHandler},
     middleware::{Middleware, Next},
     request::{Extensions, Parts, Request},
-    response::{ErrorResponse, IntoResponse, Response, ResponseFut},
+    response::{ErrorResponse, IntoResponse, Response},
     router::Router,
     runtime::block_on,
     serve_dir::{ServeDir, ServeFile},
@@ -88,6 +89,6 @@ use tokio_rustls as _;
 
 pub use ::futures_concurrency as fc;
 
-pub use ::futures_util::stream;
+pub use ::futures::stream;
 
 pub(crate) const NEVER_FAIL: &str = "Shall never fail. File a bug if it does";

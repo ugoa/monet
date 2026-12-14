@@ -23,8 +23,8 @@ use std::{
 };
 
 use bytes::Bytes;
+use futures::future::LocalBoxFuture;
 use futures_concurrency::future::FutureGroup;
-use futures_util::future::LocalBoxFuture;
 
 use crate::{runtime::Protocol, stream::StreamExt};
 

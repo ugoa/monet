@@ -73,6 +73,12 @@ handle gets `405 Method Not Allowed`, with an `Allow` header that lists the meth
 handle. [`any`] builds a route that takes every method, and [`Route::register`] adds a handler for
 a method that has no function of its own.
 
+[`query`] handles `QUERY` (RFC 10008), a safe and repeatable request like `GET` that carries its
+query in the body, for searches too large or too structured for a URL. The handler reads the body
+as for `POST`, such as with [`Request::into_json`](crate::Request::into_json). Browsers send a
+CORS preflight before a `QUERY`, so a page from another origin needs
+[`Cors::allow_methods`](crate::middleware::Cors::allow_methods) with `Method::QUERY`.
+
 ## Panics
 
 `at` panics if a path is invalid, or conflicts with a path that is already there, such as

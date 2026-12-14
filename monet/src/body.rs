@@ -4,7 +4,7 @@ use std::{
 };
 
 use bytes::Bytes;
-use futures_util::{TryStream, TryStreamExt};
+use futures::{TryStream, TryStreamExt};
 use http_body::Frame;
 use http_body_util::{BodyExt, StreamBody};
 

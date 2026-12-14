@@ -1,8 +1,8 @@
-use http::StatusCode;
+use http::{StatusCode, header};
 use monet::{
-    Path, Request, Router,
+    Form, Json, Path, Request, Router,
     response::Result,
-    router::{any, get, patch},
+    router::{any, get, patch, query},
 };
 use serde::Deserialize;
 
@@ -13,6 +13,30 @@ async fn route(req: Request) -> String {
 async fn method_not_allowed(req: Request) -> (StatusCode, String) {
     let msg = format!("{} is not allowed here\n", req.method());
     (StatusCode::METHOD_NOT_ALLOWED, msg)
+}
+
+#[derive(Deserialize)]
+struct Search {
+    title: String,
+    year: Option<u32>,
+}
+
+// `QUERY` asks for data like `GET`, but its query is in the body: here JSON or a form. Any other
+// content type gets `415 Unsupported Media Type` from `into_form`.
+async fn search(req: Request) -> Result<String> {
+    let is_json = req
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .is_some_and(|value| value.as_bytes().starts_with(b"application/json"));
+    let Search { title, year } = if is_json {
+        let Json(search) = req.into_json().await?;
+        search
+    } else {
+        let Form(search) = req.into_form().await?;
+        search
+    };
+    let year = year.map_or("any year".to_owned(), |year| year.to_string());
+    Ok(format!("search for {title:?} in {year}\n"))
 }
 
 #[derive(Deserialize)]
@@ -71,6 +95,7 @@ fn main() {
             .at("/item", get(route).post(route).any(method_not_allowed))
             .at("/item", patch(route))
             .at("/anything", any(route))
+            .at("/search", query(search))
             .at("/files/{*path}", get(file))
             .nest(
                 "/users/{user_id}",

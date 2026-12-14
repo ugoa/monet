@@ -10,7 +10,7 @@ use bytes::Bytes;
 use http::{HeaderMap, HeaderValue, Method, Uri, Version, header};
 use http_body::Body as _;
 use http_body_util::BodyExt;
-use serde_core::de::DeserializeOwned;
+use serde::de::DeserializeOwned;
 
 use crate::{
     body::Body,
@@ -235,7 +235,7 @@ impl Request {
         T: prost::Message + Default,
     {
         use crate::grpc::{Code, Status};
-        use futures_util::StreamExt;
+        use futures::StreamExt;
 
         let mut messages = self.into_grpc_stream::<T>();
         let message = messages

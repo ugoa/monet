@@ -9,7 +9,6 @@ use crate::{
     state::{State, StateType},
 };
 
-// monet runs each request on one thread, so the futures of handlers never need to be `Send`.
 #[allow(async_fn_in_trait)]
 pub trait Handler: Any {
     async fn call(&self, req: Request, state: &State) -> Response;
@@ -24,7 +23,7 @@ pub trait Handler: Any {
     }
 }
 
-/// A [`Handler`] as the router keeps it: a trait object, which needs a boxed future.
+/// A Erased [`Handler`] that router actual uses to hide the lifetime in Handler public API
 pub(crate) trait ErasedHandler: Any {
     fn call_boxed<'a>(&'a self, req: Request, state: &'a State) -> ResponseFut<'a>;
 
