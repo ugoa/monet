@@ -9,6 +9,7 @@ use crate::{
     state::{State, StateType},
 };
 
+#[allow(async_fn_in_trait)]
 pub trait Handler: Any {
     async fn call(&self, req: Request, state: &State) -> Response;
 
