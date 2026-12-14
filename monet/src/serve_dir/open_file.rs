@@ -13,12 +13,15 @@ use http::{HeaderValue, Method, Uri, header};
 use super::{
     FileBody, ServeVariant,
     backend::{Backend, File as _, Metadata as _},
-    content_encoding::{Encoding, QValue},
     headers::{
         ETag, IfMatch, IfModifiedSince, IfNoneMatch, IfRange, IfUnmodifiedSince, LastModified,
     },
 };
-use crate::{Request, body::Body};
+use crate::{
+    Request,
+    body::Body,
+    content_encoding::{Encoding, QValue},
+};
 
 pub(super) enum OpenFileOutput {
     FileOpened(Box<FileOpened>),
@@ -139,8 +142,10 @@ pub(super) async fn open_file<B: Backend>(
 
     if req.method() == Method::HEAD {
         let path_str = path_to_file.display().to_string();
-        let (meta, maybe_encoding) =
-            file_metadata_with_fallback(&backend, path_to_file, negotiated_encodings).await?;
+        let (meta, maybe_encoding) = try_encodings(path_to_file, negotiated_encodings, |path| {
+            backend.metadata(path)
+        })
+        .await?;
 
         let last_modified = meta.modified().ok().map(LastModified::from);
         let etag = meta
@@ -171,7 +176,11 @@ pub(super) async fn open_file<B: Backend>(
     } else {
         let path_str = path_to_file.display().to_string();
         let (file, maybe_encoding) =
-            match open_file_with_fallback(&backend, path_to_file, negotiated_encodings).await {
+            match try_encodings(path_to_file, negotiated_encodings, |path| {
+                backend.open(path)
+            })
+            .await
+            {
                 Ok(result) => result,
 
                 Err(err)
@@ -302,6 +311,18 @@ impl Preconditions {
     }
 }
 
+impl Encoding {
+    pub(crate) fn to_file_extension(self) -> Option<&'static std::ffi::OsStr> {
+        match self {
+            Encoding::Gzip => Some(std::ffi::OsStr::new(".gz")),
+            Encoding::Deflate => Some(std::ffi::OsStr::new(".zz")),
+            Encoding::Brotli => Some(std::ffi::OsStr::new(".br")),
+            Encoding::Zstd => Some(std::ffi::OsStr::new(".zst")),
+            Encoding::Identity => None,
+        }
+    }
+}
+
 // Returns the preferred encoding, and adds its file extension (such as `.gz`) to the path.
 fn preferred_encoding(
     path: &mut PathBuf,
@@ -327,17 +348,18 @@ fn preferred_encoding(
     preferred_encoding
 }
 
-// Opens the precompressed file of the most preferred encoding that has one, or else the
-// uncompressed file.
-async fn open_file_with_fallback<B: Backend>(
-    backend: &B,
+// Tries the precompressed file of each accepted encoding, most preferred first, and then the
+// uncompressed file, until one exists. Returns what `file_or_metadata` got from it, and its
+// encoding.
+async fn try_encodings<T, Fut: Future<Output = io::Result<T>>>(
     mut path: PathBuf,
     mut negotiated_encoding: Vec<(Encoding, QValue)>,
-) -> io::Result<(B::File, Option<Encoding>)> {
-    let (file, encoding) = loop {
+    file_or_metadata: impl Fn(PathBuf) -> Fut,
+) -> io::Result<(T, Option<Encoding>)> {
+    loop {
         let encoding = preferred_encoding(&mut path, &negotiated_encoding);
-        match (backend.open(path.clone()).await, encoding) {
-            (Ok(file), maybe_encoding) => break (file, maybe_encoding),
+        match (file_or_metadata(path.clone()).await, encoding) {
+            (Ok(found), maybe_encoding) => return Ok((found, maybe_encoding)),
             (Err(err), Some(encoding))
                 if err.kind() == io::ErrorKind::NotFound && encoding != Encoding::Identity =>
             {
@@ -349,34 +371,7 @@ async fn open_file_with_fallback<B: Backend>(
             }
             (Err(err), _) => return Err(err),
         }
-    };
-    Ok((file, encoding))
-}
-
-// Reads the metadata of the precompressed file of the most preferred encoding that has one, or
-// else of the uncompressed file.
-async fn file_metadata_with_fallback<B: Backend>(
-    backend: &B,
-    mut path: PathBuf,
-    mut negotiated_encoding: Vec<(Encoding, QValue)>,
-) -> io::Result<(B::Metadata, Option<Encoding>)> {
-    let (meta, encoding) = loop {
-        let encoding = preferred_encoding(&mut path, &negotiated_encoding);
-        match (backend.metadata(path.clone()).await, encoding) {
-            (Ok(meta), maybe_encoding) => break (meta, maybe_encoding),
-            (Err(err), Some(encoding))
-                if err.kind() == io::ErrorKind::NotFound && encoding != Encoding::Identity =>
-            {
-                // That precompressed file doesn't exist. Remove its extension (such as `.gz` or
-                // `.br`) and its encoding, and try the next encoding.
-                path.set_extension(OsStr::new(""));
-                negotiated_encoding
-                    .retain(|(negotiated_encoding, _)| *negotiated_encoding != encoding);
-            }
-            (Err(err), _) => return Err(err),
-        }
-    };
-    Ok((meta, encoding))
+    }
 }
 
 async fn maybe_redirect_or_append_path<B: Backend>(

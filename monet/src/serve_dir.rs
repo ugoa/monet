@@ -1,5 +1,4 @@
 mod backend;
-pub(crate) mod content_encoding;
 pub(crate) mod headers;
 pub(crate) mod open_file;
 mod serve_file;
@@ -25,11 +24,11 @@ pub use self::serve_file::ServeFile;
 use crate::{
     Handler, IntoResponse, NEVER_FAIL, Request, Response,
     body::Body,
+    content_encoding::{Encoding, SupportedEncodings, encodings},
     handler::{ErasedHandler, IntoHandler},
     router::{method_not_allowed, url::MatchedNestedPath},
     serve_dir::{
         backend::{File, FsBackend},
-        content_encoding::{Encoding, PrecompressedVariants, encodings},
         open_file::{FileOpened, FileRequestExtent, OpenFileOutput, RangeError},
     },
     state::{State, StateType},
@@ -60,6 +59,33 @@ enum ServeVariant {
     SingleFile {
         mime: HeaderValue,
     },
+}
+
+/// The precompressed files that a [`ServeDir`] looks for, next to each file.
+#[derive(Clone, Copy, Debug, Default)]
+struct PrecompressedVariants {
+    gzip: bool,
+    deflate: bool,
+    br: bool,
+    zstd: bool,
+}
+
+impl SupportedEncodings for PrecompressedVariants {
+    fn gzip(&self) -> bool {
+        self.gzip
+    }
+
+    fn deflate(&self) -> bool {
+        self.deflate
+    }
+
+    fn br(&self) -> bool {
+        self.br
+    }
+
+    fn zstd(&self) -> bool {
+        self.zstd
+    }
 }
 
 impl ServeVariant {
@@ -294,11 +320,10 @@ impl Handler for ServeDir {
             .map(|s| s.to_owned());
 
         let precompression_configured = self.precompressed_variants.is_some();
-        let negotiated_encodings: Vec<_> = encodings(
+        let negotiated_encodings = encodings(
             req.headers(),
             self.precompressed_variants.unwrap_or_default(),
-        )
-        .collect();
+        );
 
         let open_file_output = open_file::open_file(open_file::OpenFileRequest {
             variant: self.variant.clone(),

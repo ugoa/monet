@@ -129,6 +129,21 @@ async fn precompressed_gzip() {
 }
 
 #[async_test]
+async fn a_wildcard_accept_encoding_picks_a_precompressed_variant() {
+    for (accept, expected) in [("*", Some("gzip")), ("gzip;q=0, *", None)] {
+        let svc = ServeDir::new(TEST_FILES_DIR).precompressed_gzip();
+        let req = Request::builder()
+            .uri("/precompressed.txt")
+            .header("Accept-Encoding", accept)
+            .body(Body::empty())
+            .unwrap();
+        let res = svc.oneshot(req).await.unwrap();
+        let encoding = res.headers().get("content-encoding");
+        assert_eq!(encoding.map(|e| e.to_str().unwrap()), expected, "{accept}");
+    }
+}
+
+#[async_test]
 async fn precompressed_br() {
     let svc = ServeDir::new(TEST_FILES_DIR).precompressed_br();
 

@@ -10,6 +10,7 @@ pub mod middleware;
 pub mod error;
 
 mod body;
+mod content_encoding;
 mod handler;
 mod request;
 mod serve_dir;

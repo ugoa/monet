@@ -1,29 +1,3 @@
-#[derive(Clone, Copy, Debug, Default)]
-pub(super) struct PrecompressedVariants {
-    pub(super) gzip: bool,
-    pub(super) deflate: bool,
-    pub(super) br: bool,
-    pub(super) zstd: bool,
-}
-
-impl SupportedEncodings for PrecompressedVariants {
-    fn gzip(&self) -> bool {
-        self.gzip
-    }
-
-    fn deflate(&self) -> bool {
-        self.deflate
-    }
-
-    fn br(&self) -> bool {
-        self.br
-    }
-
-    fn zstd(&self) -> bool {
-        self.zstd
-    }
-}
-
 pub(crate) trait SupportedEncodings: Copy {
     fn gzip(&self) -> bool;
     fn deflate(&self) -> bool;
@@ -35,7 +9,6 @@ pub(crate) trait SupportedEncodings: Copy {
 // preferred encoding.
 #[derive(Copy, Clone, Debug, Ord, PartialOrd, PartialEq, Eq)]
 pub(crate) enum Encoding {
-    #[allow(dead_code)]
     Identity,
     Deflate,
     Gzip,
@@ -44,8 +17,7 @@ pub(crate) enum Encoding {
 }
 
 impl Encoding {
-    #[allow(dead_code)]
-    fn to_str(self) -> &'static str {
+    pub(crate) fn to_str(self) -> &'static str {
         match self {
             Encoding::Gzip => "gzip",
             Encoding::Deflate => "deflate",
@@ -55,17 +27,6 @@ impl Encoding {
         }
     }
 
-    pub(crate) fn to_file_extension(self) -> Option<&'static std::ffi::OsStr> {
-        match self {
-            Encoding::Gzip => Some(std::ffi::OsStr::new(".gz")),
-            Encoding::Deflate => Some(std::ffi::OsStr::new(".zz")),
-            Encoding::Brotli => Some(std::ffi::OsStr::new(".br")),
-            Encoding::Zstd => Some(std::ffi::OsStr::new(".zst")),
-            Encoding::Identity => None,
-        }
-    }
-
-    #[allow(dead_code)]
     pub(crate) fn into_header_value(self) -> http::HeaderValue {
         http::HeaderValue::from_static(self.to_str())
     }
@@ -176,29 +137,44 @@ impl QValue {
 }
 
 // based on https://github.com/http-rs/accept-encoding
-pub(crate) fn encodings<'a>(
-    headers: &'a http::HeaderMap,
-    supported_encoding: impl SupportedEncodings + 'a,
-) -> impl Iterator<Item = (Encoding, QValue)> + 'a {
-    headers
+/// The encodings that `Accept-Encoding` lists, with their weights. `*` gives its weight to each
+/// supported encoding that isn't listed (RFC 9110, section 12.5.3). Unknown encodings, and entries
+/// with an invalid weight, are skipped.
+pub(crate) fn encodings(
+    headers: &http::HeaderMap,
+    supported_encoding: impl SupportedEncodings,
+) -> Vec<(Encoding, QValue)> {
+    let mut listed = Vec::new();
+    let mut any = None;
+    let entries = headers
         .get_all(http::header::ACCEPT_ENCODING)
         .iter()
         .filter_map(|hval| hval.to_str().ok())
-        .flat_map(|s| s.split(','))
-        .filter_map(move |v| {
-            let mut v = v.splitn(2, ';');
-
-            let encoding = match Encoding::parse(v.next().unwrap().trim(), supported_encoding) {
-                Some(encoding) => encoding,
-                None => return None, // ignore unknown encodings
-            };
-
-            let qval = if let Some(qval) = v.next() {
-                QValue::parse(qval.trim())?
-            } else {
-                QValue::one()
-            };
-
-            Some((encoding, qval))
-        })
+        .flat_map(|s| s.split(','));
+    for entry in entries {
+        let mut parts = entry.splitn(2, ';');
+        let name = parts.next().unwrap_or("").trim();
+        let qval = match parts.next() {
+            Some(qval) => match QValue::parse(qval.trim()) {
+                Some(qval) => qval,
+                None => continue,
+            },
+            None => QValue::one(),
+        };
+        if name == "*" {
+            any = Some(qval);
+        } else if let Some(encoding) = Encoding::parse(name, supported_encoding) {
+            listed.push((encoding, qval));
+        }
+    }
+    if let Some(qval) = any {
+        for name in ["zstd", "br", "gzip", "deflate"] {
+            if let Some(encoding) = Encoding::parse(name, supported_encoding)
+                && !listed.iter().any(|(listed, _)| *listed == encoding)
+            {
+                listed.push((encoding, qval));
+            }
+        }
+    }
+    listed
 }

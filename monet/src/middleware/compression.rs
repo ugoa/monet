@@ -9,7 +9,12 @@ use flate2::write::{GzEncoder, ZlibEncoder};
 use http::{HeaderMap, HeaderValue, StatusCode, header};
 use http_body::{Body as _, Frame};
 
-use crate::{Middleware, Next, Request, Response, body::Body, error::BodyError};
+use crate::{
+    Middleware, Next, Request, Response,
+    body::Body,
+    content_encoding::{Encoding, SupportedEncodings, encodings},
+    error::BodyError,
+};
 
 /// Compresses the responses of the routes it wraps. See
 /// [Compression](crate::middleware#compression) for more details.
@@ -57,7 +62,10 @@ impl Compression {
 
 impl Middleware for Compression {
     async fn transform(&self, req: Request, next: Next<'_>) -> Response {
-        let encoding = Encoding::negotiate(req.headers());
+        // `identity` first means the client wants the body as it is.
+        let encoding =
+            Encoding::preferred_encoding(encodings(req.headers(), AllEncodings).into_iter())
+                .filter(|encoding| *encoding != Encoding::Identity);
         let if_none_match = req.headers().get(header::IF_NONE_MATCH).cloned();
         let mut resp = next.run(req).await;
         if resp.status() == StatusCode::NOT_MODIFIED
@@ -83,10 +91,7 @@ impl Middleware for Compression {
 
         let (mut parts, body) = resp.into_parts();
         let headers = &mut parts.headers;
-        headers.insert(
-            header::CONTENT_ENCODING,
-            HeaderValue::from_static(encoding.name()),
-        );
+        headers.insert(header::CONTENT_ENCODING, encoding.into_header_value());
         headers.remove(header::CONTENT_LENGTH);
         // A range of the compressed body isn't a range of the file, so stop offering ranges.
         headers.remove(header::ACCEPT_RANGES);
@@ -117,7 +122,8 @@ fn compressible(content_type: &str) -> bool {
     };
     let (kind, subtype) = (kind.to_ascii_lowercase(), subtype.to_ascii_lowercase());
     match kind.as_str() {
-        "text" => true,
+        // An event stream stays open for hours, and would keep an encoder in memory all that time.
+        "text" => subtype != "event-stream",
         "application" => {
             matches!(subtype.as_str(), "json" | "javascript" | "xml" | "wasm")
                 || subtype.ends_with("+json")
@@ -171,63 +177,25 @@ fn varies_on_accept_encoding(headers: &HeaderMap) -> bool {
         .any(|name| name == "*" || name.eq_ignore_ascii_case("accept-encoding"))
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Encoding {
-    Brotli,
-    Zstd,
-    Gzip,
-    Deflate,
-}
+/// `Compression` can make each of the four encodings.
+#[derive(Clone, Copy)]
+struct AllEncodings;
 
-impl Encoding {
-    /// The server's order of preference, when the client likes several equally.
-    const ALL: [Encoding; 4] = [Self::Brotli, Self::Zstd, Self::Gzip, Self::Deflate];
-
-    fn name(self) -> &'static str {
-        match self {
-            Self::Brotli => "br",
-            Self::Zstd => "zstd",
-            Self::Gzip => "gzip",
-            Self::Deflate => "deflate",
-        }
+impl SupportedEncodings for AllEncodings {
+    fn gzip(&self) -> bool {
+        true
     }
 
-    /// The encoding with the highest weight in `Accept-Encoding`. An encoding that isn't listed
-    /// gets the weight of `*`, or none, and a weight of `0` refuses it.
-    fn negotiate(headers: &HeaderMap) -> Option<Encoding> {
-        let mut weights: Vec<(String, f32)> = Vec::new();
-        for value in headers.get_all(header::ACCEPT_ENCODING) {
-            let Ok(value) = value.to_str() else {
-                continue;
-            };
-            for item in value.split(',') {
-                let mut params = item.split(';');
-                let name = params.next().unwrap_or("").trim().to_ascii_lowercase();
-                let weight = params
-                    .filter_map(|param| param.trim().strip_prefix("q="))
-                    .find_map(|q| q.trim().parse::<f32>().ok())
-                    .unwrap_or(1.0);
-                if !name.is_empty() {
-                    weights.push((name, weight));
-                }
-            }
-        }
-        let weight_of = |name: &str| {
-            weights
-                .iter()
-                .find(|(listed, _)| listed == name)
-                .or_else(|| weights.iter().find(|(listed, _)| listed == "*"))
-                .map_or(0.0, |(_, weight)| *weight)
-        };
+    fn deflate(&self) -> bool {
+        true
+    }
 
-        let mut best: Option<(Encoding, f32)> = None;
-        for encoding in Self::ALL {
-            let weight = weight_of(encoding.name());
-            if weight > 0.0 && best.is_none_or(|(_, best)| weight > best) {
-                best = Some((encoding, weight));
-            }
-        }
-        best.map(|(encoding, _)| encoding)
+    fn br(&self) -> bool {
+        true
+    }
+
+    fn zstd(&self) -> bool {
+        true
     }
 }
 
@@ -253,6 +221,7 @@ impl Encoder {
             Encoding::Zstd => Self::Zstd(zstd::stream::write::Encoder::new(Vec::new(), 3)?),
             Encoding::Gzip => Self::Gzip(GzEncoder::new(Vec::new(), level)),
             Encoding::Deflate => Self::Deflate(ZlibEncoder::new(Vec::new(), level)),
+            Encoding::Identity => return Err(io::ErrorKind::InvalidInput.into()),
         })
     }
 

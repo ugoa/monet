@@ -5,7 +5,7 @@ use std::{
     fmt::Write,
     pin::Pin,
     task::{Context, Poll},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use bytes::{Bytes, BytesMut};
@@ -49,6 +49,7 @@ impl IntoResponse for Sse {
             keep_alive: self.keep_alive.map(|interval| KeepAlive {
                 interval,
                 next: Box::pin(runtime::sleep(interval)),
+                last_sent: Instant::now(),
             }),
             shutdown_started: shutdown::worker_shutdown_started()
                 .map(|shutdown_started| Box::pin(shutdown_started) as LocalBoxFuture<'static, ()>),
@@ -75,6 +76,10 @@ struct SseBody {
 struct KeepAlive {
     interval: Duration,
     next: LocalBoxFuture<'static, ()>,
+    /// When the last event or comment went out. An event only moves this: the timer, once it
+    /// fires, sets itself again for the rest of the interval, so there is one timer per interval
+    /// and not one per event.
+    last_sent: Instant,
 }
 
 impl http_body::Body for SseBody {
@@ -97,7 +102,7 @@ impl http_body::Body for SseBody {
         match self.events.poll_next_unpin(cx) {
             Poll::Ready(Some(event)) => {
                 if let Some(keep_alive) = &mut self.keep_alive {
-                    keep_alive.next = Box::pin(runtime::sleep(keep_alive.interval));
+                    keep_alive.last_sent = Instant::now();
                 }
                 Poll::Ready(Some(Ok(Frame::data(event.into_bytes()))))
             }
@@ -109,13 +114,21 @@ impl http_body::Body for SseBody {
                 let Some(keep_alive) = &mut self.keep_alive else {
                     return Poll::Pending;
                 };
-                if keep_alive.next.as_mut().poll(cx).is_pending() {
-                    return Poll::Pending;
+                loop {
+                    if keep_alive.next.as_mut().poll(cx).is_pending() {
+                        return Poll::Pending;
+                    }
+                    let silent = keep_alive.last_sent.elapsed();
+                    if silent >= keep_alive.interval {
+                        keep_alive.last_sent = Instant::now();
+                        keep_alive.next = Box::pin(runtime::sleep(keep_alive.interval));
+                        // Poll the new timer once, so that it wakes this body.
+                        let _ = keep_alive.next.as_mut().poll(cx);
+                        return Poll::Ready(Some(Ok(Frame::data(Bytes::from_static(b":\n\n")))));
+                    }
+                    // An event went out since the timer was set: wait for the rest of the interval.
+                    keep_alive.next = Box::pin(runtime::sleep(keep_alive.interval - silent));
                 }
-                keep_alive.next = Box::pin(runtime::sleep(keep_alive.interval));
-                // Poll the new timer once, so that it wakes this body.
-                let _ = keep_alive.next.as_mut().poll(cx);
-                Poll::Ready(Some(Ok(Frame::data(Bytes::from_static(b":\n\n")))))
             }
         }
     }

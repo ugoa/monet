@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use http_body_util::BodyExt;
-use monet::{IntoResponse, Sse, sse::Event, stream};
+use monet::{IntoResponse, Sse, sse::Event, stream, stream::StreamExt};
 use serde_json::json;
 
 fn text(event: Event) -> String {
@@ -53,5 +53,35 @@ fn a_silent_stream_sends_keep_alive_comments() {
             let frame = body.frame().await.unwrap().unwrap();
             assert_eq!(frame.into_data().unwrap(), ":\n\n");
         }
+    });
+}
+
+#[test]
+fn events_postpone_the_keep_alive_comment() {
+    let interval = Duration::from_millis(50);
+    // Ten events 10 ms apart, then silence.
+    let events = stream::unfold(0, |n| async move {
+        if n == 10 {
+            return None;
+        }
+        monet::rt::time::sleep(Duration::from_millis(10)).await;
+        Some((Event::new().data(n.to_string()), n + 1))
+    })
+    .chain(stream::pending());
+    let resp = Sse::new(events).keep_alive(interval).into_response();
+    let mut body = resp.into_body();
+    monet::block_on(async {
+        for n in 0..10 {
+            let frame = body.frame().await.unwrap().unwrap();
+            assert_eq!(
+                frame.into_data().unwrap(),
+                format!("data: {n}\n\n"),
+                "no comment yet"
+            );
+        }
+        let last_event = std::time::Instant::now();
+        let frame = body.frame().await.unwrap().unwrap();
+        assert_eq!(frame.into_data().unwrap(), ":\n\n");
+        assert!(last_event.elapsed() >= interval - Duration::from_millis(5));
     });
 }
