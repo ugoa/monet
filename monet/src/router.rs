@@ -390,6 +390,11 @@ pub fn options<M>(handler: impl IntoHandler<M>) -> Route {
     Route::default().options(handler)
 }
 
+/// A route for `QUERY` (RFC 10008): a safe request like `GET`, whose query is in the body.
+pub fn query<M>(handler: impl IntoHandler<M>) -> Route {
+    Route::default().query(handler)
+}
+
 pub fn any<M>(handler: impl IntoHandler<M>) -> Route {
     Route::default().any(handler)
 }
@@ -431,6 +436,12 @@ impl Route {
         self.register(handler, Method::TRACE)
     }
 
+    /// Adds a handler for `QUERY` (RFC 10008): a safe request like `GET`, whose query is in the
+    /// body.
+    pub fn query<M>(self, handler: impl IntoHandler<M>) -> Self {
+        self.register(handler, Method::QUERY)
+    }
+
     pub fn register<M>(mut self, handler: impl IntoHandler<M>, method: Method) -> Self {
         match self.methods.entry(method.clone()) {
             Entry::Vacant(e) => e.insert(Chain::new(Rc::new(handler.into_handler()))),
@@ -463,9 +474,10 @@ impl Route {
     }
 
     fn allow(&self) -> String {
-        const ORDER: [Method; 9] = [
+        const ORDER: [Method; 10] = [
             Method::GET,
             Method::HEAD,
+            Method::QUERY,
             Method::POST,
             Method::PUT,
             Method::PATCH,

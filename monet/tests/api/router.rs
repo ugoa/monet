@@ -699,6 +699,28 @@ mod fallbacks {
     }
 
     #[test]
+    fn a_query_request_reaches_its_handler_with_the_body() {
+        async fn search(req: Request) -> String {
+            format!(
+                "search {}",
+                String::from_utf8_lossy(&req.into_bytes().await.unwrap())
+            )
+        }
+
+        let client = TestClient::new(Router::new().at("/search", get(page).query(search)));
+        let (status, body) = send(
+            client
+                .request(http::Method::QUERY, "/search")
+                .body("q=monet"),
+        );
+        assert_eq!((status, body.as_str()), (StatusCode::OK, "search q=monet"));
+        assert_eq!(
+            allow(client.post("/search")).as_deref(),
+            Some("GET, HEAD, QUERY")
+        );
+    }
+
+    #[test]
     fn a_405_lists_the_allowed_methods() {
         let client = TestClient::new(
             Router::new()

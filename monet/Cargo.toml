@@ -33,7 +33,7 @@ __private = []
 [dependencies]
 # HTTP
 hyper = { version = "1.13.0", features = ["http1", "server"] }
-http = "1.5.0"
+http = "1.6.0"
 http-body = "1.1.0"
 http-body-util = { version = "0.1.5", features = ["full"] }
 bytes = "1.12.2"
