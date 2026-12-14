@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 
-use crate::{Middleware, Next, Request, ResponseFut, error::reject, response::IntoResponse};
+use crate::{Middleware, Next, Request, Response, error::reject, response::IntoResponse};
 
 /// Lets pages from other origins call the routes it wraps. See [CORS](crate::middleware#cors) for
 /// more details.
@@ -180,52 +180,50 @@ fn join<'a>(values: impl Iterator<Item = &'a str>) -> HeaderValue {
 }
 
 impl Middleware for Cors {
-    fn transform<'a>(&'a self, req: Request, next: Next<'a>) -> ResponseFut<'a> {
-        Box::pin(async move {
-            let Some(origin) = req.headers().get(header::ORIGIN).cloned() else {
-                return next.run(req).await;
-            };
-            let allowed = self.allows(&origin);
-            let is_preflight = req.method() == Method::OPTIONS
-                && req
-                    .headers()
-                    .contains_key(header::ACCESS_CONTROL_REQUEST_METHOD);
+    async fn transform(&self, req: Request, next: Next<'_>) -> Response {
+        let Some(origin) = req.headers().get(header::ORIGIN).cloned() else {
+            return next.run(req).await;
+        };
+        let allowed = self.allows(&origin);
+        let is_preflight = req.method() == Method::OPTIONS
+            && req
+                .headers()
+                .contains_key(header::ACCESS_CONTROL_REQUEST_METHOD);
 
-            let mut resp = if !is_preflight {
-                next.run(req).await
-            } else if allowed {
-                self.preflight(&req, origin.clone())
-            } else {
-                reject(
-                    StatusCode::FORBIDDEN,
-                    format!("The origin {origin:?} may not call this route"),
-                )
-            };
+        let mut resp = if !is_preflight {
+            next.run(req).await
+        } else if allowed {
+            self.preflight(&req, origin.clone())
+        } else {
+            reject(
+                StatusCode::FORBIDDEN,
+                format!("The origin {origin:?} may not call this route"),
+            )
+        };
 
-            let headers = resp.headers_mut();
-            if allowed && !is_preflight {
-                self.add_origin(headers, origin);
-                if !self.expose.is_empty() {
-                    headers.insert(
-                        header::ACCESS_CONTROL_EXPOSE_HEADERS,
-                        join(self.expose.iter().map(HeaderName::as_str)),
-                    );
-                }
-            }
-            // The answer depends on the request's origin, so caches must keep one per origin,
-            // unless every origin gets the same `*`.
-            if !matches!(self.origins, Origins::Any) {
-                headers.append(header::VARY, HeaderValue::from_static("origin"));
-            }
-            if is_preflight {
-                headers.append(
-                    header::VARY,
-                    HeaderValue::from_static(
-                        "access-control-request-method, access-control-request-headers",
-                    ),
+        let headers = resp.headers_mut();
+        if allowed && !is_preflight {
+            self.add_origin(headers, origin);
+            if !self.expose.is_empty() {
+                headers.insert(
+                    header::ACCESS_CONTROL_EXPOSE_HEADERS,
+                    join(self.expose.iter().map(HeaderName::as_str)),
                 );
             }
-            resp
-        })
+        }
+        // The answer depends on the request's origin, so caches must keep one per origin,
+        // unless every origin gets the same `*`.
+        if !matches!(self.origins, Origins::Any) {
+            headers.append(header::VARY, HeaderValue::from_static("origin"));
+        }
+        if is_preflight {
+            headers.append(
+                header::VARY,
+                HeaderValue::from_static(
+                    "access-control-request-method, access-control-request-headers",
+                ),
+            );
+        }
+        resp
     }
 }

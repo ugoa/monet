@@ -5,12 +5,14 @@ use std::{
 
 use crate::{
     request::Request,
-    response::{IntoResponse, ResponseFut},
+    response::{IntoResponse, Response, ResponseFut},
     state::{State, StateType},
 };
 
+// monet runs each request on one thread, so the futures of handlers never need to be `Send`.
+#[allow(async_fn_in_trait)]
 pub trait Handler: Any {
-    fn call<'a>(&'a self, req: Request, state: &'a State) -> ResponseFut<'a>;
+    async fn call(&self, req: Request, state: &State) -> Response;
 
     /// Adds the states that this handler takes, which a worker checks when it starts.
     fn required_state(&self) -> Vec<StateType> {
@@ -22,7 +24,30 @@ pub trait Handler: Any {
     }
 }
 
-impl std::fmt::Debug for dyn Handler {
+/// A [`Handler`] as the router keeps it: a trait object, which needs a boxed future.
+pub(crate) trait ErasedHandler: Any {
+    fn call_boxed<'a>(&'a self, req: Request, state: &'a State) -> ResponseFut<'a>;
+
+    fn required_state(&self) -> Vec<StateType>;
+
+    fn name(&self) -> &str;
+}
+
+impl<H: Handler> ErasedHandler for H {
+    fn call_boxed<'a>(&'a self, req: Request, state: &'a State) -> ResponseFut<'a> {
+        Box::pin(self.call(req, state))
+    }
+
+    fn required_state(&self) -> Vec<StateType> {
+        Handler::required_state(self)
+    }
+
+    fn name(&self) -> &str {
+        Handler::name(self)
+    }
+}
+
+impl std::fmt::Debug for dyn ErasedHandler {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(f, "Handler: {{{}}}", self.name())
     }
@@ -64,8 +89,8 @@ where
     F: 'static + AsyncFn(Request) -> Resp,
     Resp: IntoResponse,
 {
-    fn call<'a>(&'a self, req: Request, _state: &'a State) -> ResponseFut<'a> {
-        Box::pin(async move { (self.0)(req).await.into_response() })
+    async fn call(&self, req: Request, _state: &State) -> Response {
+        (self.0)(req).await.into_response()
     }
 
     fn name(&self) -> &str {
@@ -96,10 +121,8 @@ macro_rules! impl_handler {
             Resp: IntoResponse,
             $($s: 'static,)+
         {
-            fn call<'a>(&'a self, req: Request, state: &'a State) -> ResponseFut<'a> {
-                Box::pin(async move {
-                    (self.0)(req, $(state.expect::<$s>()),+).await.into_response()
-                })
+            async fn call(&self, req: Request, state: &State) -> Response {
+                (self.0)(req, $(state.expect::<$s>()),+).await.into_response()
             }
 
             fn required_state(&self) -> Vec<StateType> {

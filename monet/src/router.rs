@@ -4,7 +4,6 @@ use core::panic;
 use std::{
     any::Any,
     collections::{HashMap, hash_map::Entry},
-    future::ready,
     rc::Rc,
 };
 
@@ -12,8 +11,8 @@ use http::{HeaderValue, Method, StatusCode, header};
 
 use crate::{
     NEVER_FAIL, ServeDir,
-    handler::{Handler, IntoHandler},
-    middleware::{IntoMiddleware, Middleware, Next},
+    handler::{ErasedHandler, Handler, IntoHandler},
+    middleware::{ErasedMiddleware, IntoMiddleware, Next},
     request::Request,
     response::{IntoResponse, Response, ResponseFut},
     router::url::{
@@ -209,7 +208,7 @@ impl Router {
     /// Runs middleware around the routes added so far. See [Middleware](crate::router#middleware)
     /// for more details.
     pub fn wrap<M>(mut self, mw: impl IntoMiddleware<M>) -> Self {
-        let mw: Rc<dyn Middleware> = Rc::new(mw.into_middleware());
+        let mw: Rc<dyn ErasedMiddleware> = Rc::new(mw.into_middleware());
 
         self.routes.iter_mut().for_each(|endpoint| match endpoint {
             Endpoint::Route(route) => {
@@ -300,8 +299,8 @@ impl Default for Route {
 
 #[derive(Debug, Clone)]
 pub(crate) struct Chain {
-    pub(crate) middlewares: Vec<Rc<dyn Middleware>>,
-    pub(crate) handler: Rc<dyn Handler>,
+    pub(crate) middlewares: Vec<Rc<dyn ErasedMiddleware>>,
+    pub(crate) handler: Rc<dyn ErasedHandler>,
 }
 
 impl Default for Chain {
@@ -314,7 +313,7 @@ impl Default for Chain {
 }
 
 impl Chain {
-    fn new(handler: Rc<dyn Handler>) -> Self {
+    fn new(handler: Rc<dyn ErasedHandler>) -> Self {
         Chain {
             middlewares: vec![],
             handler: Rc::clone(&handler),
@@ -342,7 +341,7 @@ impl Chain {
         }
     }
 
-    fn push(&mut self, m: Rc<dyn Middleware>) {
+    fn push(&mut self, m: Rc<dyn ErasedMiddleware>) {
         self.middlewares.push(m.clone());
     }
 
@@ -531,8 +530,8 @@ impl Endpoint {
 struct MethodNotAllowed(String);
 
 impl Handler for MethodNotAllowed {
-    fn call<'a>(&'a self, _req: Request, _state: &'a State) -> ResponseFut<'a> {
-        Box::pin(ready(method_not_allowed(self.0.clone())))
+    async fn call(&self, _req: Request, _state: &State) -> Response {
+        method_not_allowed(self.0.clone())
     }
 }
 
@@ -540,8 +539,8 @@ impl Handler for MethodNotAllowed {
 struct NotFound;
 
 impl Handler for NotFound {
-    fn call<'a>(&'a self, _req: Request, _state: &'a State) -> ResponseFut<'a> {
-        Box::pin(ready(StatusCode::NOT_FOUND.into_response()))
+    async fn call(&self, _req: Request, _state: &State) -> Response {
+        StatusCode::NOT_FOUND.into_response()
     }
 }
 

@@ -42,7 +42,7 @@ mod rate_limit {
     };
 
     use http::StatusCode;
-    use monet::{IntoResponse, Middleware, Next, Request, ResponseFut, StateType};
+    use monet::{IntoResponse, Middleware, Next, Request, Response, StateType};
 
     /// How many requests a client can send each minute.
     pub struct Limit(pub u32);
@@ -53,27 +53,25 @@ mod rate_limit {
     pub struct RateLimit;
 
     impl Middleware for RateLimit {
-        fn transform<'a>(&'a self, req: Request, next: Next<'a>) -> ResponseFut<'a> {
-            Box::pin(async move {
-                let limit = next.state.expect::<Limit>();
-                let usage = next.state.expect::<Usage>();
-                let allowed = {
-                    let mut usage = usage.0.borrow_mut();
-                    let client = req.peer_addr().map(|addr| addr.ip());
-                    let (start, count) = usage.entry(client).or_insert((Instant::now(), 0));
-                    if start.elapsed() >= Duration::from_secs(60) {
-                        *start = Instant::now();
-                        *count = 0;
-                    }
-                    *count += 1;
-                    *count <= limit.0
-                };
-                if allowed {
-                    next.run(req).await
-                } else {
-                    (StatusCode::TOO_MANY_REQUESTS, "too many requests\n").into_response()
+        async fn transform(&self, req: Request, next: Next<'_>) -> Response {
+            let limit = next.state.expect::<Limit>();
+            let usage = next.state.expect::<Usage>();
+            let allowed = {
+                let mut usage = usage.0.borrow_mut();
+                let client = req.peer_addr().map(|addr| addr.ip());
+                let (start, count) = usage.entry(client).or_insert((Instant::now(), 0));
+                if start.elapsed() >= Duration::from_secs(60) {
+                    *start = Instant::now();
+                    *count = 0;
                 }
-            })
+                *count += 1;
+                *count <= limit.0
+            };
+            if allowed {
+                next.run(req).await
+            } else {
+                (StatusCode::TOO_MANY_REQUESTS, "too many requests\n").into_response()
+            }
         }
 
         fn required_state(&self) -> Vec<StateType> {
