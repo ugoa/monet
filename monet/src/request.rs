@@ -10,7 +10,7 @@ use bytes::Bytes;
 use http::{HeaderMap, HeaderValue, Method, Uri, Version, header};
 use http_body::Body as _;
 use http_body_util::BodyExt;
-use serde_core::de::DeserializeOwned;
+use serde::de::DeserializeOwned;
 
 use crate::{
     body::Body,

@@ -93,9 +93,9 @@ monet = { version = "0.4", default-features = false, features = ["compio-rt"] }
 
 ## Examples
 
-You may checkout the the [examples](examples/) folder on how to use axum.
+You may checkout the [examples](examples/) folder on how to use monet.
 
-Run one with `cargo run -p <name>`, and add `--features compio` to run it on compio.
+Run one with `cargo run -p <name>`, and add `--features compio-rt` to run it on compio.
 
 ## License
 
