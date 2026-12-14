@@ -25,7 +25,7 @@ use hyper::{server::conn::http1, service::service_fn};
 use tracing::{debug, error, info, warn};
 
 use crate::{
-    IntoResponse, Response, Router, acceptor, runtime,
+    IntoResponse, Router, acceptor, runtime,
     server::IntoApp,
     shutdown::{ShutdownContext, ShutdownHandle},
     state::{State, StateType},
@@ -407,9 +407,11 @@ async fn serve(
             let handler = AssertUnwindSafe(router.dispatch(req, state)).catch_unwind();
             #[cfg(feature = "grpc")]
             let handler = crate::grpc::until_deadline(grpc.as_ref(), handler);
-            let response = handler
-                .await
-                .unwrap_or_else(|panic| handler_panicked(&method, &uri, panic));
+            // A panicking handler gets a 500, instead of a connection that closes without a response.
+            let response = handler.await.unwrap_or_else(|panic| {
+                error!(%method, %uri, "a handler panicked: {}", panic_message(&*panic));
+                http::StatusCode::INTERNAL_SERVER_ERROR.into_response()
+            });
             // A gRPC call that ends before any message, such as at its deadline, has its status here.
             let grpc_status = match response.headers().get("grpc-status") {
                 Some(code) => format!(" grpc-status={}", code.to_str().unwrap_or("?")),
@@ -531,16 +533,6 @@ async fn until_drained<C: Future>(
             conn.await
         }
     }
-}
-
-/// A panicking handler gets a 500, instead of a connection that closes without a response.
-fn handler_panicked(
-    method: &http::Method,
-    uri: &http::Uri,
-    panic: Box<dyn std::any::Any + Send>,
-) -> Response {
-    error!(%method, %uri, "a handler panicked: {}", panic_message(&*panic));
-    http::StatusCode::INTERNAL_SERVER_ERROR.into_response()
 }
 
 /// Logs how a connection ended, unless it ended normally. A panic here happened outside a handler,

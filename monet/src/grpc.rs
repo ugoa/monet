@@ -95,7 +95,9 @@ impl Status {
         headers.insert("grpc-status", HeaderValue::from(self.code as i32));
         headers.remove("grpc-message");
         if !self.message.is_empty() {
-            headers.insert("grpc-message", percent_encode(&self.message));
+            let encoded = utf8_percent_encode(&self.message, GRPC_MESSAGE).to_string();
+            let encoded = HeaderValue::try_from(encoded).expect(crate::NEVER_FAIL);
+            headers.insert("grpc-message", encoded);
         }
         headers
     }
@@ -151,11 +153,6 @@ fn last_frame(pairs: Pairs, error: Option<Status>) -> HeaderMap {
 
 /// gRPC sends `grpc-message` with every byte outside printable ASCII, and `%`, as `%XX`.
 const GRPC_MESSAGE: &AsciiSet = &CONTROLS.add(b'%');
-
-fn percent_encode(message: &str) -> HeaderValue {
-    let encoded = utf8_percent_encode(message, GRPC_MESSAGE).to_string();
-    HeaderValue::try_from(encoded).expect(crate::NEVER_FAIL)
-}
 
 /// A reply of one message.
 #[must_use]
