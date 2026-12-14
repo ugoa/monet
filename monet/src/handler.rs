@@ -22,7 +22,7 @@ pub trait Handler: Any {
     }
 }
 
-/// A [`Handler`] as the router keeps it: a trait object, which needs a boxed future.
+/// A Erased [`Handler`] that router actual uses to hide the lifetime from Handler public API
 pub(crate) trait ErasedHandler: Any {
     fn call_boxed<'a>(&'a self, req: Request, state: &'a State) -> ResponseFut<'a>;
 

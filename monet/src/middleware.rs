@@ -38,7 +38,7 @@ pub trait Middleware: Any {
     }
 }
 
-/// A [`Middleware`] as the router keeps it: a trait object, which needs a boxed future.
+/// A Erased [`Handler`] that router actual uses to hide the lifetime from Middleware public API
 pub(crate) trait ErasedMiddleware {
     fn transform_boxed<'a>(&'a self, request: Request, next: Next<'a>) -> ResponseFut<'a>;
 
