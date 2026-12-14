@@ -159,9 +159,11 @@ mod state {
     struct AuditMw;
     impl Middleware for AuditMw {
         async fn transform(&self, req: Request, next: Next<'_>) -> Response {
-            let audit = next.state.expect::<Audit>();
+            assert!(next.state::<State>().contains::<Audit>(), "the whole state");
+            let audit: &Audit = next.state();
+            let resp = next.run(req).await;
             audit.0.set(audit.0.get() + 10);
-            next.run(req).await
+            resp
         }
 
         fn required_state(&self) -> Vec<StateType> {

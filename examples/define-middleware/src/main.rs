@@ -54,8 +54,8 @@ mod rate_limit {
 
     impl Middleware for RateLimit {
         async fn transform(&self, req: Request, next: Next<'_>) -> Response {
-            let limit = next.state.expect::<Limit>();
-            let usage = next.state.expect::<Usage>();
+            let limit: &Limit = next.state();
+            let usage: &Usage = next.state();
             let allowed = {
                 let mut usage = usage.0.borrow_mut();
                 let client = req.peer_addr().map(|addr| addr.ip());

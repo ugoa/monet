@@ -64,6 +64,10 @@ impl Middleware for PoweredBy {
 }
 ```
 
+A middleware reads the worker's states via [`Next::state`], and lists their types in
+[`Middleware::required_state`](crate::Middleware::required_state), so that a worker that lacks one
+doesn't start.
+
 # CORS
 
 [`Cors`] lets pages from other origins call the routes it wraps, following the CORS rules that

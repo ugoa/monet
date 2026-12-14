@@ -72,7 +72,7 @@ impl std::fmt::Debug for dyn ErasedMiddleware {
 pub struct Next<'a> {
     chain: &'a Chain,
     cursor: usize,
-    pub state: &'a State,
+    state: &'a State,
 }
 
 impl std::fmt::Debug for Next<'_> {
@@ -90,6 +90,10 @@ impl<'a> Next<'a> {
             state,
             cursor: chain.middlewares.len(),
         }
+    }
+
+    pub fn state<T: 'static>(&self) -> &'a T {
+        self.state.expect::<T>()
     }
 
     pub async fn run(mut self, req: Request) -> Response {
