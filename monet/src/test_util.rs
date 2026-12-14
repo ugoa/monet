@@ -43,8 +43,8 @@ use std::{
     task::Poll,
 };
 
+use futures::future::LocalBoxFuture;
 use futures_concurrency::future::FutureGroup;
-use futures_util::future::LocalBoxFuture;
 use http::{HeaderName, HeaderValue, Method};
 use http_body_util::BodyExt;
 

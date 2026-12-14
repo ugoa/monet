@@ -16,11 +16,11 @@ use std::{
 };
 
 use futures::{
+    FutureExt, Stream,
     channel::oneshot,
-    future::{Either, Shared, pending, poll_fn, select},
+    future::{Either, LocalBoxFuture, Shared, pending, poll_fn, select},
 };
 use futures_concurrency::future::{FutureGroup, Race};
-use futures_util::{FutureExt, Stream, future::LocalBoxFuture};
 use hyper::{server::conn::http1, service::service_fn};
 use tracing::{debug, error, info, warn};
 

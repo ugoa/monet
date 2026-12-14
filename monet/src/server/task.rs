@@ -5,8 +5,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use futures::{FutureExt, StreamExt, future::LocalBoxFuture};
 use futures_concurrency::{future::FutureGroup, prelude::*};
-use futures_util::{FutureExt, StreamExt, future::LocalBoxFuture};
 use tracing::{error, info, warn};
 
 use crate::{

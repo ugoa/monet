@@ -9,7 +9,7 @@ use std::{
 };
 
 use bytes::{Bytes, BytesMut};
-use futures_util::{Stream, StreamExt, future::LocalBoxFuture};
+use futures::{Stream, StreamExt, future::LocalBoxFuture};
 use http::{HeaderValue, header};
 use http_body::Frame;
 use serde::Serialize;

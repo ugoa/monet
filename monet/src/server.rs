@@ -11,8 +11,8 @@ use std::{
     time::Duration,
 };
 
+use futures::{FutureExt, future::LocalBoxFuture};
 use futures_concurrency::future::Race;
-use futures_util::{FutureExt, future::LocalBoxFuture};
 use tracing::{debug, info, trace};
 
 use self::task::{IntoServerTask, PendingTask, PendingTasks};

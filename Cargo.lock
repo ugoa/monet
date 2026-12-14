@@ -1858,7 +1858,6 @@ dependencies = [
  "futures",
  "futures-concurrency",
  "futures-lite",
- "futures-util",
  "http",
  "http-body",
  "http-body-util",

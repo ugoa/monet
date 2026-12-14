@@ -3,8 +3,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
 };
 
-use futures::channel::mpsc;
-use futures_util::{Stream, StreamExt, future, stream};
+use futures::{Stream, StreamExt, channel::mpsc, future, stream};
 
 use super::{Code, Reply, ReplyStream, Status};
 use crate::{Request, Router, router::post};

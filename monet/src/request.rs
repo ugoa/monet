@@ -235,7 +235,7 @@ impl Request {
         T: prost::Message + Default,
     {
         use crate::grpc::{Code, Status};
-        use futures_util::StreamExt;
+        use futures::StreamExt;
 
         let mut messages = self.into_grpc_stream::<T>();
         let message = messages

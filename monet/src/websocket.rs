@@ -24,9 +24,7 @@ use async_tungstenite::{
         protocol::{Role, WebSocketConfig},
     },
 };
-use futures_util::{
-    AsyncWrite, FutureExt, Sink, SinkExt, Stream, StreamExt, future::LocalBoxFuture,
-};
+use futures::{AsyncWrite, FutureExt, Sink, SinkExt, Stream, StreamExt, future::LocalBoxFuture};
 use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 use hyper::{
     body::Incoming,
@@ -624,7 +622,7 @@ all_states!(impl_socket_callback);
 /// writes through, on either runtime.
 struct Io(Upgraded);
 
-impl futures_util::AsyncRead for Io {
+impl futures::AsyncRead for Io {
     fn poll_read(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,

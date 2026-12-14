@@ -88,6 +88,6 @@ use tokio_rustls as _;
 
 pub use ::futures_concurrency as fc;
 
-pub use ::futures_util::stream;
+pub use ::futures::stream;
 
 pub(crate) const NEVER_FAIL: &str = "Shall never fail. File a bug if it does";

@@ -12,8 +12,8 @@ use std::{
 };
 
 use bytes::{Buf, BufMut, Bytes, BytesMut};
+use futures::{Stream, StreamExt, future::LocalBoxFuture, stream::LocalBoxStream};
 use futures_concurrency::future::Race;
-use futures_util::{Stream, StreamExt, future::LocalBoxFuture, stream::LocalBoxStream};
 use http::{HeaderMap, HeaderName, HeaderValue, header};
 use http_body::{Body as _, Frame};
 use http_body_util::BodyExt;
@@ -182,7 +182,7 @@ impl<T> Reply<T> {
 
 impl<T: Message + 'static> IntoResponse for Reply<T> {
     fn into_response(self) -> Response {
-        let messages = futures_util::stream::iter([Ok(self.message)]);
+        let messages = futures::stream::iter([Ok(self.message)]);
         let trailers = Trailers(Rc::new(RefCell::new(self.trailers)));
         // One message that is ready at once, so it needs no end on shutdown.
         reply(messages, trailers, None)
