@@ -38,7 +38,7 @@ impl Router {
         Default::default()
     }
 
-    pub fn dispatch<'a>(&'a self, mut req: Request, state: &'a State) -> ResponseFut<'a> {
+    pub(crate) fn dispatch<'a>(&'a self, mut req: Request, state: &'a State) -> ResponseFut<'a> {
         let uri = req.uri().clone();
         let Ok(matched) = self.matcher.at(uri.path()) else {
             return Box::pin(Next::new(&self.fallback, state).run(req));
@@ -242,7 +242,7 @@ impl Router {
 
     /// Checks that `state` has every state that a handler or middleware of this router takes, and
     /// otherwise returns a message that lists each one that is missing, and who needs it.
-    pub fn validate(&self, state: &State) -> Result<(), String> {
+    pub(crate) fn validate(&self, state: &State) -> Result<(), String> {
         let mut problems = Vec::new();
         let chains = self.routes.iter().flat_map(|endpoint| match endpoint {
             Endpoint::Route(route) => route.methods.values().chain([&route.any]).collect(),
