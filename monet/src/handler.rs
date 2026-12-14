@@ -23,7 +23,7 @@ pub trait Handler: Any {
     }
 }
 
-/// A Erased [`Handler`] that router actual uses to hide the lifetime from Handler public API
+/// A Erased [`Handler`] that router actual uses to hide the lifetime in Handler public API
 pub(crate) trait ErasedHandler: Any {
     fn call_boxed<'a>(&'a self, req: Request, state: &'a State) -> ResponseFut<'a>;
 
