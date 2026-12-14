@@ -24,7 +24,6 @@ pub use self::{body_limit::BodyLimit, cors::Cors, timeout::Timeout};
 
 /// Runs around requests. See [Writing middleware](crate::middleware#writing-middleware) for more
 /// details.
-// monet runs each request on one thread, so the futures of middleware never need to be `Send`.
 #[allow(async_fn_in_trait)]
 pub trait Middleware: Any {
     async fn transform(&self, request: Request, next: Next<'_>) -> Response;

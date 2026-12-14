@@ -9,8 +9,6 @@ use crate::{
     state::{State, StateType},
 };
 
-// monet runs each request on one thread, so the futures of handlers never need to be `Send`.
-#[allow(async_fn_in_trait)]
 pub trait Handler: Any {
     async fn call(&self, req: Request, state: &State) -> Response;
 
