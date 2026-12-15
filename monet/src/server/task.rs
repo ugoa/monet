@@ -8,7 +8,7 @@ use futures::{FutureExt, StreamExt, future::LocalBoxFuture};
 use futures_concurrency::{future::FutureGroup, prelude::*};
 use tracing::{error, info, warn};
 
-use crate::{runtime, shutdown::Control, worker::panic_message};
+use crate::{control::Control, runtime, worker::panic_message};
 
 /// A task's future, made by `start`, and where the application passed it to `Server::spawn`.
 type StartedTask<'h> = (LocalBoxFuture<'h, ()>, &'static Location<'static>);

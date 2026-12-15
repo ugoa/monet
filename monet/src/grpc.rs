@@ -22,9 +22,10 @@ use prost::Message;
 
 use crate::{
     body::Body,
+    control,
     error::BodyError,
     response::{IntoHeaders, IntoResponse, Response},
-    runtime, shutdown,
+    runtime,
 };
 
 mod health;
@@ -214,21 +215,21 @@ where
     T: Message + 'static,
 {
     fn into_response(self) -> Response {
-        let shutdown_started = shutdown::worker_shutdown_started()
-            .map(|shutdown_started| Box::pin(shutdown_started) as LocalBoxFuture<'static, ()>);
-        reply(self.messages, self.trailers, shutdown_started)
+        let shutdown_triggered = control::worker_shutdown_triggered()
+            .map(|shutdown_triggered| Box::pin(shutdown_triggered) as LocalBoxFuture<'static, ()>);
+        reply(self.messages, self.trailers, shutdown_triggered)
     }
 }
 
 fn reply<T: Message + 'static>(
     messages: impl Stream<Item = Result<T, Status>> + 'static,
     trailers: Trailers,
-    shutdown_started: Option<LocalBoxFuture<'static, ()>>,
+    shutdown_triggered: Option<LocalBoxFuture<'static, ()>>,
 ) -> Response {
     let body = ReplyBody {
         messages: messages.map(|item| item.and_then(encode)).boxed_local(),
         trailers,
-        shutdown_started,
+        shutdown_triggered,
         done: false,
     };
     let headers = [(header::CONTENT_TYPE, HeaderValue::from_static(CONTENT_TYPE))];
@@ -287,7 +288,7 @@ fn encode(message: impl Message) -> Result<Bytes, Status> {
 struct ReplyBody {
     messages: LocalBoxStream<'static, Result<Bytes, Status>>,
     trailers: Trailers,
-    shutdown_started: Option<LocalBoxFuture<'static, ()>>,
+    shutdown_triggered: Option<LocalBoxFuture<'static, ()>>,
     done: bool,
 }
 
@@ -303,9 +304,9 @@ impl http_body::Body for ReplyBody {
             return Poll::Ready(None);
         }
         let stopped = self
-            .shutdown_started
+            .shutdown_triggered
             .as_mut()
-            .is_some_and(|shutdown_started| shutdown_started.as_mut().poll(cx).is_ready());
+            .is_some_and(|shutdown_triggered| shutdown_triggered.as_mut().poll(cx).is_ready());
         let error = if stopped {
             Some(Status::new(
                 Code::Unavailable,

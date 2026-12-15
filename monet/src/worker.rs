@@ -22,9 +22,10 @@ use hyper::{server::conn::http1, service::service_fn};
 use tracing::{debug, error, info, warn};
 
 use crate::{
-    IntoResponse, Router, acceptor, runtime,
+    IntoResponse, Router, acceptor,
+    control::Control,
+    runtime,
     server::IntoApp,
-    shutdown::Control,
     state::{State, StateType},
     stream::StreamExt,
 };
@@ -222,7 +223,7 @@ pub fn run<R>(
 ) where
     R: IntoApp,
 {
-    crate::shutdown::enter_worker(control.clone());
+    crate::control::enter_worker(control.clone());
     let app = async {
         let (router, mut state) = init.await.into_app();
         if !state.contains::<Control>() {

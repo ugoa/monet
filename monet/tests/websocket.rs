@@ -69,7 +69,7 @@ async fn stays_open(req: Request) -> Result<Response> {
         .into_websocket()?
         .on_upgrade(async |mut socket: WebSocket| {
             socket.send(Message::text("open")).await.unwrap();
-            socket.shutdown_started().await;
+            socket.shutdown_triggered().await;
             let frame = CloseFrame {
                 code: CloseCode::Away,
                 reason: "the server is stopping".into(),

@@ -1,4 +1,4 @@
-use crate::{runtime, shutdown::Control};
+use crate::{control::Control, runtime};
 use futures::channel::mpsc as futures_mpsc;
 use mio::{Events, Interest, Poll, Token, Waker, event::Source, net::TcpListener};
 use socket2::{Domain, Protocol, SockRef, Socket, Type};

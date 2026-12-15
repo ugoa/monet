@@ -17,7 +17,7 @@ use self::task::{IntoServerTask, PendingTask, PendingTasks};
 
 use crate::{
     Router, acceptor,
-    shutdown::{Control, ShutdownSignal, watch_custom_signal, watch_os_signal},
+    control::{Control, ShutdownSignal, watch_custom_signal, watch_os_signal},
     state::State,
     worker,
 };

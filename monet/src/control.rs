@@ -112,7 +112,7 @@ pub(crate) fn enter_worker(control: Control) {
 
 /// Resolves when the server of this thread's worker starts a graceful stop, or `None` off a
 /// worker thread.
-pub(crate) fn worker_shutdown_started() -> Option<impl Future<Output = ()> + 'static> {
+pub(crate) fn worker_shutdown_triggered() -> Option<impl Future<Output = ()> + 'static> {
     WORKER_CONTROL.with_borrow(|control| control.as_ref().map(Control::shutdown_triggered))
 }
 

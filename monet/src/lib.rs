@@ -25,7 +25,7 @@ mod runtime;
 mod acceptor;
 mod worker;
 mod wrappers;
-mod shutdown;
+mod control;
 
 #[cfg(feature = "cookie")]
 mod cookies;
@@ -48,6 +48,7 @@ pub mod grpc;
 #[doc(inline)]
 pub use crate::{
     body::Body,
+    control::Control,
     handler::{Handler, IntoHandler},
     middleware::{Middleware, Next},
     request::{Extensions, Parts, Request},
@@ -56,7 +57,6 @@ pub use crate::{
     runtime::block_on,
     serve_dir::{ServeDir, ServeFile},
     server::Server,
-    shutdown::Control,
     sse::Sse,
     state::{State, StateType},
     worker::Worker,

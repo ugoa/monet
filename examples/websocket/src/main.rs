@@ -58,12 +58,12 @@ async fn handle_socket(mut socket: WebSocket, room: &Room, worker: &WorkerName) 
     let mut lines = room.lines.subscribe();
     room.say(format!("{name} joined, served by {}", worker.0));
     loop {
-        let shutdown_started = socket.shutdown_started();
+        let shutdown_triggered = socket.shutdown_triggered();
         let event = (
             async { Event::FromGuest(socket.recv().await.and_then(Result::ok)) },
             async { Event::FromRoom(lines.recv().await) },
             async {
-                shutdown_started.await;
+                shutdown_triggered.await;
                 Event::ShutdownStarted
             },
         )

@@ -392,7 +392,7 @@ impl WebSocket {
     /// until the shutdown timeout, so a long-lived socket should race this future against its
     /// work, and then [`close`](Self::close) itself, usually with [`CloseCode::Away`]. The future
     /// doesn't borrow the socket.
-    pub fn shutdown_started(&self) -> impl Future<Output = ()> + 'static {
+    pub fn shutdown_triggered(&self) -> impl Future<Output = ()> + 'static {
         self.control.shutdown_triggered()
     }
 
