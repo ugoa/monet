@@ -153,7 +153,7 @@ static SERVERS: Mutex<Vec<ShutdownHandle>> = Mutex::new(Vec::new());
 /// still added and gets the signals as expected.
 ///
 /// However, if the app installs its own `ctrlc` handler before the server starts,
-/// monet's `on_signal` is never installed, and `SIGINT` and `SIGTERM` won't stop the server.
+/// monet's `handle_os_signal` is never installed, and `SIGINT` and `SIGTERM` won't stop the server.
 /// ```
 /// fn main() {
 ///     ctrlc::set_handler(|| println!("bye")).unwrap();
@@ -161,7 +161,7 @@ static SERVERS: Mutex<Vec<ShutdownHandle>> = Mutex::new(Vec::new());
 /// }
 /// ```
 pub(crate) fn watch_os_signal(shutdown: &ShutdownHandle) -> SignalGuard {
-    match ctrlc::set_handler(on_signal) {
+    match ctrlc::set_handler(handle_os_signal) {
         Ok(()) | Err(ctrlc::Error::MultipleHandlers) => {}
         Err(e) => panic!(
             "cannot handle SIGINT and SIGTERM: {e}; call `disable_signal` to run without them"
@@ -226,7 +226,7 @@ fn ready_servers() -> Vec<ShutdownHandle> {
         .collect()
 }
 
-fn on_signal() {
+fn handle_os_signal() {
     let ready_servers = ready_servers();
     if ready_servers.is_empty() {
         std::process::exit(130);
