@@ -21,7 +21,7 @@ use crate::runtime;
 
 pub(crate) struct ShutdownContext {
     pub(crate) control: Arc<Control>,
-    pub(crate) signals: bool,
+    pub(crate) os_signal: bool,
     pub(crate) timeout: Duration,
 }
 
@@ -121,12 +121,12 @@ impl Signal {
 static SERVERS: Mutex<Vec<Weak<Control>>> = Mutex::new(Vec::new());
 static HANDLER: OnceLock<()> = OnceLock::new();
 
-pub(crate) fn watch_os_signals(control: &Arc<Control>) -> SignalGuard {
+pub(crate) fn watch_os_signal(control: &Arc<Control>) -> SignalGuard {
     HANDLER.get_or_init(|| {
         if let Err(e) = ctrlc::set_handler(on_signal) {
             warn!(
                 target: "monet::server",
-                "cannot handle SIGINT and SIGTERM: {e}; call `disable_signals` to stop this"
+                "cannot handle SIGINT and SIGTERM: {e}; call `disable_signal` to stop this"
             );
         }
     });
@@ -134,14 +134,24 @@ pub(crate) fn watch_os_signals(control: &Arc<Control>) -> SignalGuard {
     SignalGuard(Arc::downgrade(control))
 }
 
+/// What starts a graceful stop, besides a [`ShutdownHandle`].
+pub(crate) enum ShutdownSignal {
+    /// `SIGINT` and `SIGTERM`, the default.
+    Os,
+    /// The future from [`Server::shutdown_signal`](crate::Server::shutdown_signal).
+    Custom(CustomSignalFn),
+    /// Nothing, after [`Server::disable_signal`](crate::Server::disable_signal).
+    None,
+}
+
 /// The future from [`Server::shutdown_signal`](crate::Server::shutdown_signal), made on the thread
 /// that polls it, so it needn't be `Send`.
-pub(crate) type ShutdownSignal = Box<dyn FnOnce() -> LocalBoxFuture<'static, ()> + Send>;
+pub(crate) type CustomSignalFn = Box<dyn FnOnce() -> LocalBoxFuture<'static, ()> + Send>;
 
 /// Starts a graceful stop when the future from
 /// [`Server::shutdown_signal`](crate::Server::shutdown_signal) returns. The future runs on a thread
 /// of its own, which ends when the server starts to stop for any reason.
-pub(crate) fn watch_custom_signal(signal: ShutdownSignal, control: &Arc<Control>) {
+pub(crate) fn watch_custom_signal(signal: CustomSignalFn, control: &Arc<Control>) {
     let shutdown = ShutdownHandle(Arc::clone(control));
     thread::spawn(move || {
         let stopped = shutdown.started();

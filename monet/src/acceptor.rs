@@ -1,6 +1,6 @@
 use crate::{
     runtime,
-    shutdown::{Control, ShutdownHandle, SignalGuard, watch_os_signals},
+    shutdown::{Control, ShutdownHandle, SignalGuard, watch_os_signal},
 };
 use futures::channel::mpsc as futures_mpsc;
 use mio::{Events, Interest, Poll, Token, Waker, event::Source, net::TcpListener};
@@ -192,7 +192,7 @@ impl Acceptor {
         mut listeners: Vec<Listener>,
         ready_rx: mpsc::Receiver<()>,
         control: &Arc<Control>,
-        signals: bool,
+        os_signal: bool,
     ) -> Option<SignalGuard> {
         let n = self.workers.len();
         let started = ready_rx.iter().take(n).count();
@@ -209,7 +209,7 @@ impl Acceptor {
         for listener in &listeners {
             info!(target: "monet::server", "listening on {listener}");
         }
-        let hint = if signals {
+        let hint = if os_signal {
             "; press Ctrl+C to stop"
         } else {
             ""
@@ -217,7 +217,7 @@ impl Acceptor {
         info!(target: "monet::server", "started {n} worker(s) on {}{hint}", runtime::RUNTIME_NAME);
         control.ready.fire();
 
-        let guard = signals.then(|| watch_os_signals(control));
+        let guard = os_signal.then(|| watch_os_signal(control));
         if let Err(e) = self.accept(&mut listeners, control) {
             error!(target: "monet::server", "cannot accept connections: {e}");
         }

@@ -165,7 +165,7 @@ Three methods change what starts the stop:
   `async fn` returns, in place of the signals. It is called on a thread of its own, inside that
   thread's runtime, so its future doesn't need to be `Send`, and it can use the runtime's signal
   and timer futures.
-- [`disable_signals`](Server::disable_signals) leaves `SIGINT` and `SIGTERM` to the rest of the
+- [`disable_signal`](Server::disable_signal) leaves `SIGINT` and `SIGTERM` to the rest of the
   process, which suits tests and apps that handle signals themselves.
 - [`shutdown_handle`](Server::shutdown_handle) gives a [`ShutdownHandle`](crate::ShutdownHandle)
   that starts a graceful stop, or an immediate one, from any thread:

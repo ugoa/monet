@@ -92,7 +92,7 @@ fn serve(
     }
     let server = server(Server::new(router as fn() -> Router))
         .workers(1)
-        .disable_signals();
+        .disable_signal();
     let shutdown = server.shutdown_handle();
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {

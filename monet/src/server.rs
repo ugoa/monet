@@ -156,8 +156,7 @@ pub struct Server<F, A = Unbound, M = SyncFactory, B = ()> {
     listen: Vec<Listen>,
     workers: usize,
     control: Arc<Control>,
-    signals: bool,
-    shutdown_signal: Option<ShutdownSignal>,
+    shutdown_signal: ShutdownSignal,
     shutdown_timeout: Duration,
     connections: worker::ConnectionConfig,
     tasks: B,
@@ -175,8 +174,7 @@ where
             listen: Vec::new(),
             workers: 0,
             control: Control::new(),
-            signals: true,
-            shutdown_signal: None,
+            shutdown_signal: ShutdownSignal::Os,
             shutdown_timeout: DEFAULT_SHUTDOWN_TIMEOUT,
             connections: worker::ConnectionConfig {
                 header_read_timeout: Some(DEFAULT_HEADER_READ_TIMEOUT),
@@ -235,7 +233,6 @@ where
             listen: self.listen,
             workers: self.workers,
             control: self.control,
-            signals: self.signals,
             shutdown_signal: self.shutdown_signal,
             shutdown_timeout: self.shutdown_timeout,
             connections: self.connections,
@@ -274,16 +271,18 @@ where
 
     /// Stops handling `SIGINT` and `SIGTERM`. See [Graceful shutdown](Server#graceful-shutdown) for
     /// more details.
-    pub fn disable_signals(mut self) -> Self {
-        self.signals = false;
+    pub fn disable_signal(mut self) -> Self {
+        if let ShutdownSignal::Os = self.shutdown_signal {
+            self.shutdown_signal = ShutdownSignal::None;
+        }
         self
     }
 
     /// Stops the server gracefully when `signal` returns. See
     /// [Graceful shutdown](Server#graceful-shutdown) for more details.
     pub fn shutdown_signal(mut self, signal: impl AsyncFnOnce() + Send + 'static) -> Self {
-        self.signals = false;
-        self.shutdown_signal = Some(Box::new(move || Box::pin(async move { signal().await })));
+        self.shutdown_signal =
+            ShutdownSignal::Custom(Box::new(move || Box::pin(async move { signal().await })));
         self
     }
 
@@ -298,7 +297,6 @@ where
             listen: self.listen,
             workers: self.workers,
             control: self.control,
-            signals: self.signals,
             shutdown_signal: self.shutdown_signal,
             shutdown_timeout: self.shutdown_timeout,
             connections: self.connections,
@@ -335,13 +333,18 @@ where
             .filter_map(acceptor::Listener::socket_file)
             .collect();
 
-        if let Some(signal) = self.shutdown_signal {
-            watch_custom_signal(signal, &self.control);
-        }
+        let os_signal = match self.shutdown_signal {
+            ShutdownSignal::Os => true,
+            ShutdownSignal::Custom(signal) => {
+                watch_custom_signal(signal, &self.control);
+                false
+            }
+            ShutdownSignal::None => false,
+        };
 
         let shutdown_context = ShutdownContext {
             control: self.control,
-            signals: self.signals,
+            os_signal,
             timeout: self.shutdown_timeout,
         };
         spawn_workers(
@@ -385,7 +388,7 @@ fn spawn_workers<R, F, B>(
     let (acceptor, inboxes) = acceptor::channels(core_ids.len());
     let (ready_tx, ready_rx) = mpsc::channel();
 
-    let _signals = thread::scope(|scope| {
+    let _signal = thread::scope(|scope| {
         for (id, (core_id, inbox)) in core_ids.into_iter().zip(inboxes).enumerate() {
             let factory = Arc::clone(factory);
             let ready_tx = ready_tx.clone();
@@ -426,7 +429,7 @@ fn spawn_workers<R, F, B>(
                 listeners,
                 ready_rx,
                 &shutdown_context.control,
-                shutdown_context.signals,
+                shutdown_context.os_signal,
             );
             let control = &shutdown_context.control;
             if control.draining.has_fired() && !control.forced.has_fired() {

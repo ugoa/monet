@@ -176,7 +176,7 @@ fn serve(port: u16) {
         })
         .bind(("127.0.0.1", port))
         .workers(1)
-        .disable_signals()
+        .disable_signal()
         .run()
     });
 }
@@ -369,7 +369,7 @@ fn an_open_socket_can_close_itself_when_the_server_stops() {
         .bind(("127.0.0.1", 39669))
         .workers(1)
         .shutdown_timeout(Duration::from_secs(10))
-        .disable_signals();
+        .disable_signal();
     let shutdown = server.shutdown_handle();
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {

@@ -62,7 +62,7 @@ mod accepting {
             Server::new(|| Router::new().at("/", get(who)))
                 .bind(("127.0.0.1", port))
                 .workers(workers)
-                .disable_signals()
+                .disable_signal()
                 .run()
         });
     }
@@ -96,7 +96,7 @@ mod accepting {
                 .bind(("127.0.0.1", 39640))
                 .bind(("127.0.0.1", 39641))
                 .workers(1)
-                .disable_signals()
+                .disable_signal()
                 .run()
         });
         for port in [39640, 39641, 39640] {
@@ -120,7 +120,7 @@ mod accepting {
                 .bind(("127.0.0.1", port))
                 .workers(1)
                 .header_read_timeout(timeout)
-                .disable_signals()
+                .disable_signal()
                 .run()
         });
     }
@@ -195,7 +195,7 @@ mod accepting {
             Server::new(|| Router::new().at("/", get(peer)))
                 .bind(("127.0.0.1", 39620))
                 .workers(1)
-                .disable_signals()
+                .disable_signal()
                 .run()
         });
 
@@ -213,7 +213,7 @@ mod accepting {
             Server::new(|| Router::new().at("/", get(who)).at("/panic", get(panics)))
                 .bind(("127.0.0.1", 39602))
                 .workers(1)
-                .disable_signals()
+                .disable_signal()
                 .run()
         });
 
@@ -250,7 +250,7 @@ mod accepting {
                 Server::new(|| (Router::new().at("/", get(needs)), State::new()))
                     .bind(("127.0.0.1", 39603))
                     .workers(2)
-                    .disable_signals()
+                    .disable_signal()
                     .run()
             });
             tx.send(result.is_err()).unwrap();
@@ -337,7 +337,7 @@ mod stopping {
         port: u16,
         build: impl FnOnce(Server<fn() -> Router>) -> Server<fn() -> Router>,
     ) -> (ShutdownHandle, mpsc::Receiver<()>) {
-        let server = build(Server::new(router as fn() -> Router).disable_signals());
+        let server = build(Server::new(router as fn() -> Router).disable_signal());
         let shutdown = server.shutdown_handle();
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
@@ -460,7 +460,7 @@ mod stopping {
             Router::new().at("/", get(forever))
         }
         let server = Server::new(forever_router as fn() -> Router)
-            .disable_signals()
+            .disable_signal()
             .shutdown_timeout(Duration::from_millis(300));
         let shutdown = server.shutdown_handle();
         let (tx, rx) = mpsc::channel();
@@ -489,7 +489,7 @@ mod stopping {
             }
             Router::new().at("/", get(forever))
         }
-        let server = Server::new(forever_router as fn() -> Router).disable_signals();
+        let server = Server::new(forever_router as fn() -> Router).disable_signal();
         let shutdown = server.shutdown_handle();
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
@@ -551,6 +551,21 @@ mod stopping {
     }
 
     #[test]
+    fn disable_signal_keeps_a_shutdown_signal_set_before_it() {
+        let (tx, rx_signal) = futures::channel::oneshot::channel::<()>();
+        let (_shutdown, rx) = serve(39619, |s| {
+            s.shutdown_signal(async move || {
+                let _ = rx_signal.await;
+            })
+            .disable_signal()
+        });
+        assert_eq!(get_and_close(connect(39619)), "ok");
+
+        tx.send(()).unwrap();
+        stopped(&rx, Duration::from_secs(5));
+    }
+
+    #[test]
     fn a_shutdown_signal_needn_t_be_send() {
         let (tx, rx_signal) = futures::channel::oneshot::channel::<()>();
         let (_shutdown, rx) = serve(39615, |s| {
@@ -596,7 +611,7 @@ mod stopping {
             sleep(Duration::from_millis(300)).await;
             router()
         })
-        .disable_signals();
+        .disable_signal();
         let shutdown = server.shutdown_handle();
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
@@ -646,7 +661,7 @@ mod server_task {
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             let server = Server::new(router as fn() -> Router)
-                .disable_signals()
+                .disable_signal()
                 .shutdown_timeout(timeout)
                 .spawn(make_task());
             handle_tx.send(server.shutdown_handle()).unwrap();
@@ -744,7 +759,7 @@ mod server_task {
         let (future_tx, future_rx) = mpsc::channel();
         let (closure_tx, closure_rx) = mpsc::channel();
         let server = Server::new(router as fn() -> Router)
-            .disable_signals()
+            .disable_signal()
             .spawn(async move { future_tx.send(()).unwrap() })
             .spawn(async move || closure_tx.send(()).unwrap());
         let shutdown = server.shutdown_handle();
@@ -767,7 +782,7 @@ mod server_task {
             let greeting = String::from("hello");
             let runs = Cell::new(0);
             Server::new(router as fn() -> Router)
-                .disable_signals()
+                .disable_signal()
                 .bind(("127.0.0.1", 39629))
                 .workers(1)
                 .spawn(async |shutdown: &ShutdownHandle| {
@@ -799,7 +814,7 @@ mod server_task {
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             let server = Server::new(router as fn() -> Router)
-                .disable_signals()
+                .disable_signal()
                 .spawn(async |_: &ShutdownHandle| STARTED.store(true, Ordering::SeqCst));
             server.shutdown_handle().start();
             server.bind(("127.0.0.1", 39627)).workers(1).run();
@@ -839,7 +854,7 @@ mod unix_socket {
         let server = Server::new(|| Router::new().at("/", get(peer)))
             .bind_unix(path)
             .workers(workers)
-            .disable_signals();
+            .disable_signal();
         let shutdown = server.shutdown_handle();
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
@@ -897,7 +912,7 @@ mod unix_socket {
             .bind(("127.0.0.1", 39642))
             .bind_unix(&path)
             .workers(1)
-            .disable_signals();
+            .disable_signal();
         let shutdown = server.shutdown_handle();
         let (tx, stopped) = mpsc::channel();
         thread::spawn(move || {
@@ -934,7 +949,7 @@ mod unix_socket {
         let server = Server::new(|| Router::new().at("/", get(peer)))
             .bind_unix(path)
             .workers(1)
-            .disable_signals();
+            .disable_signal();
         server.shutdown_handle().start();
         let panic = catch_unwind(AssertUnwindSafe(|| server.run())).unwrap_err();
         panic.downcast_ref::<String>().cloned().unwrap_or_default()
@@ -993,7 +1008,7 @@ mod view {
             })
             .bind(("127.0.0.1", 39643))
             .workers(2)
-            .disable_signals()
+            .disable_signal()
             .run()
         });
         // Connections go to the two workers in turn.
