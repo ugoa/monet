@@ -118,17 +118,16 @@ impl Signal {
 }
 
 static SERVERS: Mutex<Vec<Weak<Control>>> = Mutex::new(Vec::new());
-static HANDLER: OnceLock<()> = OnceLock::new();
 
 pub(crate) fn watch_os_signal(control: &Arc<Control>) -> SignalGuard {
-    HANDLER.get_or_init(|| {
-        if let Err(e) = ctrlc::set_handler(on_signal) {
-            warn!(
-                target: "monet::server",
-                "cannot handle SIGINT and SIGTERM: {e}; call `disable_signal` to stop this"
-            );
-        }
-    });
+    match ctrlc::set_handler(on_signal) {
+        // Either an earlier run installed `on_signal`, which also serves this server, or the app
+        // installed its own handler, which then owns `SIGINT` and `SIGTERM`.
+        Ok(()) | Err(ctrlc::Error::MultipleHandlers) => {}
+        Err(e) => panic!(
+            "cannot handle SIGINT and SIGTERM: {e}; call `disable_signal` to run without them"
+        ),
+    }
     servers().push(Arc::downgrade(control));
     SignalGuard(Arc::downgrade(control))
 }
@@ -165,6 +164,7 @@ pub(crate) fn watch_custom_signal(signal: CustomSignalFn, control: &Arc<Control>
     });
 }
 
+#[must_use = "the server leaves the OS signal handler's list when this is dropped"]
 pub(crate) struct SignalGuard(Weak<Control>);
 
 impl Drop for SignalGuard {

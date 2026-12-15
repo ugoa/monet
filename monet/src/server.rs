@@ -336,14 +336,14 @@ where
             .filter_map(acceptor::Listener::socket_file)
             .collect();
 
-        match self.shutdown_signal {
-            ShutdownSignal::Os => {
-                watch_os_signal(&self.control);
-            }
+        // Named, so the guard keeps this server in the OS signal handler's list until `run` ends.
+        let _os_signal = match self.shutdown_signal {
+            ShutdownSignal::Os => Some(watch_os_signal(&self.control)),
             ShutdownSignal::Custom(signal) => {
                 watch_custom_signal(signal, &self.control);
+                None
             }
-            _ => (),
+            ShutdownSignal::None => None,
         };
 
         let shutdown_context = ShutdownContext {
