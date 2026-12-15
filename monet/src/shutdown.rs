@@ -2,7 +2,7 @@ use std::{
     cell::RefCell,
     future::Future,
     sync::{
-        Arc, Mutex, OnceLock, Weak,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
     thread,
@@ -117,32 +117,29 @@ impl Signal {
     }
 }
 
-static SERVERS: Mutex<Vec<Weak<Control>>> = Mutex::new(Vec::new());
+static SERVERS: Mutex<Vec<Arc<Control>>> = Mutex::new(Vec::new());
 
-/// Monet allows multiple Server instance to run, when a second server trying
-/// to install again the handler, ctrlc throws MultipleHandlers error,
-/// we take this as normal situation and register the 2nd server to the list
-/// so later when shutdown signal received it will still notified.
+/// Monet allows several servers to run in one process. When a later server tries to install the
+/// handler again, `ctrlc` returns `MultipleHandlers`. That is fine and the 2nd server is
+/// still added gets the signals as expected.
 ///
-/// However, if user installs the handler before the Server,
+/// However, if the app installs its own `ctrlc` handler before the server starts:
+/// then monet's `on_signal` is never installed, and `SIGINT` and `SIGTERM` won't stop the server.
 /// ```no_run
 /// fn main() {
 ///     ctrlc::set_handler(|| println!("bye")).unwrap();
 ///     Server::new(app).run();
+/// }
 /// ```
-/// The server's handler will not be registered and user won't be able to shutdown
-/// via OS signals (SIGINT, SIGTERM)
 pub(crate) fn watch_os_signal(control: &Arc<Control>) -> SignalGuard {
     match ctrlc::set_handler(on_signal) {
-        Ok(()) | Err(ctrlc::Error::MultipleHandlers) => {
-            warn!("A previous shutddown handler has been registered already")
-        }
+        Ok(()) | Err(ctrlc::Error::MultipleHandlers) => {}
         Err(e) => panic!(
             "cannot handle SIGINT and SIGTERM: {e}; call `disable_signal` to run without them"
         ),
     }
-    servers().push(Arc::downgrade(control));
-    SignalGuard(Arc::downgrade(control))
+    servers().push(Arc::clone(control));
+    SignalGuard(Arc::clone(control))
 }
 
 /// What starts a graceful stop, besides a [`ShutdownHandle`].
@@ -178,15 +175,15 @@ pub(crate) fn watch_custom_signal(signal: CustomSignalFn, control: &Arc<Control>
 }
 
 #[must_use = "the server leaves the OS signal handler's list when this is dropped"]
-pub(crate) struct SignalGuard(Weak<Control>);
+pub(crate) struct SignalGuard(Arc<Control>);
 
 impl Drop for SignalGuard {
     fn drop(&mut self) {
-        servers().retain(|server| !server.ptr_eq(&self.0) && server.strong_count() > 0);
+        servers().retain(|server| !Arc::ptr_eq(server, &self.0));
     }
 }
 
-fn servers() -> std::sync::MutexGuard<'static, Vec<Weak<Control>>> {
+fn servers() -> std::sync::MutexGuard<'static, Vec<Arc<Control>>> {
     SERVERS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -195,8 +192,8 @@ fn servers() -> std::sync::MutexGuard<'static, Vec<Weak<Control>>> {
 fn started_servers() -> Vec<Arc<Control>> {
     servers()
         .iter()
-        .filter_map(Weak::upgrade)
         .filter(|control| control.ready.has_fired())
+        .cloned()
         .collect()
 }
 
@@ -225,8 +222,8 @@ mod tests {
     #[test]
     fn a_signal_skips_a_server_until_its_workers_have_started() {
         let control = Control::new();
-        servers().push(Arc::downgrade(&control));
-        let _guard = SignalGuard(Arc::downgrade(&control));
+        servers().push(Arc::clone(&control));
+        let _guard = SignalGuard(Arc::clone(&control));
         let listed = || started_servers().iter().any(|c| Arc::ptr_eq(c, &control));
 
         assert!(!listed());
