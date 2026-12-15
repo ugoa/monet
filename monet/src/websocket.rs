@@ -33,7 +33,7 @@ use hyper::{
 use thiserror::Error as ThisError;
 
 use crate::{
-    Request, ShutdownHandle, State,
+    Control, Request, State,
     error::{impl_rejection, reject},
     middleware::body_limit::DEFAULT_BODY_LIMIT,
     response::{IntoResponse, Response},
@@ -295,7 +295,7 @@ impl WebSocketUpgrade {
                     ending: None,
                     keepalive: keepalive.map(Keepalive::new),
                     timed_out: false,
-                    shutdown: state.expect::<ShutdownHandle>().clone(),
+                    control: state.expect::<Control>().clone(),
                 };
                 run(socket, state).await;
             })
@@ -336,7 +336,7 @@ pub struct WebSocket {
     keepalive: Option<Keepalive>,
     /// Whether the client was found silent by the keepalive, which ends the stream.
     timed_out: bool,
-    shutdown: ShutdownHandle,
+    control: Control,
 }
 
 /// The pings that [`WebSocketUpgrade::keepalive`] sends.
@@ -393,7 +393,7 @@ impl WebSocket {
     /// work, and then [`close`](Self::close) itself, usually with [`CloseCode::Away`]. The future
     /// doesn't borrow the socket.
     pub fn shutdown_started(&self) -> impl Future<Output = ()> + 'static {
-        self.shutdown.triggered()
+        self.control.shutdown_triggered()
     }
 
     /// The subprotocol chosen during the handshake, if any.

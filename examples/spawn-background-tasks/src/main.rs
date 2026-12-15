@@ -4,7 +4,7 @@ use std::{
 };
 
 use monet::{
-    Request, Router, ShutdownHandle, State, Worker, fc::prelude::*, router::get, rt::time::sleep,
+    Control, Request, Router, State, Worker, fc::prelude::*, router::get, rt::time::sleep,
 };
 
 struct Db {
@@ -51,13 +51,13 @@ async fn warm_up() {
     sleep(Duration::from_millis(500)).await;
 }
 
-async fn heartbeat(shutdown: &ShutdownHandle) {
+async fn heartbeat(control: &Control) {
     let tick = async || {
         sleep(Duration::from_secs(5)).await;
         true
     };
     let stop = async || {
-        shutdown.triggered().await;
+        control.shutdown_triggered().await;
         false
     };
     while (tick(), stop()).race().await {

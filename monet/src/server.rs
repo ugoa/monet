@@ -17,7 +17,7 @@ use self::task::{IntoServerTask, PendingTask, PendingTasks};
 
 use crate::{
     Router, acceptor,
-    shutdown::{ShutdownHandle, ShutdownSignal, watch_custom_signal, watch_os_signal},
+    shutdown::{Control, ShutdownSignal, watch_custom_signal, watch_os_signal},
     state::State,
     worker,
 };
@@ -155,7 +155,7 @@ pub struct Server<F, A = Unbound, M = SyncFactory, B = ()> {
     factory: Arc<F>,
     listen: Vec<Listen>,
     workers: usize,
-    shutdown: ShutdownHandle,
+    control: Control,
     shutdown_signal: ShutdownSignal,
     shutdown_timeout: Duration,
     connections: worker::ConnectionConfig,
@@ -173,7 +173,7 @@ where
             factory: Arc::new(factory),
             listen: Vec::new(),
             workers: 0,
-            shutdown: ShutdownHandle::new(),
+            control: Control::new(),
             shutdown_signal: ShutdownSignal::Os,
             shutdown_timeout: DEFAULT_SHUTDOWN_TIMEOUT,
             connections: worker::ConnectionConfig {
@@ -232,7 +232,7 @@ where
             factory: self.factory,
             listen: self.listen,
             workers: self.workers,
-            shutdown: self.shutdown,
+            control: self.control,
             shutdown_signal: self.shutdown_signal,
             shutdown_timeout: self.shutdown_timeout,
             connections: self.connections,
@@ -296,7 +296,7 @@ where
             factory: self.factory,
             listen: self.listen,
             workers: self.workers,
-            shutdown: self.shutdown,
+            control: self.control,
             shutdown_signal: self.shutdown_signal,
             shutdown_timeout: self.shutdown_timeout,
             connections: self.connections,
@@ -308,10 +308,10 @@ where
         }
     }
 
-    /// Returns a handle that stops the server from any thread. See
+    /// Returns a [`Control`] that shuts the server down from any thread. See
     /// [Graceful shutdown](Server#graceful-shutdown) for more details.
-    pub fn shutdown_handle(&self) -> ShutdownHandle {
-        self.shutdown.clone()
+    pub fn control(&self) -> Control {
+        self.control.clone()
     }
 
     /// Starts the server, and blocks until it has stopped. See the [`Server`] overview for more
@@ -335,9 +335,9 @@ where
 
         // Named, so the guard keeps this server in the OS signal handler's list until `run` ends.
         let _os_signal = match self.shutdown_signal {
-            ShutdownSignal::Os => Some(watch_os_signal(&self.shutdown)),
+            ShutdownSignal::Os => Some(watch_os_signal(&self.control)),
             ShutdownSignal::Custom(signal) => {
-                watch_custom_signal(signal, &self.shutdown);
+                watch_custom_signal(signal, &self.control);
                 None
             }
             ShutdownSignal::None => None,
@@ -348,11 +348,11 @@ where
             listeners,
             &Arc::new(app_factory),
             self.tasks,
-            &self.shutdown,
+            &self.control,
             self.shutdown_timeout,
             self.connections,
         );
-        self.shutdown.trigger();
+        self.control.trigger_shutdown();
         for path in socket_files {
             let _ = std::fs::remove_file(path);
         }
@@ -375,7 +375,7 @@ fn spawn_workers<R, F, B>(
     listeners: Vec<acceptor::Listener>,
     factory: &Arc<F>,
     tasks: B,
-    shutdown: &ShutdownHandle,
+    control: &Control,
     timeout: Duration,
     connections: worker::ConnectionConfig,
 ) where
@@ -414,7 +414,7 @@ fn spawn_workers<R, F, B>(
                     async move { factory().await },
                     inbox,
                     ready_tx,
-                    shutdown,
+                    control,
                     timeout,
                     connections,
                 );
@@ -424,8 +424,8 @@ fn spawn_workers<R, F, B>(
         drop(ready_tx);
 
         let accept = move || {
-            acceptor.run(listeners, ready_rx, shutdown);
-            if shutdown.is_triggered() && !shutdown.is_forced() {
+            acceptor.run(listeners, ready_rx, control);
+            if control.is_shutdown_triggered() && !control.is_shutdown_forced() {
                 info!(
                     target: "monet::server",
                     "stopped accepting connections; waiting up to {:?} for open ones and tasks",
@@ -438,7 +438,7 @@ fn spawn_workers<R, F, B>(
             accept()
         } else {
             let acceptor = scope.spawn(accept);
-            task::run(tasks, shutdown, timeout);
+            task::run(tasks, control, timeout);
             acceptor
                 .join()
                 .unwrap_or_else(|panic| std::panic::resume_unwind(panic))

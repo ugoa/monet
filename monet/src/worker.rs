@@ -24,7 +24,7 @@ use tracing::{debug, error, info, warn};
 use crate::{
     IntoResponse, Router, acceptor, runtime,
     server::IntoApp,
-    shutdown::ShutdownHandle,
+    shutdown::Control,
     state::{State, StateType},
     stream::StreamExt,
 };
@@ -216,17 +216,17 @@ pub fn run<R>(
     init: impl Future<Output = R>,
     mut inbox: acceptor::Inbox,
     ready_tx: std::sync::mpsc::Sender<()>,
-    shutdown: &ShutdownHandle,
+    control: &Control,
     timeout: Duration,
     config: ConnectionConfig,
 ) where
     R: IntoApp,
 {
-    crate::shutdown::enter_worker(shutdown.clone());
+    crate::shutdown::enter_worker(control.clone());
     let app = async {
         let (router, mut state) = init.await.into_app();
-        if !state.contains::<ShutdownHandle>() {
-            state = state.add(shutdown.clone());
+        if !state.contains::<Control>() {
+            state = state.add(control.clone());
         }
         let (worker, queue) = Worker::new();
         let state = state.add(worker);
@@ -243,7 +243,7 @@ pub fn run<R>(
         let mut drain_tx = Some(drain_tx);
         let drain = drain_rx.shared();
         let mut deadline: Option<LocalBoxFuture<'static, ()>> = None;
-        let mut forced = pin!(shutdown.wait_forced());
+        let mut forced = pin!(control.shutdown_forced());
 
         debug!(target: "monet::worker", "worker {id} is ready");
         let _ = ready_tx.send(());

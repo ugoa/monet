@@ -56,7 +56,7 @@ pub use crate::{
     runtime::block_on,
     serve_dir::{ServeDir, ServeFile},
     server::Server,
-    shutdown::ShutdownHandle,
+    shutdown::Control,
     sse::Sse,
     state::{State, StateType},
     worker::Worker,

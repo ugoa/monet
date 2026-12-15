@@ -164,14 +164,14 @@ fn the_server_logs_when_it_starts_and_stops() {
         .bind(("127.0.0.1", 39690))
         .workers(1)
         .disable_signal();
-    let shutdown = server.shutdown_handle();
+    let control = server.control();
     let running = thread::spawn(|| server.run());
     let mut stream = connect(39690);
     stream
         .write_all(b"GET / HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n")
         .unwrap();
     let _ = stream.read_to_end(&mut Vec::new());
-    shutdown.trigger();
+    control.trigger_shutdown();
     running.join().unwrap();
 
     let logs = wait_for_log("monet::server: stopped\n");
@@ -203,7 +203,7 @@ fn server_and_worker_tasks_are_logged_with_where_they_were_started() {
         .workers(1)
         .disable_signal()
         .spawn(async || {});
-    let shutdown = server.shutdown_handle();
+    let control = server.control();
     let running = thread::spawn(|| server.run());
     let mut stream = connect(39691);
     stream
@@ -211,7 +211,7 @@ fn server_and_worker_tasks_are_logged_with_where_they_were_started() {
         .unwrap();
     let _ = stream.read_to_end(&mut Vec::new());
     wait_for_log("the task broke");
-    shutdown.trigger();
+    control.trigger_shutdown();
     running.join().unwrap();
 
     let logs = wait_for_log("server task finished");

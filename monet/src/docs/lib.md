@@ -225,7 +225,7 @@ connection limits, graceful shutdown and server tasks.
 On `SIGINT` or `SIGTERM`, the server stops accepting connections, lets the requests in flight
 finish, and waits for background tasks and server tasks, for up to 30 seconds by default. A second
 signal stops it right away. [`Server::shutdown_timeout`], [`Server::shutdown_signal`] and
-[`ShutdownHandle`] let you adjust how and when that happens.
+[`Control`] let you adjust how and when that happens.
 
 # Features
 

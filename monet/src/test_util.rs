@@ -49,7 +49,7 @@ use http::{HeaderName, HeaderValue, Method};
 use http_body_util::BodyExt;
 
 use crate::{
-    Request, Response, Router, ShutdownHandle, State, Worker, body::Body, response::ResponseFut,
+    Control, Request, Response, Router, State, Worker, body::Body, response::ResponseFut,
     worker::Queue,
 };
 
@@ -63,7 +63,7 @@ pub fn validate(router: &Router, state: &State) -> Result<(), String> {
 
 /// Sends requests to an app's router, as a worker of a running server would.
 ///
-/// Its state is the app's, with the [`Worker`] and [`ShutdownHandle`] that a worker adds, so a
+/// Its state is the app's, with the [`Worker`] and [`Control`] that a worker adds, so a
 /// handler that spawns a background task works as it does in a server. The tasks wait until
 /// [`run_tasks`](Self::run_tasks) runs them.
 pub struct TestClient {
@@ -80,8 +80,8 @@ impl TestClient {
     /// If a route needs a state that the app doesn't provide, as a server does at start.
     pub fn new(app: impl IntoApp) -> Self {
         let (router, mut state) = app.into_app();
-        if !state.contains::<ShutdownHandle>() {
-            state = state.add(ShutdownHandle::new());
+        if !state.contains::<Control>() {
+            state = state.add(Control::new());
         }
         let (worker, queue) = Worker::new();
         let state = state.add(worker);

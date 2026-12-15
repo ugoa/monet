@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use monet::{
-    Path, Request, Router, ShutdownHandle, Worker, error::PathError, router::get, rt::time::sleep,
+    Control, Path, Request, Router, Worker, error::PathError, router::get, rt::time::sleep,
 };
 use serde::Deserialize;
 use tracing_subscriber::EnvFilter;
@@ -27,8 +27,8 @@ async fn crash(_req: Request) -> &'static str {
     panic!("the handler broke")
 }
 
-async fn flush_metrics(shutdown: &ShutdownHandle) {
-    shutdown.triggered().await;
+async fn flush_metrics(control: &Control) {
+    control.shutdown_triggered().await;
     sleep(Duration::from_millis(200)).await;
 }
 

@@ -8,7 +8,7 @@ use futures::{FutureExt, StreamExt, future::LocalBoxFuture};
 use futures_concurrency::{future::FutureGroup, prelude::*};
 use tracing::{error, info, warn};
 
-use crate::{runtime, shutdown::ShutdownHandle, worker::panic_message};
+use crate::{runtime, shutdown::Control, worker::panic_message};
 
 /// A task's future, made by `start`, and where the application passed it to `Server::spawn`.
 type StartedTask<'h> = (LocalBoxFuture<'h, ()>, &'static Location<'static>);
@@ -17,7 +17,7 @@ type StartedTask<'h> = (LocalBoxFuture<'h, ()>, &'static Location<'static>);
 pub trait PendingTasks {
     fn is_empty(&self) -> bool;
 
-    fn start<'h>(self, shutdown: &'h ShutdownHandle, tasks: &mut Vec<StartedTask<'h>>)
+    fn start<'h>(self, control: &'h Control, tasks: &mut Vec<StartedTask<'h>>)
     where
         Self: 'h;
 }
@@ -27,7 +27,7 @@ impl PendingTasks for () {
         true
     }
 
-    fn start<'h>(self, _shutdown: &'h ShutdownHandle, _tasks: &mut Vec<StartedTask<'h>>)
+    fn start<'h>(self, _control: &'h Control, _tasks: &mut Vec<StartedTask<'h>>)
     where
         Self: 'h,
     {
@@ -43,13 +43,13 @@ where
         false
     }
 
-    fn start<'h>(self, shutdown: &'h ShutdownHandle, tasks: &mut Vec<StartedTask<'h>>)
+    fn start<'h>(self, control: &'h Control, tasks: &mut Vec<StartedTask<'h>>)
     where
         Self: 'h,
     {
         let (before, PendingTask(task, location, _)) = self;
-        before.start(shutdown, tasks);
-        tasks.push((task.start(shutdown), location));
+        before.start(control, tasks);
+        tasks.push((task.start(control), location));
     }
 }
 
@@ -73,10 +73,10 @@ pub struct HandleForm;
     label = "not a server task",
     note = "a server task is a future (`async {{ .. }}`), an async closure without arguments \
             (`async || {{ .. }}`), or one that takes the server's handle: \
-            `async |shutdown: &ShutdownHandle| {{ .. }}`"
+            `async |control: &Control| {{ .. }}`"
 )]
 pub trait IntoServerTask<K> {
-    fn start<'h>(self, shutdown: &'h ShutdownHandle) -> LocalBoxFuture<'h, ()>
+    fn start<'h>(self, control: &'h Control) -> LocalBoxFuture<'h, ()>
     where
         Self: 'h;
 }
@@ -85,7 +85,7 @@ impl<F> IntoServerTask<FutureForm> for F
 where
     F: Future<Output = ()>,
 {
-    fn start<'h>(self, _shutdown: &'h ShutdownHandle) -> LocalBoxFuture<'h, ()>
+    fn start<'h>(self, _control: &'h Control) -> LocalBoxFuture<'h, ()>
     where
         Self: 'h,
     {
@@ -97,7 +97,7 @@ impl<F> IntoServerTask<NoArgsForm> for F
 where
     F: AsyncFnOnce(),
 {
-    fn start<'h>(self, _shutdown: &'h ShutdownHandle) -> LocalBoxFuture<'h, ()>
+    fn start<'h>(self, _control: &'h Control) -> LocalBoxFuture<'h, ()>
     where
         Self: 'h,
     {
@@ -107,13 +107,13 @@ where
 
 impl<F> IntoServerTask<HandleForm> for F
 where
-    F: AsyncFnOnce(&ShutdownHandle),
+    F: AsyncFnOnce(&Control),
 {
-    fn start<'h>(self, shutdown: &'h ShutdownHandle) -> LocalBoxFuture<'h, ()>
+    fn start<'h>(self, control: &'h Control) -> LocalBoxFuture<'h, ()>
     where
         Self: 'h,
     {
-        Box::pin(self(shutdown))
+        Box::pin(self(control))
     }
 }
 
@@ -123,16 +123,16 @@ enum End {
     Forced,
 }
 
-pub(crate) fn run(tasks: impl PendingTasks, shutdown: &ShutdownHandle, timeout: Duration) {
+pub(crate) fn run(tasks: impl PendingTasks, control: &Control, timeout: Duration) {
     runtime::block_on(async {
-        let ready = shutdown.wait_ready().map(|_| true);
-        let stopped = shutdown.triggered().map(|_| false);
-        if !(ready, stopped).race().await || shutdown.is_triggered() {
+        let ready = control.workers_ready().map(|_| true);
+        let stopped = control.shutdown_triggered().map(|_| false);
+        if !(ready, stopped).race().await || control.is_shutdown_triggered() {
             return;
         }
 
         let mut started = Vec::new();
-        tasks.start(shutdown, &mut started);
+        tasks.start(control, &mut started);
         let mut group = FutureGroup::new();
         for (task, location) in started {
             info!(target: "monet::server::task", at = %location, "server task started");
@@ -160,11 +160,11 @@ pub(crate) fn run(tasks: impl PendingTasks, shutdown: &ShutdownHandle, timeout: 
             End::Done
         };
         let deadline = async {
-            shutdown.triggered().await;
+            control.shutdown_triggered().await;
             runtime::sleep(timeout).await;
             End::Timeout
         };
-        let forced = shutdown.wait_forced().map(|_| End::Forced);
+        let forced = control.shutdown_forced().map(|_| End::Forced);
 
         let end = (done, deadline, forced).race().await;
         let left = group.len();

@@ -1,4 +1,4 @@
-use crate::{runtime, shutdown::ShutdownHandle};
+use crate::{runtime, shutdown::Control};
 use futures::channel::mpsc as futures_mpsc;
 use mio::{Events, Interest, Poll, Token, Waker, event::Source, net::TcpListener};
 use socket2::{Domain, Protocol, SockRef, Socket, Type};
@@ -191,7 +191,7 @@ impl Acceptor {
         mut self,
         mut listeners: Vec<Listener>,
         ready_rx: mpsc::Receiver<()>,
-        shutdown: &ShutdownHandle,
+        control: &Control,
     ) {
         let n = self.workers.len();
         let started = ready_rx.iter().take(n).count();
@@ -201,7 +201,7 @@ impl Acceptor {
                 "{} of {n} workers failed to start; shutting down",
                 n - started
             );
-            shutdown.force();
+            control.force_shutdown();
             return;
         }
 
@@ -209,18 +209,18 @@ impl Acceptor {
             info!(target: "monet::server", "listening on {listener}");
         }
         info!(target: "monet::server", "started {n} worker(s) on {}", runtime::RUNTIME_NAME);
-        shutdown.mark_ready();
+        control.mark_workers_ready();
 
-        if let Err(e) = self.accept(&mut listeners, shutdown) {
+        if let Err(e) = self.accept(&mut listeners, control) {
             error!(target: "monet::server", "cannot accept connections: {e}");
         }
     }
 
     /// Accepts connections on every listener until the server drains. Each listener is registered
     /// with the poll under its index.
-    fn accept(&mut self, listeners: &mut [Listener], shutdown: &ShutdownHandle) -> io::Result<()> {
+    fn accept(&mut self, listeners: &mut [Listener], control: &Control) -> io::Result<()> {
         let mut poll = Poll::new()?;
-        shutdown.set_waker(Waker::new(poll.registry(), WAKE)?);
+        control.set_waker(Waker::new(poll.registry(), WAKE)?);
         for (key, listener) in listeners.iter_mut().enumerate() {
             poll.registry()
                 .register(listener.source(), Token(key), Interest::READABLE)?;
@@ -230,7 +230,7 @@ impl Acceptor {
         let mut ready = Vec::new();
         let mut failed = Vec::new();
         loop {
-            if shutdown.is_triggered() {
+            if control.is_shutdown_triggered() {
                 return Ok(());
             }
             // Readiness is edge-triggered, so a listener that failed gets no new event for the
@@ -308,21 +308,21 @@ mod tests {
 
     /// Runs the accept loop on `listener` until a stream reaches the worker, or 5 seconds pass.
     fn accept_one(listener: Listener) -> Option<Stream> {
-        let shutdown = ShutdownHandle::new();
+        let control = Control::new();
         let (mut acceptor, mut inboxes) = channels(1);
         let mut inbox = inboxes.remove(0);
         let stopper = thread::spawn({
-            let shutdown = shutdown.clone();
+            let control = control.clone();
             move || {
                 let stream = (0..500).find_map(|_| {
                     thread::sleep(Duration::from_millis(10));
                     inbox.try_recv().ok()
                 });
-                shutdown.trigger();
+                control.trigger_shutdown();
                 stream
             }
         });
-        acceptor.accept(&mut [listener], &shutdown).unwrap();
+        acceptor.accept(&mut [listener], &control).unwrap();
         stopper.join().unwrap()
     }
 

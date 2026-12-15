@@ -167,17 +167,17 @@ Three methods change what starts the stop:
   and timer futures.
 - [`disable_signal`](Server::disable_signal) leaves `SIGINT` and `SIGTERM` to the rest of the
   process, which suits tests and apps that handle signals themselves.
-- [`shutdown_handle`](Server::shutdown_handle) gives a [`ShutdownHandle`](crate::ShutdownHandle)
-  that starts a graceful stop, or an immediate one, from any thread:
+- [`control`](Server::control) gives a [`Control`](crate::Control) that starts a graceful
+  shutdown, or an immediate one, from any thread:
 
 ```rust,no_run
 use monet::{Router, Server};
 
 let server = Server::new(Router::new).bind("127.0.0.1:3000");
-let shutdown = server.shutdown_handle();
+let control = server.control();
 std::thread::spawn(move || {
     // stop once a deploy script asks for it
-    shutdown.trigger();
+    control.trigger_shutdown();
 });
 server.run();
 ```
@@ -186,14 +186,14 @@ server.run();
 
 [`spawn`](Server::spawn) runs a task alongside the server, once every worker has started. A server
 task is a future, an async closure without arguments, or one that takes the server's
-`&ShutdownHandle`, so it can tell when the server stops. It suits work that belongs to the whole
+`&Control`, so it can tell when the server stops. It suits work that belongs to the whole
 server, such as a cleanup loop or a message once the server is ready:
 
 ```rust,no_run
-use monet::{Router, Server, ShutdownHandle};
+use monet::{Control, Router, Server};
 
-async fn cleanup(shutdown: &ShutdownHandle) {
-    shutdown.triggered().await;
+async fn cleanup(control: &Control) {
+    control.shutdown_triggered().await;
     println!("cleaning up before the server stops");
 }
 

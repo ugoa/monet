@@ -2,7 +2,7 @@
 
 A graceful stop finishes the requests in flight, up to `shutdown_timeout`, then drops the rest.
 Ctrl-C or SIGTERM starts one, and a second Ctrl-C stops at once. A handler can start one with the
-`ShutdownHandle` state, which every worker has.
+`Control` state, which every worker has.
 
 ## Usage
 
