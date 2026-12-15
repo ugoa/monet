@@ -21,7 +21,6 @@ use crate::runtime;
 
 pub(crate) struct ShutdownContext {
     pub(crate) control: Arc<Control>,
-    pub(crate) os_signal: bool,
     pub(crate) timeout: Duration,
 }
 
@@ -178,8 +177,18 @@ fn servers() -> std::sync::MutexGuard<'static, Vec<Weak<Control>>> {
     SERVERS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// The registered servers whose workers have all started. A signal before then ends the process,
+/// as a graceful stop would wait for an app factory that may never return.
+fn started_servers() -> Vec<Arc<Control>> {
+    servers()
+        .iter()
+        .filter_map(Weak::upgrade)
+        .filter(|control| control.ready.has_fired())
+        .collect()
+}
+
 fn on_signal() {
-    let running: Vec<_> = servers().iter().filter_map(Weak::upgrade).collect();
+    let running = started_servers();
     if running.is_empty() {
         // The shell's exit status for a process stopped by SIGINT: 128 + 2.
         std::process::exit(130);
@@ -193,5 +202,22 @@ fn on_signal() {
             info!(target: "monet::server", "stopping gracefully; signal again to stop now");
             shutdown.start();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_signal_skips_a_server_until_its_workers_have_started() {
+        let control = Control::new();
+        servers().push(Arc::downgrade(&control));
+        let _guard = SignalGuard(Arc::downgrade(&control));
+        let listed = || started_servers().iter().any(|c| Arc::ptr_eq(c, &control));
+
+        assert!(!listed());
+        control.ready.fire();
+        assert!(listed());
     }
 }

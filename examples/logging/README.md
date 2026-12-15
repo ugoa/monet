@@ -39,7 +39,7 @@ Then press Ctrl+C. The output, without timestamps:
 DEBUG monet::worker: worker 0 is ready
 DEBUG monet::worker: worker 1 is ready
  INFO monet::server: listening on http://127.0.0.1:9527
- INFO monet::server: started 2 worker(s) on tokio; press Ctrl+C to stop
+ INFO monet::server: started 2 worker(s) on tokio
  INFO monet::server::task: server task started at=examples/logging/src/main.rs:55:6
  INFO monet::request: GET /signup 200 133.1µs
  INFO monet::worker::task: task 1 started at=examples/logging/src/main.rs:9:12

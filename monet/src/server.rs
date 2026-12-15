@@ -17,7 +17,10 @@ use self::task::{IntoServerTask, PendingTask, PendingTasks};
 
 use crate::{
     Router, acceptor,
-    shutdown::{Control, ShutdownContext, ShutdownHandle, ShutdownSignal, watch_custom_signal},
+    shutdown::{
+        Control, ShutdownContext, ShutdownHandle, ShutdownSignal, watch_custom_signal,
+        watch_os_signal,
+    },
     state::State,
     worker,
 };
@@ -333,18 +336,18 @@ where
             .filter_map(acceptor::Listener::socket_file)
             .collect();
 
-        let os_signal = match self.shutdown_signal {
-            ShutdownSignal::Os => true,
+        match self.shutdown_signal {
+            ShutdownSignal::Os => {
+                watch_os_signal(&self.control);
+            }
             ShutdownSignal::Custom(signal) => {
                 watch_custom_signal(signal, &self.control);
-                false
             }
-            ShutdownSignal::None => false,
+            _ => (),
         };
 
         let shutdown_context = ShutdownContext {
             control: self.control,
-            os_signal,
             timeout: self.shutdown_timeout,
         };
         spawn_workers(
@@ -388,7 +391,7 @@ fn spawn_workers<R, F, B>(
     let (acceptor, inboxes) = acceptor::channels(core_ids.len());
     let (ready_tx, ready_rx) = mpsc::channel();
 
-    let _signal = thread::scope(|scope| {
+    thread::scope(|scope| {
         for (id, (core_id, inbox)) in core_ids.into_iter().zip(inboxes).enumerate() {
             let factory = Arc::clone(factory);
             let ready_tx = ready_tx.clone();
@@ -425,12 +428,7 @@ fn spawn_workers<R, F, B>(
         drop(ready_tx);
 
         let accept = move || {
-            let guard = acceptor.run(
-                listeners,
-                ready_rx,
-                &shutdown_context.control,
-                shutdown_context.os_signal,
-            );
+            acceptor.run(listeners, ready_rx, &shutdown_context.control);
             let control = &shutdown_context.control;
             if control.draining.has_fired() && !control.forced.has_fired() {
                 info!(
@@ -439,7 +437,6 @@ fn spawn_workers<R, F, B>(
                     shutdown_context.timeout
                 );
             }
-            guard
         };
 
         if tasks.is_empty() {

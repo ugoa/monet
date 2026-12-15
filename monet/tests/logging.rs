@@ -188,7 +188,6 @@ fn the_server_logs_when_it_starts_and_stops() {
             .unwrap_or_else(|| panic!("no {line:?} in order:\n{logs}"));
         rest = &rest[at + line.len()..];
     }
-    assert!(!logs.contains("press Ctrl+C"), "{logs}");
 }
 
 #[test]
