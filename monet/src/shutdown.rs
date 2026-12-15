@@ -28,7 +28,7 @@ pub(crate) struct ShutdownContext {
 pub struct ShutdownHandle(pub(crate) Arc<Control>);
 
 impl ShutdownHandle {
-    pub fn start(&self) {
+    pub fn trigger(&self) {
         self.0.draining.fire();
         if let Some(waker) = self.0.waker.get() {
             let _ = waker.wake();
@@ -37,10 +37,10 @@ impl ShutdownHandle {
 
     pub fn force(&self) {
         self.0.forced.fire();
-        self.start();
+        self.trigger();
     }
 
-    pub fn started(&self) -> impl Future<Output = ()> + Send + use<> {
+    pub fn triggered(&self) -> impl Future<Output = ()> + Send + use<> {
         self.0.draining.wait()
     }
 }
@@ -62,7 +62,7 @@ pub(crate) fn enter_worker(shutdown: ShutdownHandle) {
 /// Resolves when the server of this thread's worker starts a graceful stop, or `None` off a
 /// worker thread.
 pub(crate) fn worker_shutdown_started() -> Option<impl Future<Output = ()> + 'static> {
-    WORKER_SHUTDOWN.with_borrow(|shutdown| shutdown.as_ref().map(ShutdownHandle::started))
+    WORKER_SHUTDOWN.with_borrow(|shutdown| shutdown.as_ref().map(ShutdownHandle::triggered))
 }
 
 pub(crate) struct Control {
@@ -121,11 +121,11 @@ static SERVERS: Mutex<Vec<Arc<Control>>> = Mutex::new(Vec::new());
 
 /// Monet allows several servers to run in one process. When a later server tries to install the
 /// handler again, `ctrlc` returns `MultipleHandlers`. That is fine and the 2nd server is
-/// still added gets the signals as expected.
+/// still added and gets the signals as expected.
 ///
-/// However, if the app installs its own `ctrlc` handler before the server starts:
-/// then monet's `on_signal` is never installed, and `SIGINT` and `SIGTERM` won't stop the server.
-/// ```no_run
+/// However, if the app installs its own `ctrlc` handler before the server starts,
+/// monet's `on_signal` is never installed, and `SIGINT` and `SIGTERM` won't stop the server.
+/// ```
 /// fn main() {
 ///     ctrlc::set_handler(|| println!("bye")).unwrap();
 ///     Server::new(app).run();
@@ -162,14 +162,14 @@ pub(crate) type CustomSignalFn = Box<dyn FnOnce() -> LocalBoxFuture<'static, ()>
 pub(crate) fn watch_custom_signal(signal: CustomSignalFn, control: &Arc<Control>) {
     let shutdown = ShutdownHandle(Arc::clone(control));
     thread::spawn(move || {
-        let stopped = shutdown.started();
+        let stopped = shutdown.triggered();
         let signal = signal();
         if runtime::block_on((signal.map(|_| true), stopped.map(|_| false)).race()) {
             info!(
                 target: "monet::server",
                 "the shutdown signal fired; stopping gracefully"
             );
-            shutdown.start();
+            shutdown.trigger();
         }
     });
 }
@@ -189,7 +189,7 @@ fn servers() -> std::sync::MutexGuard<'static, Vec<Arc<Control>>> {
 
 /// The registered servers whose workers have all started. A signal before then ends the process,
 /// as a graceful stop would wait for an app factory that may never return.
-fn started_servers() -> Vec<Arc<Control>> {
+fn ready_servers() -> Vec<Arc<Control>> {
     servers()
         .iter()
         .filter(|control| control.ready.has_fired())
@@ -198,19 +198,18 @@ fn started_servers() -> Vec<Arc<Control>> {
 }
 
 fn on_signal() {
-    let running = started_servers();
-    if running.is_empty() {
-        // The shell's exit status for a process stopped by SIGINT: 128 + 2.
+    let ready_servers = ready_servers();
+    if ready_servers.is_empty() {
         std::process::exit(130);
     }
-    for control in running {
+    for control in ready_servers {
         let shutdown = ShutdownHandle(control);
         if shutdown.0.draining.has_fired() {
             warn!(target: "monet::server", "stopping now");
             shutdown.force();
         } else {
             info!(target: "monet::server", "stopping gracefully; signal again to stop now");
-            shutdown.start();
+            shutdown.trigger();
         }
     }
 }
@@ -224,7 +223,7 @@ mod tests {
         let control = Control::new();
         servers().push(Arc::clone(&control));
         let _guard = SignalGuard(Arc::clone(&control));
-        let listed = || started_servers().iter().any(|c| Arc::ptr_eq(c, &control));
+        let listed = || ready_servers().iter().any(|c| Arc::ptr_eq(c, &control));
 
         assert!(!listed());
         control.ready.fire();

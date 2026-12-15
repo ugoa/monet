@@ -171,7 +171,7 @@ fn the_server_logs_when_it_starts_and_stops() {
         .write_all(b"GET / HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n")
         .unwrap();
     let _ = stream.read_to_end(&mut Vec::new());
-    shutdown.start();
+    shutdown.trigger();
     running.join().unwrap();
 
     let logs = wait_for_log("monet::server: stopped\n");
@@ -211,7 +211,7 @@ fn server_and_worker_tasks_are_logged_with_where_they_were_started() {
         .unwrap();
     let _ = stream.read_to_end(&mut Vec::new());
     wait_for_log("the task broke");
-    shutdown.start();
+    shutdown.trigger();
     running.join().unwrap();
 
     let logs = wait_for_log("server task finished");

@@ -157,7 +157,7 @@ fn serve(
 }
 
 fn stop(shutdown: &ShutdownHandle, stopped: &mpsc::Receiver<()>) {
-    shutdown.start();
+    shutdown.trigger();
     stopped
         .recv_timeout(Duration::from_secs(5))
         .expect("`run` didn't return");
@@ -398,7 +398,7 @@ fn a_draining_server_finishes_an_http2_request_in_flight() {
         let mut client = Client::connect(39684, &[H2]).await;
         let in_flight = tokio::spawn(async move { client.get("/draining").await });
         tokio::time::sleep(Duration::from_millis(100)).await;
-        shutdown.start();
+        shutdown.trigger();
         tokio::time::sleep(Duration::from_millis(100)).await;
         assert!(!in_flight.is_finished());
         DRAINING.open();

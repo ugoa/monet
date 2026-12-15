@@ -318,7 +318,7 @@ mod tests {
                     thread::sleep(Duration::from_millis(10));
                     inbox.try_recv().ok()
                 });
-                ShutdownHandle(control).start();
+                ShutdownHandle(control).trigger();
                 stream
             }
         });

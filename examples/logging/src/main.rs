@@ -28,7 +28,7 @@ async fn crash(_req: Request) -> &'static str {
 }
 
 async fn flush_metrics(shutdown: &ShutdownHandle) {
-    shutdown.started().await;
+    shutdown.triggered().await;
     sleep(Duration::from_millis(200)).await;
 }
 

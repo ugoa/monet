@@ -380,7 +380,7 @@ fn an_open_socket_can_close_itself_when_the_server_stops() {
     let (mut socket, _) = tungstenite::client("ws://127.0.0.1:39669/", connect(39669)).unwrap();
     assert_eq!(socket.read().unwrap(), Message::text("open"));
     let start = Instant::now();
-    shutdown.start();
+    shutdown.trigger();
 
     let Message::Close(Some(frame)) = socket.read().unwrap() else {
         panic!("expected a close frame");

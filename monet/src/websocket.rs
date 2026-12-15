@@ -393,7 +393,7 @@ impl WebSocket {
     /// work, and then [`close`](Self::close) itself, usually with [`CloseCode::Away`]. The future
     /// doesn't borrow the socket.
     pub fn shutdown_started(&self) -> impl Future<Output = ()> + 'static {
-        self.shutdown.started()
+        self.shutdown.triggered()
     }
 
     /// The subprotocol chosen during the handshake, if any.

@@ -8,7 +8,7 @@ async fn slow(_req: Request) -> &'static str {
 }
 
 async fn quit(_req: Request, shutdown: &ShutdownHandle) -> &'static str {
-    shutdown.start();
+    shutdown.trigger();
     "stopping\n"
 }
 

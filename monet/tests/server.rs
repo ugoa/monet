@@ -296,7 +296,7 @@ mod stopping {
     }
 
     async fn quit(_req: Request, shutdown: &ShutdownHandle) -> &'static str {
-        shutdown.start();
+        shutdown.trigger();
         "bye"
     }
 
@@ -304,7 +304,7 @@ mod stopping {
 
     async fn watch(_req: Request, worker: &Worker) -> &'static str {
         worker.spawn(async |shutdown: &ShutdownHandle| {
-            shutdown.started().await;
+            shutdown.triggered().await;
             WATCH_DONE.store(true, Ordering::SeqCst);
         });
         "watching"
@@ -313,7 +313,7 @@ mod stopping {
     async fn stop_later(_req: Request, worker: &Worker) -> &'static str {
         worker.spawn(async |shutdown: &ShutdownHandle| {
             sleep(Duration::from_millis(100)).await;
-            shutdown.start();
+            shutdown.trigger();
         });
         "stopping soon"
     }
@@ -391,7 +391,7 @@ mod stopping {
             seen.push_str(&String::from_utf8_lossy(&buf[..n]));
         }
 
-        shutdown.start();
+        shutdown.trigger();
         let rest = read_all(&mut stream);
         assert!(rest.ends_with("0\r\n\r\n"), "the body didn't end: {rest:?}");
         assert!(stopped(&rx, Duration::from_secs(5)) < Duration::from_secs(2));
@@ -402,7 +402,7 @@ mod stopping {
         let (shutdown, rx) = serve(39604, |s| s);
         assert_eq!(get_and_close(connect(39604)), "ok");
 
-        shutdown.start();
+        shutdown.trigger();
         stopped(&rx, Duration::from_secs(5));
         assert!(TcpStream::connect(("127.0.0.1", 39604)).is_err());
     }
@@ -414,7 +414,7 @@ mod stopping {
         send(&mut stream, "/slow");
         thread::sleep(Duration::from_millis(100));
 
-        shutdown.start();
+        shutdown.trigger();
         let response = read_all(&mut stream);
         assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
         assert!(response.contains("connection: close"), "{response}");
@@ -430,7 +430,7 @@ mod stopping {
         let mut buf = [0; 512];
         assert!(stream.read(&mut buf).unwrap() > 0);
 
-        shutdown.start();
+        shutdown.trigger();
         assert_eq!(
             read_all(&mut stream),
             "",
@@ -472,7 +472,7 @@ mod stopping {
         send(&mut stream, "/");
         thread::sleep(Duration::from_millis(100));
 
-        shutdown.start();
+        shutdown.trigger();
         let took = stopped(&rx, Duration::from_secs(5));
         assert!(took >= Duration::from_millis(250), "stopped after {took:?}");
         assert!(FOREVER_DROPPED.load(Ordering::SeqCst));
@@ -513,7 +513,7 @@ mod stopping {
         let mut buf = [0; 512];
         assert!(stream.read(&mut buf).unwrap() > 0);
 
-        shutdown.start();
+        shutdown.trigger();
         assert!(stopped(&rx, Duration::from_secs(5)) < Duration::from_secs(2));
         assert!(WATCH_DONE.load(Ordering::SeqCst));
     }
@@ -593,7 +593,7 @@ mod stopping {
         });
         assert_eq!(get_and_close(connect(39613)), "ok");
 
-        shutdown.start();
+        shutdown.trigger();
         stopped(&rx, Duration::from_secs(5));
         let start = Instant::now();
         while !DROPPED.load(Ordering::SeqCst) {
@@ -619,7 +619,7 @@ mod stopping {
             let _ = tx.send(());
         });
 
-        shutdown.start();
+        shutdown.trigger();
         stopped(&rx, Duration::from_secs(5));
     }
 }
@@ -686,7 +686,7 @@ mod server_task {
             async move |shutdown: &ShutdownHandle| {
                 runs.set(runs.get() + 1);
                 seen_tx.send(thread::current().id() == caller).unwrap();
-                shutdown.start();
+                shutdown.trigger();
             }
         });
         assert!(seen_rx.recv_timeout(Duration::from_secs(5)).unwrap());
@@ -699,7 +699,7 @@ mod server_task {
         let (_shutdown, rx) = serve(39622, Duration::from_secs(30), move || {
             async move |shutdown: &ShutdownHandle| {
                 body_tx.send(get_and_close(connect(39622))).unwrap();
-                shutdown.start();
+                shutdown.trigger();
             }
         });
         assert_eq!(body_rx.recv_timeout(Duration::from_secs(5)).unwrap(), "ok");
@@ -712,13 +712,13 @@ mod server_task {
     fn a_graceful_shutdown_waits_for_a_task() {
         let (shutdown, rx) = serve(39623, Duration::from_secs(30), || {
             async |shutdown: &ShutdownHandle| {
-                shutdown.started().await;
+                shutdown.triggered().await;
                 sleep(Duration::from_millis(200)).await;
                 FINISHED.store(true, Ordering::SeqCst);
             }
         });
         get_and_close(connect(39623));
-        shutdown.start();
+        shutdown.trigger();
         stopped(&rx, Duration::from_secs(5));
         assert!(FINISHED.load(Ordering::SeqCst));
     }
@@ -729,7 +729,7 @@ mod server_task {
             async |_: &ShutdownHandle| pending::<()>().await
         });
         get_and_close(connect(39624));
-        shutdown.start();
+        shutdown.trigger();
         assert!(stopped(&rx, Duration::from_secs(5)) < Duration::from_secs(2));
     }
 
@@ -750,7 +750,7 @@ mod server_task {
         });
         thread::sleep(Duration::from_millis(100));
         assert_eq!(get_and_close(connect(39626)), "ok");
-        shutdown.start();
+        shutdown.trigger();
         stopped(&rx, Duration::from_secs(5));
     }
 
@@ -771,7 +771,7 @@ mod server_task {
 
         future_rx.recv_timeout(Duration::from_secs(5)).unwrap();
         closure_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        shutdown.start();
+        shutdown.trigger();
         stopped(&rx, Duration::from_secs(5));
     }
 
@@ -788,7 +788,7 @@ mod server_task {
                 .spawn(async |shutdown: &ShutdownHandle| {
                     assert_eq!(greeting, "hello");
                     runs.set(runs.get() + 1);
-                    shutdown.start();
+                    shutdown.trigger();
                 })
                 .run();
             if runs.get() == 1 {
@@ -816,7 +816,7 @@ mod server_task {
             let server = Server::new(router as fn() -> Router)
                 .disable_signal()
                 .spawn(async |_: &ShutdownHandle| STARTED.store(true, Ordering::SeqCst));
-            server.shutdown_handle().start();
+            server.shutdown_handle().trigger();
             server.bind(("127.0.0.1", 39627)).workers(1).run();
             let _ = tx.send(());
         });
@@ -885,7 +885,7 @@ mod unix_socket {
     }
 
     fn stop(shutdown: &ShutdownHandle, stopped: &mpsc::Receiver<()>) {
-        shutdown.start();
+        shutdown.trigger();
         stopped
             .recv_timeout(Duration::from_secs(5))
             .expect("`run` didn't return");
@@ -950,7 +950,7 @@ mod unix_socket {
             .bind_unix(path)
             .workers(1)
             .disable_signal();
-        server.shutdown_handle().start();
+        server.shutdown_handle().trigger();
         let panic = catch_unwind(AssertUnwindSafe(|| server.run())).unwrap_err();
         panic.downcast_ref::<String>().cloned().unwrap_or_default()
     }

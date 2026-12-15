@@ -177,7 +177,7 @@ let server = Server::new(Router::new).bind("127.0.0.1:3000");
 let shutdown = server.shutdown_handle();
 std::thread::spawn(move || {
     // stop once a deploy script asks for it
-    shutdown.start();
+    shutdown.trigger();
 });
 server.run();
 ```
@@ -193,7 +193,7 @@ server, such as a cleanup loop or a message once the server is ready:
 use monet::{Router, Server, ShutdownHandle};
 
 async fn cleanup(shutdown: &ShutdownHandle) {
-    shutdown.started().await;
+    shutdown.triggered().await;
     println!("cleaning up before the server stops");
 }
 

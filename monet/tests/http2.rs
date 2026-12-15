@@ -55,7 +55,7 @@ fn serve(
             shutdown: &ShutdownHandle,
         ) -> Result<monet::grpc::Reply<Bytes>, monet::grpc::Status> {
             let message: Bytes = req.into_grpc().await?;
-            shutdown.started().await;
+            shutdown.triggered().await;
             Ok(monet::grpc::Reply::new(message))
         }
         // Replies with the messages it receives, as raw bytes.
@@ -103,7 +103,7 @@ fn serve(
 }
 
 fn stop(shutdown: &ShutdownHandle, stopped: &mpsc::Receiver<()>) {
-    shutdown.start();
+    shutdown.trigger();
     stopped
         .recv_timeout(Duration::from_secs(5))
         .expect("`run` didn't return");
@@ -337,7 +337,7 @@ fn a_grpc_reply_stream_ends_with_unavailable_when_the_server_stops_but_a_reply_d
             bodies.push((path, body));
         }
 
-        shutdown.start();
+        shutdown.trigger();
         for (path, body) in bodies {
             let rest = body.collect().await.unwrap();
             assert_eq!(rest.trailers().unwrap()["grpc-status"], "14", "{path}");

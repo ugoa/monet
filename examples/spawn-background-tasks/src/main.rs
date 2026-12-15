@@ -57,7 +57,7 @@ async fn heartbeat(shutdown: &ShutdownHandle) {
         true
     };
     let stop = async || {
-        shutdown.started().await;
+        shutdown.triggered().await;
         false
     };
     while (tick(), stop()).race().await {
