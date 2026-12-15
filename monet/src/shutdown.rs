@@ -119,11 +119,24 @@ impl Signal {
 
 static SERVERS: Mutex<Vec<Weak<Control>>> = Mutex::new(Vec::new());
 
+/// Monet allows multiple Server instance to run, when a second server trying
+/// to install again the handler, ctrlc throws MultipleHandlers error,
+/// we take this as normal situation and register the 2nd server to the list
+/// so later when shutdown signal received it will still notified.
+///
+/// However, if user installs the handler before the Server,
+/// ```no_run
+/// fn main() {
+///     ctrlc::set_handler(|| println!("bye")).unwrap();
+///     Server::new(app).run();
+/// ```
+/// The server's handler will not be registered and user won't be able to shutdown
+/// via OS signals (SIGINT, SIGTERM)
 pub(crate) fn watch_os_signal(control: &Arc<Control>) -> SignalGuard {
     match ctrlc::set_handler(on_signal) {
-        // Either an earlier run installed `on_signal`, which also serves this server, or the app
-        // installed its own handler, which then owns `SIGINT` and `SIGTERM`.
-        Ok(()) | Err(ctrlc::Error::MultipleHandlers) => {}
+        Ok(()) | Err(ctrlc::Error::MultipleHandlers) => {
+            warn!("A previous shutddown handler has been registered already")
+        }
         Err(e) => panic!(
             "cannot handle SIGINT and SIGTERM: {e}; call `disable_signal` to run without them"
         ),
