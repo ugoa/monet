@@ -21,8 +21,6 @@ struct Search {
     year: Option<u32>,
 }
 
-// `QUERY` asks for data like `GET`, but its query is in the body: here JSON or a form. Any other
-// content type gets `415 Unsupported Media Type` from `into_form`.
 async fn search(req: Request) -> Result<String> {
     let is_json = req
         .headers()
