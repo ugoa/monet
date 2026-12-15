@@ -1,7 +1,6 @@
 use std::{
     marker::PhantomData,
     panic::{AssertUnwindSafe, Location},
-    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -9,11 +8,7 @@ use futures::{FutureExt, StreamExt, future::LocalBoxFuture};
 use futures_concurrency::{future::FutureGroup, prelude::*};
 use tracing::{error, info, warn};
 
-use crate::{
-    runtime,
-    shutdown::{Control, ShutdownHandle},
-    worker::panic_message,
-};
+use crate::{runtime, shutdown::ShutdownHandle, worker::panic_message};
 
 /// A task's future, made by `start`, and where the application passed it to `Server::spawn`.
 type StartedTask<'h> = (LocalBoxFuture<'h, ()>, &'static Location<'static>);
@@ -128,17 +123,16 @@ enum End {
     Forced,
 }
 
-pub(crate) fn run(tasks: impl PendingTasks, control: &Arc<Control>, timeout: Duration) {
+pub(crate) fn run(tasks: impl PendingTasks, shutdown: &ShutdownHandle, timeout: Duration) {
     runtime::block_on(async {
-        let ready = control.ready.wait().map(|_| true);
-        let stopped = control.draining.wait().map(|_| false);
-        if !(ready, stopped).race().await || control.draining.has_fired() {
+        let ready = shutdown.wait_ready().map(|_| true);
+        let stopped = shutdown.triggered().map(|_| false);
+        if !(ready, stopped).race().await || shutdown.is_triggered() {
             return;
         }
 
-        let shutdown = ShutdownHandle(Arc::clone(control));
         let mut started = Vec::new();
-        tasks.start(&shutdown, &mut started);
+        tasks.start(shutdown, &mut started);
         let mut group = FutureGroup::new();
         for (task, location) in started {
             info!(target: "monet::server::task", at = %location, "server task started");
@@ -166,11 +160,11 @@ pub(crate) fn run(tasks: impl PendingTasks, control: &Arc<Control>, timeout: Dur
             End::Done
         };
         let deadline = async {
-            control.draining.wait().await;
+            shutdown.triggered().await;
             runtime::sleep(timeout).await;
             End::Timeout
         };
-        let forced = control.forced.wait().map(|_| End::Forced);
+        let forced = shutdown.wait_forced().map(|_| End::Forced);
 
         let end = (done, deadline, forced).race().await;
         let left = group.len();

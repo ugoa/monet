@@ -50,7 +50,7 @@ use http_body_util::BodyExt;
 
 use crate::{
     Request, Response, Router, ShutdownHandle, State, Worker, body::Body, response::ResponseFut,
-    shutdown::Control, worker::Queue,
+    worker::Queue,
 };
 
 /// Server types that the tests in `monet/tests` name, which the crate root does not export.
@@ -81,7 +81,7 @@ impl TestClient {
     pub fn new(app: impl IntoApp) -> Self {
         let (router, mut state) = app.into_app();
         if !state.contains::<ShutdownHandle>() {
-            state = state.add(ShutdownHandle(Control::new()));
+            state = state.add(ShutdownHandle::new());
         }
         let (worker, queue) = Worker::new();
         let state = state.add(worker);

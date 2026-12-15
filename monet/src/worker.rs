@@ -7,10 +7,7 @@ use std::{
     panic::{AssertUnwindSafe, Location},
     pin::{Pin, pin},
     rc::Rc,
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::atomic::{AtomicU64, Ordering},
     task::{Context, Poll, Waker},
     time::{Duration, Instant},
 };
@@ -27,7 +24,7 @@ use tracing::{debug, error, info, warn};
 use crate::{
     IntoResponse, Router, acceptor, runtime,
     server::IntoApp,
-    shutdown::{Control, ShutdownHandle},
+    shutdown::ShutdownHandle,
     state::{State, StateType},
     stream::StreamExt,
 };
@@ -219,17 +216,17 @@ pub fn run<R>(
     init: impl Future<Output = R>,
     mut inbox: acceptor::Inbox,
     ready_tx: std::sync::mpsc::Sender<()>,
-    control: &Arc<Control>,
+    shutdown: &ShutdownHandle,
     timeout: Duration,
     config: ConnectionConfig,
 ) where
     R: IntoApp,
 {
-    crate::shutdown::enter_worker(ShutdownHandle(Arc::clone(control)));
+    crate::shutdown::enter_worker(shutdown.clone());
     let app = async {
         let (router, mut state) = init.await.into_app();
         if !state.contains::<ShutdownHandle>() {
-            state = state.add(ShutdownHandle(Arc::clone(control)));
+            state = state.add(shutdown.clone());
         }
         let (worker, queue) = Worker::new();
         let state = state.add(worker);
@@ -246,7 +243,7 @@ pub fn run<R>(
         let mut drain_tx = Some(drain_tx);
         let drain = drain_rx.shared();
         let mut deadline: Option<LocalBoxFuture<'static, ()>> = None;
-        let mut forced = pin!(control.forced.wait());
+        let mut forced = pin!(shutdown.wait_forced());
 
         debug!(target: "monet::worker", "worker {id} is ready");
         let _ = ready_tx.send(());

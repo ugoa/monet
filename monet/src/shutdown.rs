@@ -19,9 +19,18 @@ use tracing::{info, warn};
 use crate::runtime;
 
 #[derive(Clone)]
-pub struct ShutdownHandle(pub(crate) Arc<Control>);
+pub struct ShutdownHandle(Arc<Control>);
 
 impl ShutdownHandle {
+    pub(crate) fn new() -> Self {
+        Self(Arc::new(Control {
+            ready: Signal::new(),
+            draining: Signal::new(),
+            forced: Signal::new(),
+            waker: OnceLock::new(),
+        }))
+    }
+
     pub fn trigger(&self) {
         self.0.draining.fire();
         if let Some(waker) = self.0.waker.get() {
@@ -36,6 +45,41 @@ impl ShutdownHandle {
 
     pub fn triggered(&self) -> impl Future<Output = ()> + Send + use<> {
         self.0.draining.wait()
+    }
+
+    pub(crate) fn is_triggered(&self) -> bool {
+        self.0.draining.has_fired()
+    }
+
+    pub(crate) fn is_forced(&self) -> bool {
+        self.0.forced.has_fired()
+    }
+
+    pub(crate) fn wait_forced(&self) -> impl Future<Output = ()> + Send + use<> {
+        self.0.forced.wait()
+    }
+
+    /// Marks that every worker has started.
+    pub(crate) fn mark_ready(&self) {
+        self.0.ready.fire();
+    }
+
+    pub(crate) fn is_ready(&self) -> bool {
+        self.0.ready.has_fired()
+    }
+
+    pub(crate) fn wait_ready(&self) -> impl Future<Output = ()> + Send + use<> {
+        self.0.ready.wait()
+    }
+
+    /// Sets the waker that `trigger` uses to wake the acceptor.
+    pub(crate) fn set_waker(&self, waker: mio::Waker) {
+        let _ = self.0.waker.set(waker);
+    }
+
+    /// Whether both handles stop the same server.
+    pub(crate) fn same_server(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
     }
 }
 
@@ -59,27 +103,17 @@ pub(crate) fn worker_shutdown_started() -> Option<impl Future<Output = ()> + 'st
     WORKER_SHUTDOWN.with_borrow(|shutdown| shutdown.as_ref().map(ShutdownHandle::triggered))
 }
 
-pub(crate) struct Control {
-    pub(crate) ready: Signal,
-    pub(crate) draining: Signal,
-    pub(crate) forced: Signal,
-    pub(crate) waker: OnceLock<mio::Waker>,
-}
-
-impl Control {
-    pub(crate) fn new() -> Arc<Self> {
-        Arc::new(Self {
-            ready: Signal::new(),
-            draining: Signal::new(),
-            forced: Signal::new(),
-            waker: OnceLock::new(),
-        })
-    }
+/// The stop state of one server, which every [`ShutdownHandle`] of that server shares.
+struct Control {
+    ready: Signal,
+    draining: Signal,
+    forced: Signal,
+    waker: OnceLock<mio::Waker>,
 }
 
 type Wait = Map<Shared<oneshot::Receiver<()>>, fn(Result<(), oneshot::Canceled>)>;
 
-pub(crate) struct Signal {
+struct Signal {
     fired: AtomicBool,
     sender: Mutex<Option<oneshot::Sender<()>>>,
     receiver: Shared<oneshot::Receiver<()>>,
@@ -95,23 +129,23 @@ impl Signal {
         }
     }
 
-    pub(crate) fn fire(&self) {
+    fn fire(&self) {
         self.fired.store(true, Ordering::Release);
         if let Some(sender) = self.sender.lock().unwrap_or_else(|e| e.into_inner()).take() {
             let _ = sender.send(());
         }
     }
 
-    pub(crate) fn has_fired(&self) -> bool {
+    fn has_fired(&self) -> bool {
         self.fired.load(Ordering::Acquire)
     }
 
-    pub(crate) fn wait(&self) -> Wait {
+    fn wait(&self) -> Wait {
         self.receiver.clone().map(|_| ())
     }
 }
 
-static SERVERS: Mutex<Vec<Arc<Control>>> = Mutex::new(Vec::new());
+static SERVERS: Mutex<Vec<ShutdownHandle>> = Mutex::new(Vec::new());
 
 /// Monet allows several servers to run in one process. When a later server tries to install the
 /// handler again, `ctrlc` returns `MultipleHandlers`. That is fine and the 2nd server is
@@ -125,15 +159,15 @@ static SERVERS: Mutex<Vec<Arc<Control>>> = Mutex::new(Vec::new());
 ///     Server::new(app).run();
 /// }
 /// ```
-pub(crate) fn watch_os_signal(control: &Arc<Control>) -> SignalGuard {
+pub(crate) fn watch_os_signal(shutdown: &ShutdownHandle) -> SignalGuard {
     match ctrlc::set_handler(on_signal) {
         Ok(()) | Err(ctrlc::Error::MultipleHandlers) => {}
         Err(e) => panic!(
             "cannot handle SIGINT and SIGTERM: {e}; call `disable_signal` to run without them"
         ),
     }
-    servers().push(Arc::clone(control));
-    SignalGuard(Arc::clone(control))
+    servers().push(shutdown.clone());
+    SignalGuard(shutdown.clone())
 }
 
 /// What starts a graceful stop, besides a [`ShutdownHandle`].
@@ -153,8 +187,8 @@ pub(crate) type CustomSignalFn = Box<dyn FnOnce() -> LocalBoxFuture<'static, ()>
 /// Starts a graceful stop when the future from
 /// [`Server::shutdown_signal`](crate::Server::shutdown_signal) returns. The future runs on a thread
 /// of its own, which ends when the server starts to stop for any reason.
-pub(crate) fn watch_custom_signal(signal: CustomSignalFn, control: &Arc<Control>) {
-    let shutdown = ShutdownHandle(Arc::clone(control));
+pub(crate) fn watch_custom_signal(signal: CustomSignalFn, shutdown: &ShutdownHandle) {
+    let shutdown = shutdown.clone();
     thread::spawn(move || {
         let stopped = shutdown.triggered();
         let signal = signal();
@@ -169,24 +203,24 @@ pub(crate) fn watch_custom_signal(signal: CustomSignalFn, control: &Arc<Control>
 }
 
 #[must_use = "the server leaves the OS signal handler's list when this is dropped"]
-pub(crate) struct SignalGuard(Arc<Control>);
+pub(crate) struct SignalGuard(ShutdownHandle);
 
 impl Drop for SignalGuard {
     fn drop(&mut self) {
-        servers().retain(|server| !Arc::ptr_eq(server, &self.0));
+        servers().retain(|server| !server.same_server(&self.0));
     }
 }
 
-fn servers() -> std::sync::MutexGuard<'static, Vec<Arc<Control>>> {
+fn servers() -> std::sync::MutexGuard<'static, Vec<ShutdownHandle>> {
     SERVERS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// The registered servers whose workers have all started. A signal before then ends the process,
 /// as a graceful stop would wait for an app factory that may never return.
-fn ready_servers() -> Vec<Arc<Control>> {
+fn ready_servers() -> Vec<ShutdownHandle> {
     servers()
         .iter()
-        .filter(|control| control.ready.has_fired())
+        .filter(|shutdown| shutdown.is_ready())
         .cloned()
         .collect()
 }
@@ -196,9 +230,8 @@ fn on_signal() {
     if ready_servers.is_empty() {
         std::process::exit(130);
     }
-    for control in ready_servers {
-        let shutdown = ShutdownHandle(control);
-        if shutdown.0.draining.has_fired() {
+    for shutdown in ready_servers {
+        if shutdown.is_triggered() {
             warn!(target: "monet::server", "stopping now");
             shutdown.force();
         } else {
@@ -214,13 +247,13 @@ mod tests {
 
     #[test]
     fn a_signal_skips_a_server_until_its_workers_have_started() {
-        let control = Control::new();
-        servers().push(Arc::clone(&control));
-        let _guard = SignalGuard(Arc::clone(&control));
-        let listed = || ready_servers().iter().any(|c| Arc::ptr_eq(c, &control));
+        let shutdown = ShutdownHandle::new();
+        servers().push(shutdown.clone());
+        let _guard = SignalGuard(shutdown.clone());
+        let listed = || ready_servers().iter().any(|s| s.same_server(&shutdown));
 
         assert!(!listed());
-        control.ready.fire();
+        shutdown.mark_ready();
         assert!(listed());
     }
 }
