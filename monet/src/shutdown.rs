@@ -24,9 +24,9 @@ pub struct ShutdownHandle(Arc<Control>);
 impl ShutdownHandle {
     pub(crate) fn new() -> Self {
         Self(Arc::new(Control {
-            ready: Signal::new(),
-            draining: Signal::new(),
-            forced: Signal::new(),
+            ready: Event::new(),
+            draining: Event::new(),
+            forced: Event::new(),
             waker: OnceLock::new(),
         }))
     }
@@ -103,23 +103,24 @@ pub(crate) fn worker_shutdown_started() -> Option<impl Future<Output = ()> + 'st
     WORKER_SHUTDOWN.with_borrow(|shutdown| shutdown.as_ref().map(ShutdownHandle::triggered))
 }
 
-/// The stop state of one server, which every [`ShutdownHandle`] of that server shares.
+/// The events that one server's threads fire and wait on: its workers are ready, and its stop was
+/// triggered or forced. Every [`ShutdownHandle`] of that server shares it.
 struct Control {
-    ready: Signal,
-    draining: Signal,
-    forced: Signal,
+    ready: Event,
+    draining: Event,
+    forced: Event,
     waker: OnceLock<mio::Waker>,
 }
 
 type Wait = Map<Shared<oneshot::Receiver<()>>, fn(Result<(), oneshot::Canceled>)>;
 
-struct Signal {
+struct Event {
     fired: AtomicBool,
     sender: Mutex<Option<oneshot::Sender<()>>>,
     receiver: Shared<oneshot::Receiver<()>>,
 }
 
-impl Signal {
+impl Event {
     fn new() -> Self {
         let (sender, receiver) = oneshot::channel();
         Self {
