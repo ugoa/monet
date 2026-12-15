@@ -11,15 +11,13 @@ use std::{
     time::Duration,
 };
 
-use futures::{FutureExt, future::LocalBoxFuture};
-use futures_concurrency::future::Race;
 use tracing::{debug, info, trace};
 
 use self::task::{IntoServerTask, PendingTask, PendingTasks};
 
 use crate::{
-    Router, acceptor, runtime,
-    shutdown::{Control, ShutdownContext, ShutdownHandle},
+    Router, acceptor,
+    shutdown::{Control, ShutdownContext, ShutdownHandle, ShutdownSignal, watch_custom_signal},
     state::State,
     worker,
 };
@@ -165,8 +163,6 @@ pub struct Server<F, A = Unbound, M = SyncFactory, B = ()> {
     tasks: B,
     _marker: PhantomData<fn() -> (A, M)>,
 }
-
-type ShutdownSignal = Box<dyn FnOnce() -> LocalBoxFuture<'static, ()> + Send>;
 
 impl<F, M> Server<F, Unbound, M>
 where
@@ -340,18 +336,7 @@ where
             .collect();
 
         if let Some(signal) = self.shutdown_signal {
-            let shutdown = ShutdownHandle(Arc::clone(&self.control));
-            thread::spawn(move || {
-                let stopped = shutdown.started();
-                let signal = signal();
-                if runtime::block_on((signal.map(|_| true), stopped.map(|_| false)).race()) {
-                    info!(
-                        target: "monet::server",
-                        "the shutdown signal fired; stopping gracefully"
-                    );
-                    shutdown.start();
-                }
-            });
+            watch_custom_signal(signal, &self.control);
         }
 
         let shutdown_context = ShutdownContext {

@@ -5,15 +5,19 @@ use std::{
         Arc, Mutex, OnceLock, Weak,
         atomic::{AtomicBool, Ordering},
     },
+    thread,
     time::Duration,
 };
 
 use futures::{
     FutureExt,
     channel::oneshot,
-    future::{Map, Shared},
+    future::{LocalBoxFuture, Map, Shared},
 };
+use futures_concurrency::future::Race;
 use tracing::{info, warn};
+
+use crate::runtime;
 
 pub(crate) struct ShutdownContext {
     pub(crate) control: Arc<Control>,
@@ -117,7 +121,7 @@ impl Signal {
 static SERVERS: Mutex<Vec<Weak<Control>>> = Mutex::new(Vec::new());
 static HANDLER: OnceLock<()> = OnceLock::new();
 
-pub(crate) fn watch_signals(control: &Arc<Control>) -> SignalGuard {
+pub(crate) fn watch_os_signals(control: &Arc<Control>) -> SignalGuard {
     HANDLER.get_or_init(|| {
         if let Err(e) = ctrlc::set_handler(on_signal) {
             warn!(
@@ -128,6 +132,28 @@ pub(crate) fn watch_signals(control: &Arc<Control>) -> SignalGuard {
     });
     servers().push(Arc::downgrade(control));
     SignalGuard(Arc::downgrade(control))
+}
+
+/// The future from [`Server::shutdown_signal`](crate::Server::shutdown_signal), made on the thread
+/// that polls it, so it needn't be `Send`.
+pub(crate) type ShutdownSignal = Box<dyn FnOnce() -> LocalBoxFuture<'static, ()> + Send>;
+
+/// Starts a graceful stop when the future from
+/// [`Server::shutdown_signal`](crate::Server::shutdown_signal) returns. The future runs on a thread
+/// of its own, which ends when the server starts to stop for any reason.
+pub(crate) fn watch_custom_signal(signal: ShutdownSignal, control: &Arc<Control>) {
+    let shutdown = ShutdownHandle(Arc::clone(control));
+    thread::spawn(move || {
+        let stopped = shutdown.started();
+        let signal = signal();
+        if runtime::block_on((signal.map(|_| true), stopped.map(|_| false)).race()) {
+            info!(
+                target: "monet::server",
+                "the shutdown signal fired; stopping gracefully"
+            );
+            shutdown.start();
+        }
+    });
 }
 
 pub(crate) struct SignalGuard(Weak<Control>);
