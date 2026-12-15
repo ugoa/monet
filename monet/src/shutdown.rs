@@ -6,7 +6,6 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     thread,
-    time::Duration,
 };
 
 use futures::{
@@ -18,11 +17,6 @@ use futures_concurrency::future::Race;
 use tracing::{info, warn};
 
 use crate::runtime;
-
-pub(crate) struct ShutdownContext {
-    pub(crate) control: Arc<Control>,
-    pub(crate) timeout: Duration,
-}
 
 #[derive(Clone)]
 pub struct ShutdownHandle(pub(crate) Arc<Control>);

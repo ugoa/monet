@@ -17,10 +17,7 @@ use self::task::{IntoServerTask, PendingTask, PendingTasks};
 
 use crate::{
     Router, acceptor,
-    shutdown::{
-        Control, ShutdownContext, ShutdownHandle, ShutdownSignal, watch_custom_signal,
-        watch_os_signal,
-    },
+    shutdown::{Control, ShutdownHandle, ShutdownSignal, watch_custom_signal, watch_os_signal},
     state::State,
     worker,
 };
@@ -346,19 +343,16 @@ where
             ShutdownSignal::None => None,
         };
 
-        let shutdown_context = ShutdownContext {
-            control: self.control,
-            timeout: self.shutdown_timeout,
-        };
         spawn_workers(
             core_ids,
             listeners,
             &Arc::new(app_factory),
             self.tasks,
-            &shutdown_context,
+            &self.control,
+            self.shutdown_timeout,
             self.connections,
         );
-        shutdown_context.control.draining.fire();
+        self.control.draining.fire();
         for path in socket_files {
             let _ = std::fs::remove_file(path);
         }
@@ -381,7 +375,8 @@ fn spawn_workers<R, F, B>(
     listeners: Vec<acceptor::Listener>,
     factory: &Arc<F>,
     tasks: B,
-    shutdown_context: &ShutdownContext,
+    control: &Arc<Control>,
+    timeout: Duration,
     connections: worker::ConnectionConfig,
 ) where
     B: PendingTasks,
@@ -419,7 +414,8 @@ fn spawn_workers<R, F, B>(
                     async move { factory().await },
                     inbox,
                     ready_tx,
-                    shutdown_context,
+                    control,
+                    timeout,
                     connections,
                 );
             });
@@ -428,13 +424,12 @@ fn spawn_workers<R, F, B>(
         drop(ready_tx);
 
         let accept = move || {
-            acceptor.run(listeners, ready_rx, &shutdown_context.control);
-            let control = &shutdown_context.control;
+            acceptor.run(listeners, ready_rx, control);
             if control.draining.has_fired() && !control.forced.has_fired() {
                 info!(
                     target: "monet::server",
                     "stopped accepting connections; waiting up to {:?} for open ones and tasks",
-                    shutdown_context.timeout
+                    timeout
                 );
             }
         };
@@ -443,7 +438,7 @@ fn spawn_workers<R, F, B>(
             accept()
         } else {
             let acceptor = scope.spawn(accept);
-            task::run(tasks, &shutdown_context.control, shutdown_context.timeout);
+            task::run(tasks, control, timeout);
             acceptor
                 .join()
                 .unwrap_or_else(|panic| std::panic::resume_unwind(panic))

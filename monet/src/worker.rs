@@ -27,7 +27,7 @@ use tracing::{debug, error, info, warn};
 use crate::{
     IntoResponse, Router, acceptor, runtime,
     server::IntoApp,
-    shutdown::{ShutdownContext, ShutdownHandle},
+    shutdown::{Control, ShutdownHandle},
     state::{State, StateType},
     stream::StreamExt,
 };
@@ -219,16 +219,17 @@ pub fn run<R>(
     init: impl Future<Output = R>,
     mut inbox: acceptor::Inbox,
     ready_tx: std::sync::mpsc::Sender<()>,
-    shutdown_context: &ShutdownContext,
+    control: &Arc<Control>,
+    timeout: Duration,
     config: ConnectionConfig,
 ) where
     R: IntoApp,
 {
-    crate::shutdown::enter_worker(ShutdownHandle(Arc::clone(&shutdown_context.control)));
+    crate::shutdown::enter_worker(ShutdownHandle(Arc::clone(control)));
     let app = async {
         let (router, mut state) = init.await.into_app();
         if !state.contains::<ShutdownHandle>() {
-            state = state.add(ShutdownHandle(Arc::clone(&shutdown_context.control)));
+            state = state.add(ShutdownHandle(Arc::clone(control)));
         }
         let (worker, queue) = Worker::new();
         let state = state.add(worker);
@@ -245,7 +246,7 @@ pub fn run<R>(
         let mut drain_tx = Some(drain_tx);
         let drain = drain_rx.shared();
         let mut deadline: Option<LocalBoxFuture<'static, ()>> = None;
-        let mut forced = pin!(shutdown_context.control.forced.wait());
+        let mut forced = pin!(control.forced.wait());
 
         debug!(target: "monet::worker", "worker {id} is ready");
         let _ = ready_tx.send(());
@@ -309,7 +310,7 @@ pub fn run<R>(
                     if let Some(drain_tx) = drain_tx.take() {
                         let _ = drain_tx.send(());
                     }
-                    deadline = Some(Box::pin(runtime::sleep(shutdown_context.timeout)));
+                    deadline = Some(Box::pin(runtime::sleep(timeout)));
                 }
                 Event::ConnectionClosed => (),
                 Event::TaskCompleted => (),
