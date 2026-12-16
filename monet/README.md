@@ -41,58 +41,92 @@ No shame to say it, but Monet is a direct inspiration from this post, and after 
 here is the first Rust framework that does not require the future to be Send or 'static anymore.
 
 How monet achieve this is through a [thread-per-core], aka share-nothing architechture, with
-[structured concurrency], it is multi-threaded, where each worker has its own runtime, router, state,
-handlers, middlewares
+[structured concurrency]. It is multi-threaded, where each worker has its own runtime, router, state,
+handlers, middlewares. And it use [futures_concurrency] to keep the futures scoped and wait them to
+finish. The most obvious improvement, as the example below shows, is that you can directly borrow state from
+handler, without having to wrap them as Arc<Mutex<T>> as what most of other frameworks requires to do.
+Besides this ergonoimc improvement, monet supports both Tokio and Compio(io_uring on Linux 5.19 after),
+and many other features such as:
 
+* HTTP/1.x and HTTP/2
+* TLS
+* Server-sent Event(SSE)
+* WebSocket
+* gRPC
+* Builtin middlewares, and extendable middleware system
+* Request parsers for Json, Form, Bytes and more
+* Multipart stream
+* Html template rendering
+* Static assets
+* Routing
+* HTTP `QUERY` Method
+* Cookies
+* Compression
 
-
-Most async Rust web servers run on a work-stealing runtime, such as tokio's multi-threaded one. A
-task can move to another thread at any `.await`, and a spawned task can outlive the code that
-started it, so futures must be `Send + 'static`. In practice that means wrapping state in `Arc` and
-`Mutex`, cloning the `Arc`s before every `async move`, and running into "future is not `Send`"
-errors. The borrow checker, the part of Rust that should make this easy, is turned off.
-
-In [Async Rust can be a pleasure to work with (without `Send + Sync + 'static`)][post],
-Evan Schwartz argues that both bounds can go. A thread-per-core runtime keeps each future on the
-thread that created it, so it doesn't need to be `Send`. Structured concurrency starts every future
-in a scope that waits for it to finish, so the future can borrow instead of being `'static`. The
-cost is coarser load balancing: work is spread per connection, not at every `.await`.
-
-monet is a web framework built on those two ideas. Each worker is a thread pinned to a core, with
-its own runtime, router and state, and a connection stays on the worker that accepted it. Handlers
-take their state as plain references, so a worker's state can be a `Cell` or a `RefCell`, and only
-what you choose to share between workers needs an `Arc`. A handler can run several futures at once
-that borrow the same state, a background task can borrow its worker's state, a server task
-can borrow locals from `main`, and a graceful shutdown waits for all of them before it exits.
+## Example
 
 ```rust
-use std::cell::Cell;
+use monet::{Path, Rendered, Request, Router, State, View, context, response::Result, router::get};
+use serde::{Deserialize, Serialize};
 
-use monet::{Request, Router, State, router::get};
+#[derive(Clone)]
+struct Config {
+    site_name: String,
+    db_url: String,
+}
 
-#[derive(Default)]
-struct Visits(Cell<u64>);
+struct Db {/* connections */}
 
-async fn home(_req: Request, visits: &Visits) -> String {
-    visits.0.set(visits.0.get() + 1);
-    format!("{} visit(s) on this worker\n", visits.0.get())
+#[derive(Serialize)]
+struct Order {/* fields */}
+
+impl Db {
+    async fn connect(_url: &str) -> Self {
+        todo!()
+    }
+    async fn orders(&self, _user_id: u64) -> Vec<Order> {
+        todo!()
+    }
+}
+
+#[derive(Deserialize)]
+struct UserId {
+    id: u64,
+}
+
+async fn orders(req: Request, db: &Db, config: &Config, view: &View) -> Result<Rendered> {
+    let Path(UserId { id }) = req.path()?;
+    let orders = db.orders(id).await;
+    let site = &config.site_name;
+    Ok(view.render("orders.html", context! { site, orders })?)
 }
 
 fn main() {
-    monet::Server::new(|| {
-        let state = State::new().add(Visits::default());
-        (Router::new().at("/", get(home)), state)
+    let config = Config {
+        site_name: "Shop".to_owned(),
+        db_url: "postgres://localhost/shop".to_owned(),
+    };
+    let view = View::new("templates");
+
+    monet::Server::new(async move || {
+        let router = Router::new().at("/users/{id}/orders", get(orders));
+        let state = State::new()
+            .add(Db::connect(&config.db_url).await)
+            .add(config.clone())
+            .add(view.clone());
+        (router, state)
     })
     .bind("127.0.0.1:9527")
+    .workers(4)
     .run();
 }
 ```
 
-## Performance
+## Examples
 
-monet's throughput is on par with hyper, axum and actix-web: in our local runs it stays within 15%
-of plain hyper on every endpoint. The [bench](bench) folder has the setup, the numbers, and a
-script to run it on your own machine.
+Checkout the [examples] folder which contains sample projects of how to use `axum`.
+Run it with `cargo run -p <name>`, and add `--features compio-rt` to run it on compio.
+
 
 ## Getting started
 
@@ -101,7 +135,7 @@ script to run it on your own machine.
 monet = "0.4"
 ```
 
-To run on compio instead of tokio:
+To run on Compio instead of Tokio:
 
 ```toml
 monet = { version = "0.4", default-features = false, features = ["compio-rt"] }
@@ -123,16 +157,76 @@ monet = { version = "0.4", default-features = false, features = ["compio-rt"] }
   turns on `http2`.
 - `view`: renders Jinja templates with `View::render` and `context!`, built on minijinja.
 
-## Examples
-
-You may checkout the [examples](examples/) folder on how to use monet.
-
 Run one with `cargo run -p <name>`, and add `--features compio-rt` to run it on compio.
+
+## Performance
+
+monet's throughput is on par with hyper, axum and actix-web:
+The [benchmark] folder has the setup, the numbers, and a
+script to run it on your own machine. Below is the result on my local machine:
+
+```text
+date:         2026-12-16T10:48:41Z
+monet:        0.4.0
+axum:         0.8.9
+actix-web:    4.21.0
+rustc:        rustc 1.100.1 (20ddd0171 2026-11-25)
+profile:      release, lto = fat, codegen-units = 1
+os:           Darwin 27.0.0 arm64
+cpu:          Apple M2 Max, 12 cores
+wrk:          wrk 4.2.0 [kqueue] Copyright (C) 2012 Will Glozer
+settings:     WORKERS=4 THREADS=4 CONNECTIONS=256 DURATION=15s WARMUP=5s ROUNDS=3
+pinning:      server none, wrk none
+address:      127.0.0.1:39720
+```
+
+## plaintext (/plaintext)
+
+| server | req/s | vs hyper | p50 | p99 | errors |
+|---|---:|---:|---:|---:|---:|
+| hyper | 107176 | 100% | 2290 us | 3230 us | 0 |
+| monet-tokio | 105094 | 98% | 2370 us | 3710 us | 0 |
+| monet-compio | 104661 | 98% | 2390 us | 3340 us | 0 |
+| axum | 108864 | 102% | 2280 us | 3230 us | 0 |
+| actix | 104594 | 98% | 2350 us | 3710 us | 0 |
+
+## json (/json)
+
+| server | req/s | vs hyper | p50 | p99 | errors |
+|---|---:|---:|---:|---:|---:|
+| hyper | 108454 | 100% | 2270 us | 3250 us | 0 |
+| monet-tokio | 104697 | 97% | 2380 us | 3700 us | 0 |
+| monet-compio | 104339 | 96% | 2400 us | 3330 us | 0 |
+| axum | 108644 | 100% | 2290 us | 3230 us | 0 |
+| actix | 104505 | 96% | 2360 us | 3720 us | 0 |
+
+## path (/users/42)
+
+| server | req/s | vs hyper | p50 | p99 | errors |
+|---|---:|---:|---:|---:|---:|
+| hyper | 106970 | 100% | 2280 us | 3250 us | 0 |
+| monet-tokio | 104716 | 98% | 2380 us | 3690 us | 0 |
+| monet-compio | 102793 | 96% | 2410 us | 3330 us | 0 |
+| axum | 104789 | 98% | 2330 us | 3260 us | 0 |
+| actix | 104107 | 97% | 2370 us | 3720 us | 0 |
+
+## echo (/echo)
+
+| server | req/s | vs hyper | p50 | p99 | errors |
+|---|---:|---:|---:|---:|---:|
+| hyper | 104425 | 100% | 2380 us | 3380 us | 0 |
+| monet-tokio | 101126 | 97% | 2460 us | 3840 us | 0 |
+| monet-compio | 100129 | 96% | 2480 us | 3430 us | 0 |
+| axum | 101118 | 97% | 2420 us | 3380 us | 0 |
+| actix | 102926 | 99% | 2430 us | 3780 us | 0 |
+
 
 ## License
 
 MIT
 
-[Async Rust can be a pleasure to work with](https://emschwartz.me/async-rust-can-be-a-pleasure-to-work-with-without-send-sync-static/)
-[structured concurrency](https://blog.yoshuawuyts.com/tree-structured-concurrency/index)
-[thread-per-core](https://without.boats/blog/thread-per-core/)
+[Async Rust can be a pleasure to work with]: https://emschwartz.me/async-rust-can-be-a-pleasure-to-work-with-without-send-sync-static/
+[structured concurrency]: https://blog.yoshuawuyts.com/tree-structured-concurrency/index
+[thread-per-core]: https://without.boats/blog/thread-per-core/
+[futures_concurrency]: https://crates.io/crates/futures-concurrency
+[benchmark]: https://github.com/ugoa/monet/tree/main/bench
