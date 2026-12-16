@@ -124,7 +124,8 @@ fn main() {
 
 ## Examples
 
-Checkout the [examples] folder which contains sample projects of how to use `axum`.
+Checkout the [examples] directory which contains sample projects of how to use `monet`.
+
 Run it with `cargo run -p <name>`, and add `--features compio-rt` to run it on compio.
 
 
@@ -229,4 +230,6 @@ MIT
 [structured concurrency]: https://blog.yoshuawuyts.com/tree-structured-concurrency/index
 [thread-per-core]: https://without.boats/blog/thread-per-core/
 [futures_concurrency]: https://crates.io/crates/futures-concurrency
+
+[examples]: https://github.com/ugoa/monet/tree/main/examples
 [benchmark]: https://github.com/ugoa/monet/tree/main/bench
