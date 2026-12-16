@@ -115,12 +115,14 @@ struct ControlInner {
     waker: OnceLock<mio::Waker>,
 }
 
-type Wait = Map<Shared<oneshot::Receiver<()>>, fn(Result<(), oneshot::Canceled>)>;
+type EventReceiver = Shared<oneshot::Receiver<()>>;
+
+type Wait = Map<EventReceiver, fn(Result<(), oneshot::Canceled>)>;
 
 struct Event {
     fired: AtomicBool,
     sender: Mutex<Option<oneshot::Sender<()>>>,
-    receiver: Shared<oneshot::Receiver<()>>,
+    receiver: EventReceiver,
 }
 
 impl Event {
