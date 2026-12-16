@@ -1,5 +1,4 @@
-monet is a web framework for Rust that gives each CPU core its own worker thread, and lets your
-handlers borrow their data with plain references.
+Monet is a share-nothing web framework built with structured concurrency.
 
 Most async Rust servers move tasks between threads, which forces every future to be `Send +
 'static`. In practice that means wrapping shared data in `Arc<Mutex<_>>` and cloning it before

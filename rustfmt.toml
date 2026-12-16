@@ -3,10 +3,5 @@ style_edition = "2024"
 reorder_modules = false
 
 # unstable_features = true
-#
 # group_imports = "StdExternalCrate"
-#
 # imports_granularity = "Crate"
-#
-# reorder_imports = false
-#

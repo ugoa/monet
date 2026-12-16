@@ -48,6 +48,6 @@ fn main() {
             let listener = tokio::net::TcpListener::bind((host.as_str(), port))
                 .await
                 .unwrap();
-            axum::serve(listener, app).await;
+            let _ = axum::serve(listener, app).await;
         });
 }

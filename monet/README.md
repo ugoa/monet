@@ -1,7 +1,7 @@
 <div align="center">
   <h1>Monet</h1>
   <p>
-    <strong>Monet is a Rust based, share-nothing web framework with structured concurrency</strong>
+    <strong>Rust async web framework that frees you from Send + Sync + 'static pain</strong>
   </p>
   <p>
 
@@ -13,6 +13,38 @@
 
 
 ## Why Monet
+
+In the Rust Async ecosystem, there is a long standing issue keeps hitting new beginners who want to try Rust
+and Async application. Soon after the honeymoon period, they start to wonder, why there are so many
+Arc<Mutex<T>> in my code? And after some digging, they learned about Tokio, the runtime library they
+most likely used, and the spawn() API, the primary way to run a future force the future to Send + 'static
+, which forces anything refered by the future also have to be Send and 'static, for a web application
+that means most of the rerource: Db pool, cache, config, cookies..will have to also be Send and 'static.
+Pretty soon user start to wrapped everything in Arc<Mutex> and think this is just the way how Rust does async.
+
+It doesn't have to be this way.
+
+There are mainly 2 factors causes this:
+First is Tokio, the defacto async runtime in Rust, adapts a multi-threading work-stealing approach,
+there are many appealing reasons behind it, but the biggest drawback is the futures it spawns are
+required to be Send, or worse Send + Sync.
+second factor is from Rust itself, the spawned futures runs at background managed by the runtime,
+a future can outlive the code that spawned it, the application itself has no control of
+when/how it would be end, to satisfy the borrow
+checker of Rust, the 'static is requied, to tell the borrow checker these values contained by the
+future will live forever.
+
+Fortunely, the communitity has well awared this situation. Evan Schwartz's amazing post
+[Async Rust can be a pleasure to work with] has comprehensively summarized the problem, its root
+causes, possible solutions and the retionales.
+No shame to say it, but Monet is a direct inspiration from this post, and after a year's effort
+here is the first Rust framework that does not require the future to be Send or 'static anymore.
+
+How monet achieve this is through a [thread-per-core], aka share-nothing architechture, with
+[structured concurrency], it is multi-threaded, where each worker has its own runtime, router, state,
+handlers, middlewares
+
+
 
 Most async Rust web servers run on a work-stealing runtime, such as tokio's multi-threaded one. A
 task can move to another thread at any `.await`, and a spawned task can outlive the code that
@@ -100,3 +132,7 @@ Run one with `cargo run -p <name>`, and add `--features compio-rt` to run it on 
 ## License
 
 MIT
+
+[Async Rust can be a pleasure to work with](https://emschwartz.me/async-rust-can-be-a-pleasure-to-work-with-without-send-sync-static/)
+[structured concurrency](https://blog.yoshuawuyts.com/tree-structured-concurrency/index)
+[thread-per-core](https://without.boats/blog/thread-per-core/)
