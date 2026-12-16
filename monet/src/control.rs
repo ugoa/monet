@@ -12,7 +12,7 @@ use std::{
 use futures::{
     FutureExt,
     channel::oneshot,
-    future::{LocalBoxFuture, Map, Shared},
+    future::{LocalBoxFuture, Shared},
 };
 use futures_concurrency::future::Race;
 use tracing::{info, warn};
@@ -57,7 +57,7 @@ impl Control {
 
     /// Resolves once a shutdown has begun.
     pub fn shutdown_triggered(&self) -> ShutdownTriggered {
-        ShutdownTriggered(self.0.shutdown_triggered.wait())
+        ShutdownTriggered(self.0.shutdown_triggered.listen())
     }
 
     pub(crate) fn is_shutdown_triggered(&self) -> bool {
@@ -68,8 +68,8 @@ impl Control {
         self.0.shutdown_forced.has_fired()
     }
 
-    pub(crate) fn shutdown_forced(&self) -> Wait {
-        self.0.shutdown_forced.wait()
+    pub(crate) fn shutdown_forced(&self) -> EventReceiver {
+        self.0.shutdown_forced.listen()
     }
 
     /// Marks that every worker has started.
@@ -81,8 +81,8 @@ impl Control {
         self.0.workers_ready.has_fired()
     }
 
-    pub(crate) fn workers_ready(&self) -> Wait {
-        self.0.workers_ready.wait()
+    pub(crate) fn workers_ready(&self) -> EventReceiver {
+        self.0.workers_ready.listen()
     }
 
     /// Sets the waker that `trigger_shutdown` uses to wake the acceptor.
@@ -97,13 +97,13 @@ impl Control {
 }
 
 #[must_use]
-pub struct ShutdownTriggered(Wait);
+pub struct ShutdownTriggered(EventReceiver);
 
 impl Future for ShutdownTriggered {
     type Output = ();
 
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
-        self.0.poll_unpin(cx)
+        self.0.poll_unpin(cx).map(|_| ())
     }
 }
 
@@ -116,8 +116,6 @@ struct ControlInner {
 }
 
 type EventReceiver = Shared<oneshot::Receiver<()>>;
-
-type Wait = Map<EventReceiver, fn(Result<(), oneshot::Canceled>)>;
 
 struct Event {
     fired: AtomicBool,
@@ -146,8 +144,8 @@ impl Event {
         self.fired.load(Ordering::Acquire)
     }
 
-    fn wait(&self) -> Wait {
-        self.receiver.clone().map(|_| ())
+    fn listen(&self) -> EventReceiver {
+        self.receiver.clone()
     }
 }
 
