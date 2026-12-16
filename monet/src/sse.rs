@@ -9,14 +9,13 @@ use std::{
 };
 
 use bytes::{Bytes, BytesMut};
-use futures::{FutureExt, Stream, StreamExt, future::LocalBoxFuture};
+use futures::{Stream, StreamExt, future::LocalBoxFuture};
 use http::{HeaderValue, header};
 use http_body::Frame;
 use serde::Serialize;
 
 use crate::{
     body::Body,
-    control::{self, ShutdownTriggered},
     response::{IntoResponse, Response},
     runtime,
 };
@@ -25,13 +24,22 @@ use crate::{
 #[must_use]
 pub struct Sse {
     events: Pin<Box<dyn Stream<Item = Event>>>,
+    until: LocalBoxFuture<'static, ()>,
     keep_alive: Option<Duration>,
 }
 
 impl Sse {
-    pub fn new(events: impl Stream<Item = Event> + 'static) -> Self {
+    /// Sends `events` until they end or `until` resolves. Pass
+    /// [`Control::shutdown_triggered`](crate::Control::shutdown_triggered) so that the stream
+    /// ends when the server starts a graceful stop, or [`std::future::pending`] to let `events`
+    /// decide when to end.
+    pub fn new(
+        events: impl Stream<Item = Event> + 'static,
+        until: impl Future<Output = ()> + 'static,
+    ) -> Self {
         Self {
             events: Box::pin(events),
+            until: Box::pin(until),
             keep_alive: None,
         }
     }
@@ -52,7 +60,7 @@ impl IntoResponse for Sse {
                 next: Box::pin(runtime::sleep(interval)),
                 last_sent: Instant::now(),
             }),
-            shutdown_triggered: control::worker_shutdown_triggered(),
+            until: self.until,
             done: false,
         };
         let headers = [
@@ -69,7 +77,7 @@ impl IntoResponse for Sse {
 struct SseBody {
     events: Pin<Box<dyn Stream<Item = Event>>>,
     keep_alive: Option<KeepAlive>,
-    shutdown_triggered: Option<ShutdownTriggered>,
+    until: LocalBoxFuture<'static, ()>,
     done: bool,
 }
 
@@ -93,9 +101,7 @@ impl http_body::Body for SseBody {
         if self.done {
             return Poll::Ready(None);
         }
-        if let Some(shutdown_triggered) = &mut self.shutdown_triggered
-            && shutdown_triggered.poll_unpin(cx).is_ready()
-        {
+        if self.until.as_mut().poll(cx).is_ready() {
             self.done = true;
             return Poll::Ready(None);
         }

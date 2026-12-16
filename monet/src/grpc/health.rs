@@ -3,10 +3,10 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
 };
 
-use futures::{Stream, StreamExt, channel::mpsc, future, stream};
+use futures::{StreamExt, channel::mpsc, future, stream};
 
 use super::{Code, Reply, ReplyStream, Status};
-use crate::{Request, Router, router::post};
+use crate::{Control, Request, Router, router::post};
 
 /// `SERVICE_UNKNOWN`, which `Watch` sends for a service that has no status yet.
 const SERVICE_UNKNOWN: i32 = 3;
@@ -67,7 +67,9 @@ impl Health {
             )
             .at(
                 "/grpc.health.v1.Health/Watch",
-                post(async move |req: Request| watch.clone().watch(req).await),
+                post(async move |req: Request, control: &Control| {
+                    watch.clone().watch(req, control).await
+                }),
             )
     }
 
@@ -93,10 +95,7 @@ impl Health {
     }
 
     /// Sends the status at once, then again each time it changes.
-    async fn watch(
-        self,
-        req: Request,
-    ) -> Result<ReplyStream<impl Stream<Item = Result<HealthCheckResponse, Status>>>, Status> {
+    async fn watch(self, req: Request, control: &Control) -> Result<ReplyStream, Status> {
         let service = read_service(req).await?;
         let (changed, changes) = mpsc::unbounded();
         {
@@ -114,7 +113,7 @@ impl Health {
                 let changed = last.replace(status) != Some(status);
                 future::ready(changed.then_some(Ok(HealthCheckResponse { status })))
             });
-        Ok(ReplyStream::new(replies))
+        Ok(ReplyStream::new(replies, control.shutdown_triggered()))
     }
 }
 

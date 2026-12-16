@@ -1,5 +1,4 @@
 use std::{
-    cell::RefCell,
     future::Future,
     pin::Pin,
     sync::{
@@ -95,26 +94,6 @@ impl Control {
     pub(crate) fn same_server(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
-}
-
-// `Sse` ends its stream when the server starts a graceful stop, because an open event stream
-// would otherwise keep every stop waiting until the shutdown timeout. It becomes a response in
-// `into_response`, which sees neither the request nor the state, so each worker records its
-// server's shutdown here when it starts, and `Sse` reads it from there.
-thread_local! {
-    /// The control of the server whose worker runs on this thread, if any.
-    static WORKER_CONTROL: RefCell<Option<Control>> = const { RefCell::new(None) };
-}
-
-/// Marks this thread as a worker of the server that `control` controls.
-pub(crate) fn enter_worker(control: Control) {
-    WORKER_CONTROL.set(Some(control));
-}
-
-/// Resolves when the server of this thread's worker starts a graceful stop, or `None` off a
-/// worker thread.
-pub(crate) fn worker_shutdown_triggered() -> Option<ShutdownTriggered> {
-    WORKER_CONTROL.with_borrow(|control| control.as_ref().map(Control::shutdown_triggered))
 }
 
 #[must_use]

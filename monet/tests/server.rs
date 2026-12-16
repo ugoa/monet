@@ -318,9 +318,9 @@ mod stopping {
         "stopping soon"
     }
 
-    async fn events(_req: Request) -> Sse {
+    async fn events(_req: Request, control: &Control) -> Sse {
         let hello = stream::iter([Event::new().data("hello")]);
-        Sse::new(hello.chain(stream::pending()))
+        Sse::new(hello.chain(stream::pending()), control.shutdown_triggered())
     }
 
     fn router() -> Router {

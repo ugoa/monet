@@ -1,11 +1,11 @@
 use std::{cell::Cell, time::Duration};
 
 use monet::{
-    Request, Router, State,
+    Control, Request, Router, State,
     grpc::{Code, Health, Reflection, Reply, ReplyStream, ServingStatus, Status, Trailers},
     router::post,
     rt::time::sleep,
-    stream::{self, Stream, StreamExt},
+    stream::{self, StreamExt},
 };
 
 // The messages of `proto/greeter.proto`. After a change to it, generate them again from this
@@ -34,9 +34,7 @@ async fn say_hello(req: Request, greeted: &Greeted) -> Result<Reply<HelloReply>,
 
 /// `rpc Countdown (HelloRequest) returns (stream HelloReply)`: one reply every half second,
 /// so a client deadline under 1.5 s ends the stream with `DEADLINE_EXCEEDED`.
-async fn countdown(
-    req: Request,
-) -> Result<ReplyStream<impl Stream<Item = Result<HelloReply, Status>>>, Status> {
+async fn countdown(req: Request, control: &Control) -> Result<ReplyStream, Status> {
     let hello: HelloRequest = req.into_grpc().await?;
     let replies = stream::unfold(3, move |n| {
         let name = hello.name.clone();
@@ -51,13 +49,13 @@ async fn countdown(
             Some((Ok(reply), n - 1))
         }
     });
-    Ok(ReplyStream::new(replies))
+    Ok(ReplyStream::new(replies, control.shutdown_triggered()))
 }
 
 /// `rpc Chat (stream HelloRequest) returns (stream HelloReply)`: answers each message as it
 /// arrives. How many it answered is only known once the client ends the stream, so the stream
 /// updates a `Trailers` handle, which the reply reads at the end.
-async fn chat(req: Request) -> ReplyStream<impl Stream<Item = Result<HelloReply, Status>>> {
+async fn chat(req: Request, control: &Control) -> ReplyStream {
     let trailers = Trailers::new();
     let answered = trailers.clone();
     let replies = req
@@ -69,7 +67,7 @@ async fn chat(req: Request) -> ReplyStream<impl Stream<Item = Result<HelloReply,
                 message: format!("Hi {}", hello.name),
             })
         });
-    ReplyStream::new(replies).trailers(trailers)
+    ReplyStream::new(replies, control.shutdown_triggered()).trailers(trailers)
 }
 
 fn main() {

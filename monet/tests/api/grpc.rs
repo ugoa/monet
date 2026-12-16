@@ -1,10 +1,10 @@
-use std::time::Duration;
+use std::{future::pending, time::Duration};
 
 use bytes::Bytes;
 use http::{HeaderMap, StatusCode};
 use http_body_util::BodyExt;
 use monet::{
-    Body, IntoResponse, Request, Response, Router,
+    Body, Control, IntoResponse, Request, Response, Router,
     grpc::{Code, Health, Reflection, Reply, ReplyStream, ServingStatus, Status, Trailers},
     middleware::BodyLimit,
     router::post,
@@ -70,8 +70,8 @@ async fn sum(req: Request) -> Result<Reply<Num>, Status> {
     Ok(Reply::new(Num { n }))
 }
 
-async fn echo(req: Request) -> ReplyStream<impl monet::stream::Stream<Item = Result<Num, Status>>> {
-    ReplyStream::new(req.into_grpc_stream::<Num>())
+async fn echo(req: Request, control: &Control) -> ReplyStream {
+    ReplyStream::new(req.into_grpc_stream::<Num>(), control.shutdown_triggered())
 }
 
 async fn slow(_: Request) -> Reply<Num> {
@@ -80,8 +80,9 @@ async fn slow(_: Request) -> Reply<Num> {
 }
 
 /// Sends one message, then never ends.
-async fn stall(_: Request) -> ReplyStream<impl monet::stream::Stream<Item = Result<Num, Status>>> {
-    ReplyStream::new(stream::iter([Ok(Num { n: 1 })]).chain(stream::pending()))
+async fn stall(_: Request, control: &Control) -> ReplyStream {
+    let messages = stream::iter([Ok(Num { n: 1 })]).chain(stream::pending());
+    ReplyStream::new(messages, control.shutdown_triggered())
 }
 
 fn client() -> TestClient {
@@ -161,7 +162,8 @@ fn messages_split_across_frames_are_read_whole() {
 fn a_reply_stream_sends_each_message_as_it_arrives() {
     monet::block_on(async {
         let body: Vec<u8> = [frame(1), frame(2), frame(3)].concat();
-        let resp = call(&client(), "Echo", body).await;
+        let client = client();
+        let resp = call(&client, "Echo", body).await;
         let (messages, trailers) = read(resp).await;
         assert_eq!(messages, [1, 2, 3]);
         assert_eq!(status_of(&trailers), ("0", None));
@@ -176,7 +178,7 @@ fn an_error_in_a_reply_stream_ends_it_with_that_status() {
             Err(Status::new(Code::Aborted, "stop")),
             Ok(Num { n: 2 }),
         ]);
-        let (messages, trailers) = read(ReplyStream::new(replies).into_response()).await;
+        let (messages, trailers) = read(ReplyStream::new(replies, pending()).into_response()).await;
         assert_eq!(messages, [1]);
         assert_eq!(status_of(&trailers), ("10", Some("stop")));
     });
@@ -262,7 +264,7 @@ fn a_reply_stream_sends_the_trailers_as_they_are_at_its_end() {
             counted.insert("x-items", n);
             Ok(Num { n })
         });
-        let reply = ReplyStream::new(replies).trailers(trailers);
+        let reply = ReplyStream::new(replies, pending()).trailers(trailers);
         let (messages, trailers) = read(reply.into_response()).await;
         assert_eq!(messages, [1, 2, 3]);
         assert_eq!(trailers["x-items"], "3");
@@ -281,7 +283,7 @@ fn an_error_status_carries_its_trailers() {
         let trailers = Trailers::new();
         trailers.insert("x-items", 1);
         let replies = stream::iter([Ok(Num { n: 1 }), Err(status)]);
-        let reply = ReplyStream::new(replies).trailers(trailers);
+        let reply = ReplyStream::new(replies, pending()).trailers(trailers);
         let (messages, trailers) = read(reply.into_response()).await;
         assert_eq!(messages, [1]);
         assert_eq!(trailers["x-items"], "1");
@@ -341,11 +343,11 @@ fn a_reply_stream_that_passes_the_deadline_ends_with_deadline_exceeded() {
 #[test]
 fn a_message_can_be_4_mib_without_a_body_limit() {
     monet::block_on(async {
-        let len = post(async |req: Request| {
+        let len = post(async |req: Request, control: &Control| {
             let len = req
                 .into_grpc_stream::<Vec<u8>>()
                 .map(|m| m.map(|m| Num { n: m.len() as i32 }));
-            ReplyStream::new(len)
+            ReplyStream::new(len, control.shutdown_triggered())
         });
         let client = TestClient::new(Router::new().at("/test.Bytes/Len", len));
         let send = async |message: Vec<u8>| {

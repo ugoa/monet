@@ -223,7 +223,6 @@ pub fn run<R>(
 ) where
     R: IntoApp,
 {
-    crate::control::enter_worker(control.clone());
     let app = async {
         let (router, mut state) = init.await.into_app();
         if !state.contains::<Control>() {

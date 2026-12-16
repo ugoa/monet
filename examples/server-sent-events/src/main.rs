@@ -4,7 +4,8 @@ use std::{
 };
 
 use monet::{
-    Body, Html, Request, Response, Router, Sse, router::get, rt::time::sleep, sse::Event, stream,
+    Body, Control, Html, Request, Response, Router, Sse, router::get, rt::time::sleep, sse::Event,
+    stream,
 };
 
 const PAGE: &str = r#"<!doctype html>
@@ -23,7 +24,7 @@ async fn page(_req: Request) -> Html<&'static str> {
 }
 
 /// A browser that reconnects sends the last event ID it saw in `Last-Event-ID`.
-async fn clock(req: Request) -> Sse {
+async fn clock(req: Request, control: &Control) -> Sse {
     let resumed = req
         .headers()
         .get("last-event-id")
@@ -43,7 +44,7 @@ async fn clock(req: Request) -> Sse {
             .data(now.to_string());
         Some((tick, ()))
     });
-    Sse::new(ticks).keep_alive(Duration::from_secs(5))
+    Sse::new(ticks, control.shutdown_triggered()).keep_alive(Duration::from_secs(5))
 }
 
 async fn lines(_req: Request) -> Response {

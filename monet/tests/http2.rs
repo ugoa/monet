@@ -64,8 +64,9 @@ fn serve(
             .at("/grpc-after-stop", monet::router::post(reply_after_stop))
             .at(
                 "/grpc",
-                monet::router::post(async |req: Request| {
-                    monet::grpc::ReplyStream::new(req.into_grpc_stream::<Bytes>())
+                monet::router::post(async |req: Request, control: &Control| {
+                    let messages = req.into_grpc_stream::<Bytes>();
+                    monet::grpc::ReplyStream::new(messages, control.shutdown_triggered())
                 }),
             )
             .at(
@@ -74,18 +75,20 @@ fn serve(
             )
             .at(
                 "/grpc-stall",
-                monet::router::post(async |req: Request| {
+                monet::router::post(async |req: Request, control: &Control| {
                     use monet::stream::StreamExt;
                     let messages = req.into_grpc_stream::<Bytes>().take(1);
-                    monet::grpc::ReplyStream::new(messages.chain(monet::stream::pending()))
+                    let messages = messages.chain(monet::stream::pending());
+                    monet::grpc::ReplyStream::new(messages, control.shutdown_triggered())
                 }),
             )
             .at(
                 "/grpc-flood",
-                monet::router::post(async |_: Request| {
+                monet::router::post(async |_: Request, control: &Control| {
                     // At least 256 bytes, or h2 clients refuse a flood of small frames.
                     let message = Bytes::from(vec![7; 1024]);
-                    monet::grpc::ReplyStream::new(monet::stream::repeat(Ok(message)))
+                    let messages = monet::stream::repeat(Ok(message));
+                    monet::grpc::ReplyStream::new(messages, control.shutdown_triggered())
                 }),
             );
         router
