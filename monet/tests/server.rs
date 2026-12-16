@@ -62,7 +62,7 @@ mod accepting {
             Server::new(|| Router::new().at("/", get(who)))
                 .bind(("127.0.0.1", port))
                 .workers(workers)
-                .disable_signals()
+                .disable_signal()
                 .run()
         });
     }
@@ -96,7 +96,7 @@ mod accepting {
                 .bind(("127.0.0.1", 39640))
                 .bind(("127.0.0.1", 39641))
                 .workers(1)
-                .disable_signals()
+                .disable_signal()
                 .run()
         });
         for port in [39640, 39641, 39640] {
@@ -120,7 +120,7 @@ mod accepting {
                 .bind(("127.0.0.1", port))
                 .workers(1)
                 .header_read_timeout(timeout)
-                .disable_signals()
+                .disable_signal()
                 .run()
         });
     }
@@ -195,7 +195,7 @@ mod accepting {
             Server::new(|| Router::new().at("/", get(peer)))
                 .bind(("127.0.0.1", 39620))
                 .workers(1)
-                .disable_signals()
+                .disable_signal()
                 .run()
         });
 
@@ -213,7 +213,7 @@ mod accepting {
             Server::new(|| Router::new().at("/", get(who)).at("/panic", get(panics)))
                 .bind(("127.0.0.1", 39602))
                 .workers(1)
-                .disable_signals()
+                .disable_signal()
                 .run()
         });
 
@@ -250,7 +250,7 @@ mod accepting {
                 Server::new(|| (Router::new().at("/", get(needs)), State::new()))
                     .bind(("127.0.0.1", 39603))
                     .workers(2)
-                    .disable_signals()
+                    .disable_signal()
                     .run()
             });
             tx.send(result.is_err()).unwrap();
@@ -277,7 +277,7 @@ mod stopping {
     };
 
     use monet::{
-        Request, Router, Server, ShutdownHandle, Sse, Worker,
+        Control, Request, Router, Server, Sse, Worker,
         router::get,
         rt::time::sleep,
         sse::Event,
@@ -295,32 +295,32 @@ mod stopping {
         "slow done"
     }
 
-    async fn quit(_req: Request, shutdown: &ShutdownHandle) -> &'static str {
-        shutdown.start();
+    async fn quit(_req: Request, control: &Control) -> &'static str {
+        control.trigger_shutdown();
         "bye"
     }
 
     static WATCH_DONE: AtomicBool = AtomicBool::new(false);
 
     async fn watch(_req: Request, worker: &Worker) -> &'static str {
-        worker.spawn(async |shutdown: &ShutdownHandle| {
-            shutdown.started().await;
+        worker.spawn(async |control: &Control| {
+            control.shutdown_triggered().await;
             WATCH_DONE.store(true, Ordering::SeqCst);
         });
         "watching"
     }
 
     async fn stop_later(_req: Request, worker: &Worker) -> &'static str {
-        worker.spawn(async |shutdown: &ShutdownHandle| {
+        worker.spawn(async |control: &Control| {
             sleep(Duration::from_millis(100)).await;
-            shutdown.start();
+            control.trigger_shutdown();
         });
         "stopping soon"
     }
 
-    async fn events(_req: Request) -> Sse {
+    async fn events(_req: Request, control: &Control) -> Sse {
         let hello = stream::iter([Event::new().data("hello")]);
-        Sse::new(hello.chain(stream::pending()))
+        Sse::new(hello.chain(stream::pending()), control.shutdown_triggered())
     }
 
     fn router() -> Router {
@@ -336,15 +336,15 @@ mod stopping {
     fn serve(
         port: u16,
         build: impl FnOnce(Server<fn() -> Router>) -> Server<fn() -> Router>,
-    ) -> (ShutdownHandle, mpsc::Receiver<()>) {
-        let server = build(Server::new(router as fn() -> Router).disable_signals());
-        let shutdown = server.shutdown_handle();
+    ) -> (Control, mpsc::Receiver<()>) {
+        let server = build(Server::new(router as fn() -> Router).disable_signal());
+        let control = server.control();
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             server.bind(("127.0.0.1", port)).workers(1).run();
             let _ = tx.send(());
         });
-        (shutdown, rx)
+        (control, rx)
     }
 
     fn stopped(rx: &mpsc::Receiver<()>, within: Duration) -> Duration {
@@ -377,7 +377,7 @@ mod stopping {
 
     #[test]
     fn an_event_stream_ends_when_the_server_starts_to_stop() {
-        let (shutdown, rx) = serve(39618, |s| s);
+        let (control, rx) = serve(39618, |s| s);
         let mut stream = connect(39618);
         send(&mut stream, "/events");
         stream
@@ -391,7 +391,7 @@ mod stopping {
             seen.push_str(&String::from_utf8_lossy(&buf[..n]));
         }
 
-        shutdown.start();
+        control.trigger_shutdown();
         let rest = read_all(&mut stream);
         assert!(rest.ends_with("0\r\n\r\n"), "the body didn't end: {rest:?}");
         assert!(stopped(&rx, Duration::from_secs(5)) < Duration::from_secs(2));
@@ -399,22 +399,22 @@ mod stopping {
 
     #[test]
     fn stop_ends_run_and_refuses_new_connections() {
-        let (shutdown, rx) = serve(39604, |s| s);
+        let (control, rx) = serve(39604, |s| s);
         assert_eq!(get_and_close(connect(39604)), "ok");
 
-        shutdown.start();
+        control.trigger_shutdown();
         stopped(&rx, Duration::from_secs(5));
         assert!(TcpStream::connect(("127.0.0.1", 39604)).is_err());
     }
 
     #[test]
     fn a_request_in_flight_finishes_with_connection_close() {
-        let (shutdown, rx) = serve(39605, |s| s);
+        let (control, rx) = serve(39605, |s| s);
         let mut stream = connect(39605);
         send(&mut stream, "/slow");
         thread::sleep(Duration::from_millis(100));
 
-        shutdown.start();
+        control.trigger_shutdown();
         let response = read_all(&mut stream);
         assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
         assert!(response.contains("connection: close"), "{response}");
@@ -424,13 +424,13 @@ mod stopping {
 
     #[test]
     fn an_idle_connection_closes_at_once() {
-        let (shutdown, rx) = serve(39606, |s| s);
+        let (control, rx) = serve(39606, |s| s);
         let mut stream = connect(39606);
         send(&mut stream, "/");
         let mut buf = [0; 512];
         assert!(stream.read(&mut buf).unwrap() > 0);
 
-        shutdown.start();
+        control.trigger_shutdown();
         assert_eq!(
             read_all(&mut stream),
             "",
@@ -460,9 +460,9 @@ mod stopping {
             Router::new().at("/", get(forever))
         }
         let server = Server::new(forever_router as fn() -> Router)
-            .disable_signals()
+            .disable_signal()
             .shutdown_timeout(Duration::from_millis(300));
-        let shutdown = server.shutdown_handle();
+        let control = server.control();
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             server.bind(("127.0.0.1", 39607)).workers(1).run();
@@ -472,7 +472,7 @@ mod stopping {
         send(&mut stream, "/");
         thread::sleep(Duration::from_millis(100));
 
-        shutdown.start();
+        control.trigger_shutdown();
         let took = stopped(&rx, Duration::from_secs(5));
         assert!(took >= Duration::from_millis(250), "stopped after {took:?}");
         assert!(FOREVER_DROPPED.load(Ordering::SeqCst));
@@ -489,8 +489,8 @@ mod stopping {
             }
             Router::new().at("/", get(forever))
         }
-        let server = Server::new(forever_router as fn() -> Router).disable_signals();
-        let shutdown = server.shutdown_handle();
+        let server = Server::new(forever_router as fn() -> Router).disable_signal();
+        let control = server.control();
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             server.bind(("127.0.0.1", 39608)).workers(1).run();
@@ -500,34 +500,34 @@ mod stopping {
         send(&mut stream, "/");
         thread::sleep(Duration::from_millis(100));
 
-        shutdown.force();
+        control.force_shutdown();
         assert!(stopped(&rx, Duration::from_secs(5)) < Duration::from_secs(2));
         assert!(DROPPED.load(Ordering::SeqCst));
     }
 
     #[test]
     fn a_task_finishes_early_when_the_server_drains() {
-        let (shutdown, rx) = serve(39609, |s| s);
+        let (control, rx) = serve(39609, |s| s);
         let mut stream = connect(39609);
         send(&mut stream, "/watch");
         let mut buf = [0; 512];
         assert!(stream.read(&mut buf).unwrap() > 0);
 
-        shutdown.start();
+        control.trigger_shutdown();
         assert!(stopped(&rx, Duration::from_secs(5)) < Duration::from_secs(2));
         assert!(WATCH_DONE.load(Ordering::SeqCst));
     }
 
     #[test]
     fn a_task_can_stop_the_server() {
-        let (_shutdown, rx) = serve(39614, |s| s);
+        let (_control, rx) = serve(39614, |s| s);
         assert_eq!(get_and_close_path(39614, "/stop-later"), "stopping soon");
         stopped(&rx, Duration::from_secs(5));
     }
 
     #[test]
     fn a_handler_can_stop_the_server() {
-        let (_shutdown, rx) = serve(39610, |s| s);
+        let (_control, rx) = serve(39610, |s| s);
         let mut stream = connect(39610);
         send(&mut stream, "/quit");
 
@@ -539,7 +539,7 @@ mod stopping {
     #[test]
     fn a_shutdown_signal_stops_the_server() {
         let (tx, rx_signal) = futures::channel::oneshot::channel::<()>();
-        let (_shutdown, rx) = serve(39612, |s| {
+        let (_control, rx) = serve(39612, |s| {
             s.shutdown_signal(async move || {
                 let _ = rx_signal.await;
             })
@@ -551,9 +551,24 @@ mod stopping {
     }
 
     #[test]
+    fn disable_signal_keeps_a_shutdown_signal_set_before_it() {
+        let (tx, rx_signal) = futures::channel::oneshot::channel::<()>();
+        let (_control, rx) = serve(39619, |s| {
+            s.shutdown_signal(async move || {
+                let _ = rx_signal.await;
+            })
+            .disable_signal()
+        });
+        assert_eq!(get_and_close(connect(39619)), "ok");
+
+        tx.send(()).unwrap();
+        stopped(&rx, Duration::from_secs(5));
+    }
+
+    #[test]
     fn a_shutdown_signal_needn_t_be_send() {
         let (tx, rx_signal) = futures::channel::oneshot::channel::<()>();
-        let (_shutdown, rx) = serve(39615, |s| {
+        let (_control, rx) = serve(39615, |s| {
             s.shutdown_signal(async move || {
                 let not_send = std::rc::Rc::new(());
                 monet::rt::time::sleep(Duration::from_millis(1)).await;
@@ -570,7 +585,7 @@ mod stopping {
     #[test]
     fn the_shutdown_signal_ends_when_the_server_stops_otherwise() {
         static DROPPED: AtomicBool = AtomicBool::new(false);
-        let (shutdown, rx) = serve(39613, |s| {
+        let (control, rx) = serve(39613, |s| {
             s.shutdown_signal(async || {
                 let _guard = SetOnDrop(&DROPPED);
                 pending::<()>().await;
@@ -578,7 +593,7 @@ mod stopping {
         });
         assert_eq!(get_and_close(connect(39613)), "ok");
 
-        shutdown.start();
+        control.trigger_shutdown();
         stopped(&rx, Duration::from_secs(5));
         let start = Instant::now();
         while !DROPPED.load(Ordering::SeqCst) {
@@ -596,15 +611,15 @@ mod stopping {
             sleep(Duration::from_millis(300)).await;
             router()
         })
-        .disable_signals();
-        let shutdown = server.shutdown_handle();
+        .disable_signal();
+        let control = server.control();
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             server.bind(("127.0.0.1", 39611)).workers(1).run();
             let _ = tx.send(());
         });
 
-        shutdown.start();
+        control.trigger_shutdown();
         stopped(&rx, Duration::from_secs(5));
     }
 }
@@ -622,7 +637,7 @@ mod server_task {
         time::{Duration, Instant},
     };
 
-    use monet::{Request, Router, Server, ShutdownHandle, router::get, rt::time::sleep};
+    use monet::{Control, Request, Router, Server, router::get, rt::time::sleep};
 
     use super::accepting::{connect, get_and_close};
 
@@ -638,18 +653,18 @@ mod server_task {
         port: u16,
         timeout: Duration,
         make_task: impl FnOnce() -> J + Send + 'static,
-    ) -> (ShutdownHandle, mpsc::Receiver<()>)
+    ) -> (Control, mpsc::Receiver<()>)
     where
-        J: AsyncFnOnce(&ShutdownHandle) + 'static,
+        J: AsyncFnOnce(&Control) + 'static,
     {
         let (handle_tx, handle_rx) = mpsc::channel();
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             let server = Server::new(router as fn() -> Router)
-                .disable_signals()
+                .disable_signal()
                 .shutdown_timeout(timeout)
                 .spawn(make_task());
-            handle_tx.send(server.shutdown_handle()).unwrap();
+            handle_tx.send(server.control()).unwrap();
             server.bind(("127.0.0.1", port)).workers(1).run();
             let _ = tx.send(());
         });
@@ -665,13 +680,13 @@ mod server_task {
     #[test]
     fn a_task_runs_on_the_thread_that_calls_run_and_can_stop_the_server() {
         let (seen_tx, seen_rx) = mpsc::channel();
-        let (_shutdown, rx) = serve(39621, Duration::from_secs(30), move || {
+        let (_control, rx) = serve(39621, Duration::from_secs(30), move || {
             let caller = thread::current().id();
             let runs = Rc::new(Cell::new(0));
-            async move |shutdown: &ShutdownHandle| {
+            async move |control: &Control| {
                 runs.set(runs.get() + 1);
                 seen_tx.send(thread::current().id() == caller).unwrap();
-                shutdown.start();
+                control.trigger_shutdown();
             }
         });
         assert!(seen_rx.recv_timeout(Duration::from_secs(5)).unwrap());
@@ -681,10 +696,10 @@ mod server_task {
     #[test]
     fn a_task_starts_once_every_worker_has_started() {
         let (body_tx, body_rx) = mpsc::channel();
-        let (_shutdown, rx) = serve(39622, Duration::from_secs(30), move || {
-            async move |shutdown: &ShutdownHandle| {
+        let (_control, rx) = serve(39622, Duration::from_secs(30), move || {
+            async move |control: &Control| {
                 body_tx.send(get_and_close(connect(39622))).unwrap();
-                shutdown.start();
+                control.trigger_shutdown();
             }
         });
         assert_eq!(body_rx.recv_timeout(Duration::from_secs(5)).unwrap(), "ok");
@@ -695,47 +710,47 @@ mod server_task {
 
     #[test]
     fn a_graceful_shutdown_waits_for_a_task() {
-        let (shutdown, rx) = serve(39623, Duration::from_secs(30), || {
-            async |shutdown: &ShutdownHandle| {
-                shutdown.started().await;
+        let (control, rx) = serve(39623, Duration::from_secs(30), || {
+            async |control: &Control| {
+                control.shutdown_triggered().await;
                 sleep(Duration::from_millis(200)).await;
                 FINISHED.store(true, Ordering::SeqCst);
             }
         });
         get_and_close(connect(39623));
-        shutdown.start();
+        control.trigger_shutdown();
         stopped(&rx, Duration::from_secs(5));
         assert!(FINISHED.load(Ordering::SeqCst));
     }
 
     #[test]
     fn the_timeout_drops_a_task_that_never_ends() {
-        let (shutdown, rx) = serve(39624, Duration::from_millis(200), || {
-            async |_: &ShutdownHandle| pending::<()>().await
+        let (control, rx) = serve(39624, Duration::from_millis(200), || {
+            async |_: &Control| pending::<()>().await
         });
         get_and_close(connect(39624));
-        shutdown.start();
+        control.trigger_shutdown();
         assert!(stopped(&rx, Duration::from_secs(5)) < Duration::from_secs(2));
     }
 
     #[test]
     fn forcing_drops_a_task_at_once() {
-        let (shutdown, rx) = serve(39625, Duration::from_secs(30), || {
-            async |_: &ShutdownHandle| pending::<()>().await
+        let (control, rx) = serve(39625, Duration::from_secs(30), || {
+            async |_: &Control| pending::<()>().await
         });
         get_and_close(connect(39625));
-        shutdown.force();
+        control.force_shutdown();
         assert!(stopped(&rx, Duration::from_secs(5)) < Duration::from_secs(2));
     }
 
     #[test]
     fn a_panicking_task_does_not_stop_the_server() {
-        let (shutdown, rx) = serve(39626, Duration::from_secs(30), || {
-            async |_: &ShutdownHandle| panic!("a server task fails, on purpose")
+        let (control, rx) = serve(39626, Duration::from_secs(30), || {
+            async |_: &Control| panic!("a server task fails, on purpose")
         });
         thread::sleep(Duration::from_millis(100));
         assert_eq!(get_and_close(connect(39626)), "ok");
-        shutdown.start();
+        control.trigger_shutdown();
         stopped(&rx, Duration::from_secs(5));
     }
 
@@ -744,10 +759,10 @@ mod server_task {
         let (future_tx, future_rx) = mpsc::channel();
         let (closure_tx, closure_rx) = mpsc::channel();
         let server = Server::new(router as fn() -> Router)
-            .disable_signals()
+            .disable_signal()
             .spawn(async move { future_tx.send(()).unwrap() })
             .spawn(async move || closure_tx.send(()).unwrap());
-        let shutdown = server.shutdown_handle();
+        let control = server.control();
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             server.bind(("127.0.0.1", 39628)).workers(1).run();
@@ -756,7 +771,7 @@ mod server_task {
 
         future_rx.recv_timeout(Duration::from_secs(5)).unwrap();
         closure_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        shutdown.start();
+        control.trigger_shutdown();
         stopped(&rx, Duration::from_secs(5));
     }
 
@@ -767,13 +782,13 @@ mod server_task {
             let greeting = String::from("hello");
             let runs = Cell::new(0);
             Server::new(router as fn() -> Router)
-                .disable_signals()
+                .disable_signal()
                 .bind(("127.0.0.1", 39629))
                 .workers(1)
-                .spawn(async |shutdown: &ShutdownHandle| {
+                .spawn(async |control: &Control| {
                     assert_eq!(greeting, "hello");
                     runs.set(runs.get() + 1);
-                    shutdown.start();
+                    control.trigger_shutdown();
                 })
                 .run();
             if runs.get() == 1 {
@@ -787,8 +802,8 @@ mod server_task {
     fn a_server_is_send_when_its_tasks_are() {
         fn assert_send<T: Send>(_: &T) {}
         let shared = std::sync::Arc::new(0);
-        let server = Server::new(router as fn() -> Router)
-            .spawn(async move |_: &ShutdownHandle| drop(shared));
+        let server =
+            Server::new(router as fn() -> Router).spawn(async move |_: &Control| drop(shared));
         assert_send(&server);
     }
 
@@ -799,9 +814,9 @@ mod server_task {
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             let server = Server::new(router as fn() -> Router)
-                .disable_signals()
-                .spawn(async |_: &ShutdownHandle| STARTED.store(true, Ordering::SeqCst));
-            server.shutdown_handle().start();
+                .disable_signal()
+                .spawn(async |_: &Control| STARTED.store(true, Ordering::SeqCst));
+            server.control().trigger_shutdown();
             server.bind(("127.0.0.1", 39627)).workers(1).run();
             let _ = tx.send(());
         });
@@ -823,7 +838,7 @@ mod unix_socket {
         time::{Duration, Instant},
     };
 
-    use monet::{Request, Router, Server, ShutdownHandle, router::get};
+    use monet::{Control, Request, Router, Server, router::get};
 
     async fn peer(req: Request) -> String {
         format!("peer: {:?}", req.peer_addr())
@@ -835,18 +850,18 @@ mod unix_socket {
 
     /// Runs a server on the socket at `path`, and returns its handle and a channel that receives
     /// once `run` returns.
-    fn serve(path: &Path, workers: usize) -> (ShutdownHandle, mpsc::Receiver<()>) {
+    fn serve(path: &Path, workers: usize) -> (Control, mpsc::Receiver<()>) {
         let server = Server::new(|| Router::new().at("/", get(peer)))
             .bind_unix(path)
             .workers(workers)
-            .disable_signals();
-        let shutdown = server.shutdown_handle();
+            .disable_signal();
+        let control = server.control();
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             server.run();
             let _ = tx.send(());
         });
-        (shutdown, rx)
+        (control, rx)
     }
 
     /// Sends `GET /` on a new connection, once the server listens, and returns the response.
@@ -869,8 +884,8 @@ mod unix_socket {
         response
     }
 
-    fn stop(shutdown: &ShutdownHandle, stopped: &mpsc::Receiver<()>) {
-        shutdown.start();
+    fn stop(control: &Control, stopped: &mpsc::Receiver<()>) {
+        control.trigger_shutdown();
         stopped
             .recv_timeout(Duration::from_secs(5))
             .expect("`run` didn't return");
@@ -879,14 +894,14 @@ mod unix_socket {
     #[test]
     fn a_server_on_a_unix_socket_serves_requests_and_removes_its_file_when_it_stops() {
         let path = socket_path("serves");
-        let (shutdown, stopped) = serve(&path, 2);
+        let (control, stopped) = serve(&path, 2);
         for _ in 0..2 {
             let response = get_root(&path);
             assert!(response.starts_with("HTTP/1.1 200"), "{response}");
             assert!(response.ends_with("peer: None"), "{response}");
         }
 
-        stop(&shutdown, &stopped);
+        stop(&control, &stopped);
         assert!(!path.exists());
     }
 
@@ -897,8 +912,8 @@ mod unix_socket {
             .bind(("127.0.0.1", 39642))
             .bind_unix(&path)
             .workers(1)
-            .disable_signals();
-        let shutdown = server.shutdown_handle();
+            .disable_signal();
+        let control = server.control();
         let (tx, stopped) = mpsc::channel();
         thread::spawn(move || {
             server.run();
@@ -914,7 +929,7 @@ mod unix_socket {
         tcp.read_to_string(&mut response).unwrap();
         assert!(response.contains("peer: Some(127.0.0.1:"), "{response}");
 
-        stop(&shutdown, &stopped);
+        stop(&control, &stopped);
         assert!(!path.exists());
     }
 
@@ -924,18 +939,18 @@ mod unix_socket {
         drop(UnixListener::bind(&path).unwrap());
         assert!(path.exists());
 
-        let (shutdown, stopped) = serve(&path, 1);
+        let (control, stopped) = serve(&path, 1);
         let response = get_root(&path);
         assert!(response.starts_with("HTTP/1.1 200"), "{response}");
-        stop(&shutdown, &stopped);
+        stop(&control, &stopped);
     }
     /// The panic of a server that can't listen on `path`. One that can stops at once.
     fn start_error(path: &Path) -> String {
         let server = Server::new(|| Router::new().at("/", get(peer)))
             .bind_unix(path)
             .workers(1)
-            .disable_signals();
-        server.shutdown_handle().start();
+            .disable_signal();
+        server.control().trigger_shutdown();
         let panic = catch_unwind(AssertUnwindSafe(|| server.run())).unwrap_err();
         panic.downcast_ref::<String>().cloned().unwrap_or_default()
     }
@@ -993,7 +1008,7 @@ mod view {
             })
             .bind(("127.0.0.1", 39643))
             .workers(2)
-            .disable_signals()
+            .disable_signal()
             .run()
         });
         // Connections go to the two workers in turn.

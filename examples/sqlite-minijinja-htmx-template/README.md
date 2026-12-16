@@ -1,6 +1,6 @@
 # SQLite, minijinja and htmx Todo List
 
-A todo list support both tokio & compio.
+A todo list that runs on both tokio and compio.
 
 On tokio it reaches the database through SeaORM, and on compio through Diesel. Both use the same
 database and table.

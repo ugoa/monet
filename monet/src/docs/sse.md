@@ -15,19 +15,20 @@ On the server, a handler returns [`Sse`](crate::Sse) with a stream of [`Event`]s
 ```rust
 use std::time::Duration;
 
-use monet::{Request, Sse, rt::time::sleep, sse::Event, stream};
+use monet::{Control, Request, Sse, rt::time::sleep, sse::Event, stream};
 
-async fn countdown(_req: Request) -> Sse {
+async fn countdown(_req: Request, control: &Control) -> Sse {
     let events = stream::unfold(3, async |n| {
         sleep(Duration::from_secs(1)).await;
         (n > 0).then(|| (Event::new().event("tick").data(n.to_string()), n - 1))
     });
-    Sse::new(events).keep_alive(Duration::from_secs(15))
+    Sse::new(events, control.shutdown_triggered()).keep_alive(Duration::from_secs(15))
 }
 ```
 
-The response ends when the stream ends. [`Sse::keep_alive`](crate::Sse::keep_alive) sends a comment
-whenever the stream has been quiet for that long, so that proxies keep an idle connection open.
+The response ends when the stream ends, or when the future in the second argument resolves.
+[`Sse::keep_alive`](crate::Sse::keep_alive) sends a comment whenever the stream has been quiet for
+that long, so that proxies keep an idle connection open.
 
 # Events
 
@@ -54,6 +55,21 @@ let event = Event::new()
 
 # Shutdown
 
-An event stream ends when the server starts a graceful stop, so that open pages don't hold up the
-stop until its timeout. Browsers then reconnect, either to this server once it is back or to
-another one behind the same address.
+An open event stream holds up a graceful stop until its timeout. Passing
+[`Control::shutdown_triggered`](crate::Control::shutdown_triggered), as above, ends it as soon as
+the stop starts. Browsers then reconnect, either to this server once it is back or to another one
+behind the same address.
+
+A stream that should say goodbye first ends itself on shutdown, and passes
+[`std::future::pending`] so that only the stream decides when to end:
+
+```rust
+use monet::{Control, Request, Sse, sse::Event, stream::{self, StreamExt}};
+
+async fn feed(_req: Request, control: &Control) -> Sse {
+    let events = stream::pending()
+        .take_until(control.shutdown_triggered())
+        .chain(stream::once(async { Event::new().event("bye") }));
+    Sse::new(events, std::future::pending())
+}
+```

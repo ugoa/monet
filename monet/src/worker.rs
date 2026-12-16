@@ -7,10 +7,7 @@ use std::{
     panic::{AssertUnwindSafe, Location},
     pin::{Pin, pin},
     rc::Rc,
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::atomic::{AtomicU64, Ordering},
     task::{Context, Poll, Waker},
     time::{Duration, Instant},
 };
@@ -25,9 +22,10 @@ use hyper::{server::conn::http1, service::service_fn};
 use tracing::{debug, error, info, warn};
 
 use crate::{
-    IntoResponse, Router, acceptor, runtime,
+    IntoResponse, Router, acceptor,
+    control::Control,
+    runtime,
     server::IntoApp,
-    shutdown::{ShutdownContext, ShutdownHandle},
     state::{State, StateType},
     stream::StreamExt,
 };
@@ -219,16 +217,16 @@ pub fn run<R>(
     init: impl Future<Output = R>,
     mut inbox: acceptor::Inbox,
     ready_tx: std::sync::mpsc::Sender<()>,
-    shutdown_context: &ShutdownContext,
+    control: &Control,
+    timeout: Duration,
     config: ConnectionConfig,
 ) where
     R: IntoApp,
 {
-    crate::shutdown::enter_worker(ShutdownHandle(Arc::clone(&shutdown_context.control)));
     let app = async {
         let (router, mut state) = init.await.into_app();
-        if !state.contains::<ShutdownHandle>() {
-            state = state.add(ShutdownHandle(Arc::clone(&shutdown_context.control)));
+        if !state.contains::<Control>() {
+            state = state.add(control.clone());
         }
         let (worker, queue) = Worker::new();
         let state = state.add(worker);
@@ -245,7 +243,7 @@ pub fn run<R>(
         let mut drain_tx = Some(drain_tx);
         let drain = drain_rx.shared();
         let mut deadline: Option<LocalBoxFuture<'static, ()>> = None;
-        let mut forced = pin!(shutdown_context.control.forced.wait());
+        let mut forced = pin!(control.shutdown_forced());
 
         debug!(target: "monet::worker", "worker {id} is ready");
         let _ = ready_tx.send(());
@@ -309,7 +307,7 @@ pub fn run<R>(
                     if let Some(drain_tx) = drain_tx.take() {
                         let _ = drain_tx.send(());
                     }
-                    deadline = Some(Box::pin(runtime::sleep(shutdown_context.timeout)));
+                    deadline = Some(Box::pin(runtime::sleep(timeout)));
                 }
                 Event::ConnectionClosed => (),
                 Event::TaskCompleted => (),
@@ -339,6 +337,8 @@ pub fn run<R>(
     debug!(target: "monet::worker", "worker {id} stopped");
 }
 
+/// `race` polls in order, so a stop wins, and the work that the worker has goes before a new
+/// connection.
 async fn next_event(
     stop: impl Future<Output = Event>,
     connections: impl Future<Output = Event>,

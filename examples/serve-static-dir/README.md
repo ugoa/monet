@@ -3,8 +3,8 @@
 The folders in `public/`, next to ordinary routes: a site at the root, versioned docs, a
 single-page app and downloads, with `ServeFile` for single files.
 
-`Compression` compresses responses with the best encoding in `Accept-Encoding` (Brotli, zstd or
-gzip). A file with a precompressed copy, such as `style.css.br`, is sent as it is. Responses below
+`Compression` compresses responses with the best encoding in `Accept-Encoding` (zstd, Brotli,
+gzip or deflate). A file with a precompressed copy, such as `style.css.br`, is sent as it is. Responses below
 `min_size`, and types that are compressed already, such as images, are left alone.
 
 ## Usage

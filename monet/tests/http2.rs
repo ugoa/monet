@@ -15,7 +15,7 @@ use http::Version;
 use http_body_util::{BodyExt, Empty};
 use hyper::body::Bytes;
 use hyper_util::rt::{TokioExecutor, TokioIo};
-use monet::{Request, Router, Server, ShutdownHandle, router::get};
+use monet::{Control, Request, Router, Server, router::get};
 
 /// Lets the `/wait` handler wait until a test opens the gate.
 struct Gate {
@@ -38,7 +38,7 @@ async fn hello(req: Request) -> String {
 /// Runs a server, and returns its handle and a channel that receives once `run` returns.
 fn serve(
     server: impl FnOnce(Server<fn() -> Router>) -> Server<fn() -> Router, monet::test_util::Bound>,
-) -> (ShutdownHandle, mpsc::Receiver<()>) {
+) -> (Control, mpsc::Receiver<()>) {
     fn router() -> Router {
         let router = Router::new().at("/", get(hello)).at(
             "/wait",
@@ -52,10 +52,10 @@ fn serve(
         #[cfg(feature = "grpc")]
         async fn reply_after_stop(
             req: Request,
-            shutdown: &ShutdownHandle,
+            control: &Control,
         ) -> Result<monet::grpc::Reply<Bytes>, monet::grpc::Status> {
             let message: Bytes = req.into_grpc().await?;
-            shutdown.started().await;
+            control.shutdown_triggered().await;
             Ok(monet::grpc::Reply::new(message))
         }
         // Replies with the messages it receives, as raw bytes.
@@ -64,8 +64,9 @@ fn serve(
             .at("/grpc-after-stop", monet::router::post(reply_after_stop))
             .at(
                 "/grpc",
-                monet::router::post(async |req: Request| {
-                    monet::grpc::ReplyStream::new(req.into_grpc_stream::<Bytes>())
+                monet::router::post(async |req: Request, control: &Control| {
+                    let messages = req.into_grpc_stream::<Bytes>();
+                    monet::grpc::ReplyStream::new(messages, control.shutdown_triggered())
                 }),
             )
             .at(
@@ -74,36 +75,38 @@ fn serve(
             )
             .at(
                 "/grpc-stall",
-                monet::router::post(async |req: Request| {
+                monet::router::post(async |req: Request, control: &Control| {
                     use monet::stream::StreamExt;
                     let messages = req.into_grpc_stream::<Bytes>().take(1);
-                    monet::grpc::ReplyStream::new(messages.chain(monet::stream::pending()))
+                    let messages = messages.chain(monet::stream::pending());
+                    monet::grpc::ReplyStream::new(messages, control.shutdown_triggered())
                 }),
             )
             .at(
                 "/grpc-flood",
-                monet::router::post(async |_: Request| {
+                monet::router::post(async |_: Request, control: &Control| {
                     // At least 256 bytes, or h2 clients refuse a flood of small frames.
                     let message = Bytes::from(vec![7; 1024]);
-                    monet::grpc::ReplyStream::new(monet::stream::repeat(Ok(message)))
+                    let messages = monet::stream::repeat(Ok(message));
+                    monet::grpc::ReplyStream::new(messages, control.shutdown_triggered())
                 }),
             );
         router
     }
     let server = server(Server::new(router as fn() -> Router))
         .workers(1)
-        .disable_signals();
-    let shutdown = server.shutdown_handle();
+        .disable_signal();
+    let control = server.control();
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
         server.run();
         let _ = tx.send(());
     });
-    (shutdown, rx)
+    (control, rx)
 }
 
-fn stop(shutdown: &ShutdownHandle, stopped: &mpsc::Receiver<()>) {
-    shutdown.start();
+fn stop(control: &Control, stopped: &mpsc::Receiver<()>) {
+    control.trigger_shutdown();
     stopped
         .recv_timeout(Duration::from_secs(5))
         .expect("`run` didn't return");
@@ -168,19 +171,19 @@ fn block_on<F: Future>(future: F) -> F::Output {
 
 #[test]
 fn a_client_that_opens_with_the_http2_preface_gets_http2() {
-    let (shutdown, stopped) = serve(|server| server.bind(("127.0.0.1", 39692)));
+    let (control, stopped) = serve(|server| server.bind(("127.0.0.1", 39692)));
     let stream = connect(39692);
     stream.set_nonblocking(true).unwrap();
     let (version, body) =
         block_on(async { get_with_http2(tokio::net::TcpStream::from_std(stream).unwrap()).await });
     assert_eq!(version, Version::HTTP_2);
     assert_eq!(body, "HTTP/2.0");
-    stop(&shutdown, &stopped);
+    stop(&control, &stopped);
 }
 
 #[test]
 fn an_http1_client_on_the_same_port_gets_http1_even_one_byte_at_a_time() {
-    let (shutdown, stopped) = serve(|server| server.bind(("127.0.0.1", 39693)));
+    let (control, stopped) = serve(|server| server.bind(("127.0.0.1", 39693)));
     let mut stream = connect(39693);
     // The first bytes are shorter than the preface, so telling the two apart takes several reads.
     for byte in b"GET / HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n" {
@@ -191,12 +194,12 @@ fn an_http1_client_on_the_same_port_gets_http1_even_one_byte_at_a_time() {
     stream.read_to_string(&mut response).unwrap();
     assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
     assert!(response.ends_with("HTTP/1.1"), "{response}");
-    stop(&shutdown, &stopped);
+    stop(&control, &stopped);
 }
 
 #[test]
 fn a_client_that_closes_before_its_first_request_leaves_the_server_serving() {
-    let (shutdown, stopped) = serve(|server| server.bind(("127.0.0.1", 39694)));
+    let (control, stopped) = serve(|server| server.bind(("127.0.0.1", 39694)));
     let mut early = connect(39694);
     // Part of the preface, then the end of the connection.
     early.write_all(b"PRI * HTTP").unwrap();
@@ -206,14 +209,14 @@ fn a_client_that_closes_before_its_first_request_leaves_the_server_serving() {
     let (version, _) =
         block_on(async { get_with_http2(tokio::net::TcpStream::from_std(stream).unwrap()).await });
     assert_eq!(version, Version::HTTP_2);
-    stop(&shutdown, &stopped);
+    stop(&control, &stopped);
 }
 
 #[cfg(unix)]
 #[test]
 fn a_unix_socket_serves_http2_too() {
     let path = std::env::temp_dir().join(format!("monet-test-{}-h2c.sock", std::process::id()));
-    let (shutdown, stopped) = serve(|server| server.bind_unix(&path));
+    let (control, stopped) = serve(|server| server.bind_unix(&path));
     let start = Instant::now();
     let stream = loop {
         match std::os::unix::net::UnixStream::connect(&path) {
@@ -228,12 +231,12 @@ fn a_unix_socket_serves_http2_too() {
     let (version, body) =
         block_on(async { get_with_http2(tokio::net::UnixStream::from_std(stream).unwrap()).await });
     assert_eq!((version, body.as_str()), (Version::HTTP_2, "HTTP/2.0"));
-    stop(&shutdown, &stopped);
+    stop(&control, &stopped);
 }
 
 #[test]
 fn a_connection_has_no_more_requests_in_flight_than_the_limit() {
-    let (shutdown, stopped) = serve(|server| {
+    let (control, stopped) = serve(|server| {
         server
             .bind(("127.0.0.1", 39695))
             .http2_max_concurrent_streams(1)
@@ -253,13 +256,13 @@ fn a_connection_has_no_more_requests_in_flight_than_the_limit() {
         assert_eq!(waiting.await.unwrap().1, "waited");
         assert_eq!(next.await.unwrap().1, "HTTP/2.0");
     });
-    stop(&shutdown, &stopped);
+    stop(&control, &stopped);
 }
 
 #[cfg(feature = "grpc")]
 #[test]
 fn a_grpc_reply_ends_with_its_status_in_the_trailers() {
-    let (shutdown, stopped) = serve(|server| server.bind(("127.0.0.1", 39703)));
+    let (control, stopped) = serve(|server| server.bind(("127.0.0.1", 39703)));
     let stream = connect(39703);
     stream.set_nonblocking(true).unwrap();
     block_on(async {
@@ -301,13 +304,13 @@ fn a_grpc_reply_ends_with_its_status_in_the_trailers() {
         assert_eq!(body.trailers().unwrap()["grpc-status"], "4");
         assert_eq!(body.to_bytes(), message);
     });
-    stop(&shutdown, &stopped);
+    stop(&control, &stopped);
 }
 
 #[cfg(feature = "grpc")]
 #[test]
 fn a_grpc_reply_stream_ends_with_unavailable_when_the_server_stops_but_a_reply_doesnt() {
-    let (shutdown, stopped) = serve(|server| server.bind(("127.0.0.1", 39704)));
+    let (control, stopped) = serve(|server| server.bind(("127.0.0.1", 39704)));
     let stream = connect(39704);
     stream.set_nonblocking(true).unwrap();
     block_on(async {
@@ -337,7 +340,7 @@ fn a_grpc_reply_stream_ends_with_unavailable_when_the_server_stops_but_a_reply_d
             bodies.push((path, body));
         }
 
-        shutdown.start();
+        control.trigger_shutdown();
         for (path, body) in bodies {
             let rest = body.collect().await.unwrap();
             assert_eq!(rest.trailers().unwrap()["grpc-status"], "14", "{path}");

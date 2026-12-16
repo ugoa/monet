@@ -69,7 +69,7 @@ async fn stays_open(req: Request) -> Result<Response> {
         .into_websocket()?
         .on_upgrade(async |mut socket: WebSocket| {
             socket.send(Message::text("open")).await.unwrap();
-            socket.shutdown_started().await;
+            socket.shutdown_triggered().await;
             let frame = CloseFrame {
                 code: CloseCode::Away,
                 reason: "the server is stopping".into(),
@@ -176,7 +176,7 @@ fn serve(port: u16) {
         })
         .bind(("127.0.0.1", port))
         .workers(1)
-        .disable_signals()
+        .disable_signal()
         .run()
     });
 }
@@ -369,8 +369,8 @@ fn an_open_socket_can_close_itself_when_the_server_stops() {
         .bind(("127.0.0.1", 39669))
         .workers(1)
         .shutdown_timeout(Duration::from_secs(10))
-        .disable_signals();
-    let shutdown = server.shutdown_handle();
+        .disable_signal();
+    let control = server.control();
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
         server.run();
@@ -380,7 +380,7 @@ fn an_open_socket_can_close_itself_when_the_server_stops() {
     let (mut socket, _) = tungstenite::client("ws://127.0.0.1:39669/", connect(39669)).unwrap();
     assert_eq!(socket.read().unwrap(), Message::text("open"));
     let start = Instant::now();
-    shutdown.start();
+    control.trigger_shutdown();
 
     let Message::Close(Some(frame)) = socket.read().unwrap() else {
         panic!("expected a close frame");

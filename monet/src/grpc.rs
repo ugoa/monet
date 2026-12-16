@@ -24,7 +24,7 @@ use crate::{
     body::Body,
     error::BodyError,
     response::{IntoHeaders, IntoResponse, Response},
-    runtime, shutdown,
+    runtime,
 };
 
 mod health;
@@ -179,7 +179,7 @@ impl<T> Reply<T> {
 
 impl<T: Message + 'static> IntoResponse for Reply<T> {
     fn into_response(self) -> Response {
-        let messages = futures::stream::iter([Ok(self.message)]);
+        let messages = encode_all(futures::stream::iter([Ok(self.message)]));
         let trailers = Trailers(Rc::new(RefCell::new(self.trailers)));
         // One message that is ready at once, so it needs no end on shutdown.
         reply(messages, trailers, None)
@@ -188,15 +188,24 @@ impl<T: Message + 'static> IntoResponse for Reply<T> {
 
 /// A reply that sends the messages of a stream. An error ends it with that status.
 #[must_use]
-pub struct ReplyStream<S> {
-    messages: S,
+pub struct ReplyStream {
+    messages: LocalBoxStream<'static, Result<Bytes, Status>>,
+    until: LocalBoxFuture<'static, ()>,
     trailers: Trailers,
 }
 
-impl<S> ReplyStream<S> {
-    pub fn new(messages: S) -> Self {
+impl ReplyStream {
+    /// Sends `messages` until they end or `until` resolves, which ends the reply with
+    /// `UNAVAILABLE`. Pass [`Control::shutdown_triggered`](crate::Control::shutdown_triggered) so
+    /// that the reply ends when the server starts a graceful stop, or [`std::future::pending`] to
+    /// let `messages` decide when to end.
+    pub fn new<T: Message + 'static>(
+        messages: impl Stream<Item = Result<T, Status>> + 'static,
+        until: impl Future<Output = ()> + 'static,
+    ) -> Self {
         Self {
-            messages,
+            messages: encode_all(messages),
+            until: Box::pin(until),
             trailers: Trailers::new(),
         }
     }
@@ -208,27 +217,27 @@ impl<S> ReplyStream<S> {
     }
 }
 
-impl<S, T> IntoResponse for ReplyStream<S>
-where
-    S: Stream<Item = Result<T, Status>> + 'static,
-    T: Message + 'static,
-{
+impl IntoResponse for ReplyStream {
     fn into_response(self) -> Response {
-        let shutdown_started = shutdown::worker_shutdown_started()
-            .map(|shutdown_started| Box::pin(shutdown_started) as LocalBoxFuture<'static, ()>);
-        reply(self.messages, self.trailers, shutdown_started)
+        reply(self.messages, self.trailers, Some(self.until))
     }
 }
 
-fn reply<T: Message + 'static>(
+fn encode_all<T: Message + 'static>(
     messages: impl Stream<Item = Result<T, Status>> + 'static,
+) -> LocalBoxStream<'static, Result<Bytes, Status>> {
+    messages.map(|item| item.and_then(encode)).boxed_local()
+}
+
+fn reply(
+    messages: LocalBoxStream<'static, Result<Bytes, Status>>,
     trailers: Trailers,
-    shutdown_started: Option<LocalBoxFuture<'static, ()>>,
+    until: Option<LocalBoxFuture<'static, ()>>,
 ) -> Response {
     let body = ReplyBody {
-        messages: messages.map(|item| item.and_then(encode)).boxed_local(),
+        messages,
         trailers,
-        shutdown_started,
+        until,
         done: false,
     };
     let headers = [(header::CONTENT_TYPE, HeaderValue::from_static(CONTENT_TYPE))];
@@ -283,11 +292,11 @@ fn encode(message: impl Message) -> Result<Bytes, Status> {
 }
 
 /// Sends each message as a data frame, then the trailers and the status. A stream ends with
-/// `UNAVAILABLE`, which clients retry, when the server starts to stop.
+/// `UNAVAILABLE`, which clients retry, once its `until` resolves.
 struct ReplyBody {
     messages: LocalBoxStream<'static, Result<Bytes, Status>>,
     trailers: Trailers,
-    shutdown_started: Option<LocalBoxFuture<'static, ()>>,
+    until: Option<LocalBoxFuture<'static, ()>>,
     done: bool,
 }
 
@@ -302,10 +311,7 @@ impl http_body::Body for ReplyBody {
         if self.done {
             return Poll::Ready(None);
         }
-        let stopped = self
-            .shutdown_started
-            .as_mut()
-            .is_some_and(|shutdown_started| shutdown_started.as_mut().poll(cx).is_ready());
+        let stopped = (self.until.as_mut()).is_some_and(|until| until.as_mut().poll(cx).is_ready());
         let error = if stopped {
             Some(Status::new(
                 Code::Unavailable,

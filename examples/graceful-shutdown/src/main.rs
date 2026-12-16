@@ -1,14 +1,14 @@
 use std::time::Duration;
 
-use monet::{Request, Router, ShutdownHandle, router::get, rt::time::sleep};
+use monet::{Control, Request, Router, router::get, rt::time::sleep};
 
 async fn slow(_req: Request) -> &'static str {
     sleep(Duration::from_secs(5)).await;
     "done after 5s\n"
 }
 
-async fn quit(_req: Request, shutdown: &ShutdownHandle) -> &'static str {
-    shutdown.start();
+async fn quit(_req: Request, control: &Control) -> &'static str {
+    control.trigger_shutdown();
     "stopping\n"
 }
 

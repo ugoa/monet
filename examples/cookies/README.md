@@ -4,7 +4,7 @@ Two common uses of cookies: a login session, where the cookie holds a random id 
 keeps the rest, and a theme preference, where the cookie holds the value itself. The page is the
 template `templates/index.html`.
 
-For the basics, see `parse-request`, which reads cookies, and `return-response`, which sets and
+For the basics, see `parse-request`, which reads cookies, and `build-response`, which sets and
 deletes them.
 
 ## Usage

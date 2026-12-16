@@ -85,7 +85,7 @@ fn a_panic_in_a_response_body_is_logged() {
         Server::new(|| Router::new().at("/", get(panicking_body)))
             .bind(("127.0.0.1", 39688))
             .workers(1)
-            .disable_signals()
+            .disable_signal()
             .run()
     });
     let mut stream = connect(39688);
@@ -137,7 +137,7 @@ fn each_request_is_logged_without_its_query() {
         })
         .bind(("127.0.0.1", 39689))
         .workers(1)
-        .disable_signals()
+        .disable_signal()
         .run()
     });
     for path in ["/?token=secret", "/nowhere", "/crash"] {
@@ -163,15 +163,15 @@ fn the_server_logs_when_it_starts_and_stops() {
     let server = Server::new(|| Router::new().at("/", get(|_req: Request| async { "home" })))
         .bind(("127.0.0.1", 39690))
         .workers(1)
-        .disable_signals();
-    let shutdown = server.shutdown_handle();
+        .disable_signal();
+    let control = server.control();
     let running = thread::spawn(|| server.run());
     let mut stream = connect(39690);
     stream
         .write_all(b"GET / HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n")
         .unwrap();
     let _ = stream.read_to_end(&mut Vec::new());
-    shutdown.start();
+    control.trigger_shutdown();
     running.join().unwrap();
 
     let logs = wait_for_log("monet::server: stopped\n");
@@ -188,7 +188,6 @@ fn the_server_logs_when_it_starts_and_stops() {
             .unwrap_or_else(|| panic!("no {line:?} in order:\n{logs}"));
         rest = &rest[at + line.len()..];
     }
-    assert!(!logs.contains("press Ctrl+C"), "{logs}");
 }
 
 #[test]
@@ -202,9 +201,9 @@ fn server_and_worker_tasks_are_logged_with_where_they_were_started() {
     let server = Server::new(|| Router::new().at("/", get(start_tasks)))
         .bind(("127.0.0.1", 39691))
         .workers(1)
-        .disable_signals()
+        .disable_signal()
         .spawn(async || {});
-    let shutdown = server.shutdown_handle();
+    let control = server.control();
     let running = thread::spawn(|| server.run());
     let mut stream = connect(39691);
     stream
@@ -212,7 +211,7 @@ fn server_and_worker_tasks_are_logged_with_where_they_were_started() {
         .unwrap();
     let _ = stream.read_to_end(&mut Vec::new());
     wait_for_log("the task broke");
-    shutdown.start();
+    control.trigger_shutdown();
     running.join().unwrap();
 
     let logs = wait_for_log("server task finished");
@@ -251,7 +250,7 @@ fn a_grpc_call_that_ends_early_logs_its_status() {
         })
         .bind(("127.0.0.1", 39705))
         .workers(1)
-        .disable_signals()
+        .disable_signal()
         .run()
     });
     for path in ["/test.Grpc/Slow", "/test.Grpc/Refuse"] {

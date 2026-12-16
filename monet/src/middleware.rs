@@ -28,7 +28,7 @@ pub use self::{body_limit::BodyLimit, cors::Cors, timeout::Timeout};
 pub trait Middleware: Any {
     async fn transform(&self, request: Request, next: Next<'_>) -> Response;
 
-    /// Adds the states that this middleware takes, which a worker checks when it starts.
+    /// Lists the states that this middleware takes, which a worker checks when it starts.
     fn required_state(&self) -> Vec<StateType> {
         Vec::new()
     }
@@ -38,7 +38,8 @@ pub trait Middleware: Any {
     }
 }
 
-/// A Erased [`Middleware`] that router actual uses to hide the lifetime in Middleware public API
+/// [`Middleware`] in a form that the router can store as `dyn`: an `async fn` in a trait can't be
+/// called through `dyn`, so `transform_boxed` boxes its future.
 pub(crate) trait ErasedMiddleware {
     fn transform_boxed<'a>(&'a self, request: Request, next: Next<'a>) -> ResponseFut<'a>;
 

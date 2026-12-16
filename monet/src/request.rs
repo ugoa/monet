@@ -34,7 +34,7 @@ pub struct Parts {
 
     pub hyper_extensions: http::Extensions,
 
-    /// The client address of the connection if any.
+    /// The client's address, or `None` on a Unix socket.
     pub peer_addr: Option<SocketAddr>,
 
     pub tls: bool,

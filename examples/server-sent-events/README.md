@@ -21,6 +21,6 @@ curl -N 127.0.0.1:9527/clock # an event every second, and a comment after 5s of 
 curl -N 127.0.0.1:9527/lines # five lines, one every half second
 ```
 
-The clock never ends on its own, but it ends when the server starts a graceful stop, so Ctrl-C
-doesn't wait for open pages. The browser then reconnects, and once the server is back, it continues
-from the last event ID that it saw.
+The clock never ends on its own, but it gets `control.shutdown_triggered()`, so it ends when the
+server starts a graceful stop, and Ctrl-C doesn't wait for open pages. The browser then reconnects,
+and once the server is back, it continues from the last event ID that it saw.

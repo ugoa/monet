@@ -1,11 +1,11 @@
-use std::time::Duration;
+use std::{future::pending, time::Duration};
 
 use http_body_util::BodyExt;
 use monet::{IntoResponse, Sse, sse::Event, stream, stream::StreamExt};
 use serde_json::json;
 
 fn text(event: Event) -> String {
-    let resp = Sse::new(stream::iter([event])).into_response();
+    let resp = Sse::new(stream::iter([event]), pending()).into_response();
     monet::block_on(monet::test_util::text(resp))
 }
 
@@ -35,7 +35,7 @@ fn an_event_name_with_a_line_break_panics() {
 #[test]
 fn a_stream_of_events_is_an_event_stream_response() {
     let events = stream::iter([Event::new().data("one"), Event::new().data("two")]);
-    let resp = Sse::new(events).into_response();
+    let resp = Sse::new(events, pending()).into_response();
     assert_eq!(resp.headers()["content-type"], "text/event-stream");
     assert_eq!(resp.headers()["cache-control"], "no-cache");
     let body = monet::block_on(resp.into_body().collect()).unwrap();
@@ -44,7 +44,7 @@ fn a_stream_of_events_is_an_event_stream_response() {
 
 #[test]
 fn a_silent_stream_sends_keep_alive_comments() {
-    let resp = Sse::new(stream::pending())
+    let resp = Sse::new(stream::pending(), pending())
         .keep_alive(Duration::from_millis(20))
         .into_response();
     let mut body = resp.into_body();
@@ -68,7 +68,9 @@ fn events_postpone_the_keep_alive_comment() {
         Some((Event::new().data(n.to_string()), n + 1))
     })
     .chain(stream::pending());
-    let resp = Sse::new(events).keep_alive(interval).into_response();
+    let resp = Sse::new(events, pending())
+        .keep_alive(interval)
+        .into_response();
     let mut body = resp.into_body();
     monet::block_on(async {
         for n in 0..10 {
@@ -84,4 +86,10 @@ fn events_postpone_the_keep_alive_comment() {
         assert_eq!(frame.into_data().unwrap(), ":\n\n");
         assert!(last_event.elapsed() >= interval - Duration::from_millis(5));
     });
+}
+
+#[test]
+fn a_stream_ends_when_until_resolves() {
+    let resp = Sse::new(stream::pending(), std::future::ready(())).into_response();
+    assert_eq!(monet::block_on(monet::test_util::text(resp)), "");
 }

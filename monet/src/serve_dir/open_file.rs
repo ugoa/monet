@@ -417,7 +417,6 @@ async fn maybe_redirect_or_append_path<B: Backend>(
     }
 }
 
-/// Drops the Range header when an If-Range header does not match the file (RFC 9110 §13.1.5).
 /// The number of bytes in a satisfiable range of a file of `size` bytes.
 pub(super) fn range_len(range: &RangeInclusive<u64>, size: u64) -> u64 {
     if size == 0 {
@@ -427,6 +426,7 @@ pub(super) fn range_len(range: &RangeInclusive<u64>, size: u64) -> u64 {
     }
 }
 
+/// Drops the Range header when an If-Range header does not match the file (RFC 9110 §13.1.5).
 fn honored_range(
     range_header: Option<String>,
     if_range: Option<IfRange>,

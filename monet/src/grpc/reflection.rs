@@ -4,11 +4,11 @@ use std::{
 };
 
 use bytes::Bytes;
-use futures::{Stream, StreamExt};
+use futures::StreamExt;
 use prost::Message;
 
-use super::{Code, ReplyStream, Status};
-use crate::{Request, Router, router::post};
+use super::{Code, ReplyStream};
+use crate::{Control, Request, Router, router::post};
 
 /// The standard reflection service of gRPC, which tools such as grpcurl, grpcui and Postman call
 /// to learn the services, methods and messages of a server, so that they need no `.proto` files.
@@ -73,21 +73,21 @@ impl Reflection {
         Router::new()
             .at(
                 "/grpc.reflection.v1.ServerReflection/ServerReflectionInfo",
-                post(async move |req: Request| v1.clone().info(req)),
+                post(async move |req: Request, control: &Control| v1.clone().info(req, control)),
             )
             .at(
                 "/grpc.reflection.v1alpha.ServerReflection/ServerReflectionInfo",
-                post(async move |req: Request| v1alpha.clone().info(req)),
+                post(async move |req: Request, control: &Control| {
+                    v1alpha.clone().info(req, control)
+                }),
             )
     }
 
     /// Answers each question of the client as it arrives.
-    fn info(
-        self,
-        req: Request,
-    ) -> ReplyStream<impl Stream<Item = Result<ServerReflectionResponse, Status>>> {
+    fn info(self, req: Request, control: &Control) -> ReplyStream {
         let questions = req.into_grpc_stream::<ServerReflectionRequest>();
-        ReplyStream::new(questions.map(move |question| Ok(self.answer(question?))))
+        let answers = questions.map(move |question| Ok(self.answer(question?)));
+        ReplyStream::new(answers, control.shutdown_triggered())
     }
 
     fn answer(&self, question: ServerReflectionRequest) -> ServerReflectionResponse {

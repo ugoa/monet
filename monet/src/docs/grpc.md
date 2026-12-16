@@ -15,10 +15,10 @@ connect with TLS through [`Server::bind_tls`](crate::Server::bind_tls), or witho
 use std::{cell::Cell, rc::Rc};
 
 use monet::{
-    Request, Router, State,
+    Control, Request, Router, State,
     grpc::{Code, Reply, ReplyStream, Status},
     router::post,
-    stream::{self, Stream, StreamExt},
+    stream::{self, StreamExt},
 };
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -46,20 +46,18 @@ async fn say_hello(req: Request, greeted: &Greeted) -> Result<Reply<HelloReply>,
 }
 
 // rpc Chat (stream HelloRequest) returns (stream HelloReply)
-async fn chat(
-    req: Request,
-) -> ReplyStream<impl Stream<Item = Result<HelloReply, Status>>> {
+async fn chat(req: Request, control: &Control) -> ReplyStream {
     let replies = req.into_grpc_stream::<HelloRequest>().map(|hello| {
         hello.map(|hello| HelloReply { message: format!("Hi {}", hello.name) })
     });
-    ReplyStream::new(replies)
+    ReplyStream::new(replies, control.shutdown_triggered())
 }
 
 // rpc Countdown (HelloRequest) returns (stream HelloReply)
-async fn countdown(req: Request) -> Result<ReplyStream<impl Stream<Item = Result<HelloReply, Status>>>, Status> {
+async fn countdown(req: Request, control: &Control) -> Result<ReplyStream, Status> {
     let hello: HelloRequest = req.into_grpc().await?;
     let replies = (1..=3).rev().map(move |n| Ok(HelloReply { message: format!("{n} {}", hello.name) }));
-    Ok(ReplyStream::new(stream::iter(replies)))
+    Ok(ReplyStream::new(stream::iter(replies), control.shutdown_triggered()))
 }
 
 fn app() -> (Router, State) {
@@ -84,17 +82,17 @@ up front. A [`ReplyStream`] takes a [`Trailers`] handle instead, which the strea
 runs:
 
 ```rust
-# use monet::{Request, grpc::{ReplyStream, Status, Trailers}, stream::{self, Stream, StreamExt}};
+# use monet::{Control, Request, grpc::{ReplyStream, Trailers}, stream::{self, StreamExt}};
 # #[derive(Clone, PartialEq, prost::Message)]
 # struct Item { #[prost(uint32, tag = "1")] n: u32 }
-async fn list(_req: Request) -> ReplyStream<impl Stream<Item = Result<Item, Status>>> {
+async fn list(_req: Request, control: &Control) -> ReplyStream {
     let trailers = Trailers::new();
     let counted = trailers.clone();
     let items = stream::iter(1..=3).map(move |n| {
         counted.insert("x-items-sent", n);
         Ok(Item { n })
     });
-    ReplyStream::new(items).trailers(trailers)
+    ReplyStream::new(items, control.shutdown_triggered()).trailers(trailers)
 }
 ```
 
@@ -144,7 +142,7 @@ let server = Server::new(move || Router::new().merge(reflection.router()));
 The service lists every service in the set. Reflection shows the whole API, so public servers often
 leave it out.
 
-Limits:
+# Limits
 
 - The body limit applies to each message, and is 4 MiB without a
   [`BodyLimit`](crate::middleware::BodyLimit), as in other gRPC servers.
@@ -152,5 +150,6 @@ Limits:
 - The client's deadline, from its `grpc-timeout` header, ends the call with `DEADLINE_EXCEEDED`:
   a handler that is still running is dropped, and a reply stream ends at once. Keep long streams
   out of the [`Timeout`](crate::middleware::Timeout) middleware.
-- When the server starts a graceful stop, a [`ReplyStream`] ends with `UNAVAILABLE`, which clients
-  retry on another server. A [`Reply`] still sends its message.
+- A [`ReplyStream`] given [`Control::shutdown_triggered`](crate::Control::shutdown_triggered) ends
+  with `UNAVAILABLE` when the server starts a graceful stop, which clients retry on another server.
+  A [`Reply`] still sends its message.

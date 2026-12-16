@@ -1,7 +1,4 @@
-use crate::{
-    runtime,
-    shutdown::{Control, ShutdownHandle, SignalGuard, watch_signals},
-};
+use crate::{control::Control, runtime};
 use futures::channel::mpsc as futures_mpsc;
 use mio::{Events, Interest, Poll, Token, Waker, event::Source, net::TcpListener};
 use socket2::{Domain, Protocol, SockRef, Socket, Type};
@@ -9,11 +6,14 @@ use std::os::unix::fs::FileTypeExt;
 use std::{
     fmt, io,
     net::{SocketAddr, TcpStream},
-    sync::{Arc, mpsc},
+    sync::mpsc,
     thread,
     time::Duration,
 };
 use tracing::{error, info};
+
+#[cfg(feature = "tls")]
+use std::sync::Arc;
 
 #[cfg(unix)]
 use mio::net::UnixListener;
@@ -120,7 +120,8 @@ impl Listener {
     }
 }
 
-// socket2's accept keeps the blocking mode that std's accept gave. mio's makes the stream non-blocking.
+// Accepts through socket2, each runtime sets the mode that it needs when it takes
+// the stream (see `runtime::connection`).
 fn accept_tcp(listener: &TcpListener) -> io::Result<TcpStream> {
     let stream = TcpStream::from(SockRef::from(listener).accept()?.0);
     // Without TCP_NODELAY, a body written after the head waits for the client's delayed ACK.
@@ -191,9 +192,8 @@ impl Acceptor {
         mut self,
         mut listeners: Vec<Listener>,
         ready_rx: mpsc::Receiver<()>,
-        control: &Arc<Control>,
-        signals: bool,
-    ) -> Option<SignalGuard> {
+        control: &Control,
+    ) {
         let n = self.workers.len();
         let started = ready_rx.iter().take(n).count();
         if started < n {
@@ -202,33 +202,26 @@ impl Acceptor {
                 "{} of {n} workers failed to start; shutting down",
                 n - started
             );
-            ShutdownHandle(Arc::clone(control)).force();
-            return None;
+            control.force_shutdown();
+            return;
         }
 
         for listener in &listeners {
             info!(target: "monet::server", "listening on {listener}");
         }
-        let hint = if signals {
-            "; press Ctrl+C to stop"
-        } else {
-            ""
-        };
-        info!(target: "monet::server", "started {n} worker(s) on {}{hint}", runtime::RUNTIME_NAME);
-        control.ready.fire();
+        info!(target: "monet::server", "started {n} worker(s) on {}", runtime::RUNTIME_NAME);
+        control.mark_workers_ready();
 
-        let guard = signals.then(|| watch_signals(control));
         if let Err(e) = self.accept(&mut listeners, control) {
             error!(target: "monet::server", "cannot accept connections: {e}");
         }
-        guard
     }
 
-    /// Accepts connections on every listener until the server drains. Each listener is registered
+    /// Accepts connections on every listener until a shutdown is triggered. Each listener is registered
     /// with the poll under its index.
     fn accept(&mut self, listeners: &mut [Listener], control: &Control) -> io::Result<()> {
         let mut poll = Poll::new()?;
-        let _ = control.waker.set(Waker::new(poll.registry(), WAKE)?);
+        control.set_waker(Waker::new(poll.registry(), WAKE)?);
         for (key, listener) in listeners.iter_mut().enumerate() {
             poll.registry()
                 .register(listener.source(), Token(key), Interest::READABLE)?;
@@ -238,7 +231,7 @@ impl Acceptor {
         let mut ready = Vec::new();
         let mut failed = Vec::new();
         loop {
-            if control.draining.has_fired() {
+            if control.is_shutdown_triggered() {
                 return Ok(());
             }
             // Readiness is edge-triggered, so a listener that failed gets no new event for the
@@ -320,13 +313,13 @@ mod tests {
         let (mut acceptor, mut inboxes) = channels(1);
         let mut inbox = inboxes.remove(0);
         let stopper = thread::spawn({
-            let control = Arc::clone(&control);
+            let control = control.clone();
             move || {
                 let stream = (0..500).find_map(|_| {
                     thread::sleep(Duration::from_millis(10));
                     inbox.try_recv().ok()
                 });
-                ShutdownHandle(control).start();
+                control.trigger_shutdown();
                 stream
             }
         });

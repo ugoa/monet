@@ -17,25 +17,35 @@ use serde::Serialize;
 use crate::{
     body::Body,
     response::{IntoResponse, Response},
-    runtime, shutdown,
+    runtime,
 };
 
 /// A response that sends the events of a stream.
 #[must_use]
 pub struct Sse {
     events: Pin<Box<dyn Stream<Item = Event>>>,
+    until: LocalBoxFuture<'static, ()>,
     keep_alive: Option<Duration>,
 }
 
 impl Sse {
-    pub fn new(events: impl Stream<Item = Event> + 'static) -> Self {
+    /// Sends `events` until they end or `until` resolves. Pass
+    /// [`Control::shutdown_triggered`](crate::Control::shutdown_triggered) so that the stream
+    /// ends when the server starts a graceful stop, or [`std::future::pending`] to let `events`
+    /// decide when to end.
+    pub fn new(
+        events: impl Stream<Item = Event> + 'static,
+        until: impl Future<Output = ()> + 'static,
+    ) -> Self {
         Self {
             events: Box::pin(events),
+            until: Box::pin(until),
             keep_alive: None,
         }
     }
 
-    /// Sends an empty comment after `interval` without an event to keep the connection open.
+    /// Sends an empty comment after each `interval` without an event, so that proxies don't close
+    /// the idle connection.
     pub fn keep_alive(mut self, interval: Duration) -> Self {
         self.keep_alive = Some(interval);
         self
@@ -51,8 +61,7 @@ impl IntoResponse for Sse {
                 next: Box::pin(runtime::sleep(interval)),
                 last_sent: Instant::now(),
             }),
-            shutdown_started: shutdown::worker_shutdown_started()
-                .map(|shutdown_started| Box::pin(shutdown_started) as LocalBoxFuture<'static, ()>),
+            until: self.until,
             done: false,
         };
         let headers = [
@@ -69,7 +78,7 @@ impl IntoResponse for Sse {
 struct SseBody {
     events: Pin<Box<dyn Stream<Item = Event>>>,
     keep_alive: Option<KeepAlive>,
-    shutdown_started: Option<LocalBoxFuture<'static, ()>>,
+    until: LocalBoxFuture<'static, ()>,
     done: bool,
 }
 
@@ -93,9 +102,7 @@ impl http_body::Body for SseBody {
         if self.done {
             return Poll::Ready(None);
         }
-        if let Some(shutdown_started) = &mut self.shutdown_started
-            && shutdown_started.as_mut().poll(cx).is_ready()
-        {
+        if self.until.as_mut().poll(cx).is_ready() {
             self.done = true;
             return Poll::Ready(None);
         }
@@ -161,7 +168,7 @@ impl Event {
         Ok(self.data(serde_json::to_string(value)?))
     }
 
-    /// Set the event's type. The default event is a `message`.
+    /// Sets the event's type. The default event is a `message`.
     pub fn event(mut self, name: impl AsRef<str>) -> Self {
         let name = name.as_ref();
         assert!(
@@ -172,7 +179,7 @@ impl Event {
         self
     }
 
-    /// Set the event's ID. A browser that reconnects sends the last ID that it saw in the
+    /// Sets the event's ID. A browser that reconnects sends the last ID that it saw in the
     /// `Last-Event-ID` header, so the server can continue where the stream left off.
     pub fn id(mut self, id: impl AsRef<str>) -> Self {
         let id = id.as_ref();
@@ -190,7 +197,7 @@ impl Event {
         self
     }
 
-    /// Set a comment which helps when reading the stream by hand. The client ignores it though.
+    /// Adds a comment, which helps when you read the stream by hand. Clients ignore it.
     pub fn comment(mut self, text: impl AsRef<str>) -> Self {
         for line in lines(text.as_ref()) {
             self.field("", line);

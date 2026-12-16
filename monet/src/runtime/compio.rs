@@ -17,10 +17,9 @@ use super::Protocol;
 use crate::acceptor::Stream;
 
 pub fn block_on<F: Future>(future: F) -> F::Output {
-    // Without `coop_taskrun`, io_uring interrupts the worker to finish each completed operation,
-    // forcing worker to switch between userspace/kernel, flush pipeline and CPU cache, which
-    // occupies a major CPU time. With it, that work waits for the worker's next `io_uring_enter`.
-    // Linux before 5.19 refuses the flag, so the default ring is the fallback.
+    // Without `coop_taskrun`, the kernel interrupts the worker to finish each completed operation,
+    // and each interrupt costs a switch into the kernel. With it, that work waits for the worker's
+    // next `io_uring_enter`. Linux before 5.19 refuses the flag, so the default ring is the fallback.
     let mut proactor = compio::driver::ProactorBuilder::new();
     proactor.coop_taskrun(true).taskrun_flag(true);
     // The buffers that the worker's connections receive into once data arrives: 1 MiB per
@@ -261,7 +260,7 @@ impl hyper::rt::Read for HyperStream<DirectTcp> {
         loop {
             if let Some((data, taken)) = &mut this.received {
                 let len = (data.len() - *taken).min(buf.remaining());
-                // no zeroing needed
+                // Copied into hyper's buffer, which needs no zeroing first.
                 buf.put_slice(&data[*taken..*taken + len]);
                 *taken += len;
                 if *taken == data.len() {
@@ -342,7 +341,7 @@ where
         let stream = &mut *self.0;
         let data = ready!(stream.as_mut().poll_fill_buf(cx))?;
         let len = data.len().min(buf.remaining());
-        // No zeroing, unlike TLS which zeros up 16KiB for every request.
+        // No zeroing, unlike the TLS read below, which zeroes up to 16 KiB for each read.
         buf.put_slice(&data[..len]);
         stream.as_mut().consume(len);
         Poll::Ready(Ok(()))

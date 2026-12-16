@@ -1,5 +1,4 @@
-monet is a web framework for Rust that gives each CPU core its own worker thread, and lets your
-handlers borrow their data with plain references.
+Monet is a shared-nothing web framework built with structured concurrency.
 
 Most async Rust servers move tasks between threads, which forces every future to be `Send +
 'static`. In practice that means wrapping shared data in `Arc<Mutex<_>>` and cloning it before
@@ -174,8 +173,7 @@ The extension of the template's name decides the `Content-Type` of the response 
 values are escaped, so the same API renders HTML pages, XML feeds and plain text. The [`view`]
 module explains loading, variables and escaping in detail.
 
-
-# Background Task
+# Background tasks
 
 A handler that takes `&Worker` can start a task that keeps running after the response is sent.
 The task borrows the worker's state just like a handler does:
@@ -201,7 +199,7 @@ next to the workers, on the thread that called `run`.
 
 # Server
 
-[`Server`] runs the app on one worker thread per CPU core by default. Its methods set where it
+[`Server`] runs the app on one worker thread per CPU by default. Its methods set where it
 listens and how it behaves, and [`run`](Server::run) starts it:
 
 ```rust,no_run
@@ -220,12 +218,12 @@ One server can listen on several TCP addresses, on Unix sockets with [`Server::b
 on HTTPS with [`Server::bind_tls`] at the same time. The [`Server`] page covers listeners, workers,
 connection limits, graceful shutdown and server tasks.
 
-# Graceful Shutdown
+# Graceful shutdown
 
 On `SIGINT` or `SIGTERM`, the server stops accepting connections, lets the requests in flight
 finish, and waits for background tasks and server tasks, for up to 30 seconds by default. A second
 signal stops it right away. [`Server::shutdown_timeout`], [`Server::shutdown_signal`] and
-[`ShutdownHandle`] let you adjust how and when that happens.
+[`Control`] let you adjust how and when that happens.
 
 # Features
 
