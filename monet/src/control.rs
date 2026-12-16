@@ -157,7 +157,7 @@ static SERVERS: Mutex<Vec<Control>> = Mutex::new(Vec::new());
 ///
 /// However, if the app installs its own `ctrlc` handler before the server starts,
 /// monet's `handle_os_signal` is never installed, and `SIGINT` and `SIGTERM` won't stop the server.
-/// ```
+/// ```text
 /// fn main() {
 ///     ctrlc::set_handler(|| println!("bye")).unwrap();
 ///     Server::new(app).run();
