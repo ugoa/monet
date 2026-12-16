@@ -1,7 +1,7 @@
 <div align="center">
   <h1>Monet</h1>
   <p>
-    <strong>A Rust async web framework without Send + Sync + 'static pain</strong>
+    <strong>A Rust async web framework without Send + Sync + 'static</strong>
   </p>
   <p>
 
