@@ -14,7 +14,7 @@ monet logs each server task and worker task as it starts and finishes.
 ## Usage
 
 ```sh
-cargo run -p spawn-job
+cargo run -p spawn-background-tasks
 ```
 
 ## Try it

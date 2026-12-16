@@ -22,5 +22,5 @@ curl -N 127.0.0.1:9527/lines # five lines, one every half second
 ```
 
 The clock never ends on its own, but it gets `control.shutdown_triggered()`, so it ends when the
-server starts a graceful stop, and Ctrl-C doesn't wait for open pages. The browser then reconnects, and once the server is back, it continues
-from the last event ID that it saw.
+server starts a graceful stop, and Ctrl-C doesn't wait for open pages. The browser then reconnects,
+and once the server is back, it continues from the last event ID that it saw.

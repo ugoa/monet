@@ -6,7 +6,7 @@ passes its variables to the template in one of the three forms of `context!`.
 ## Usage
 
 ```sh
-cargo run -p render-view-templates
+cargo run -p render-view-template
 # or on compio
 cargo run -p render-view-template --features compio-rt
 ```
