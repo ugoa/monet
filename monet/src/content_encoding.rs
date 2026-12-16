@@ -136,7 +136,6 @@ impl QValue {
     }
 }
 
-// based on https://github.com/http-rs/accept-encoding
 /// The encodings that `Accept-Encoding` lists, with their weights. `*` gives its weight to each
 /// supported encoding that isn't listed (RFC 9110, section 12.5.3). Unknown encodings, and entries
 /// with an invalid weight, are skipped.
