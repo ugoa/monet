@@ -337,6 +337,8 @@ pub fn run<R>(
     debug!(target: "monet::worker", "worker {id} stopped");
 }
 
+/// `race` polls in order, so a stop wins, and the work that the worker has goes before a new
+/// connection.
 async fn next_event(
     stop: impl Future<Output = Event>,
     connections: impl Future<Output = Event>,

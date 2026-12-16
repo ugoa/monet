@@ -73,7 +73,7 @@ pub struct TestClient {
 }
 
 impl TestClient {
-    /// Takes the app as a server's initializer returns it: a router, or a router and its state.
+    /// Takes the app as a server's app factory returns it: a router, or a router and its state.
     ///
     /// # Panics
     ///

@@ -142,7 +142,7 @@ let server = Server::new(move || Router::new().merge(reflection.router()));
 The service lists every service in the set. Reflection shows the whole API, so public servers often
 leave it out.
 
-Limits:
+# Limits
 
 - The body limit applies to each message, and is 4 MiB without a
   [`BodyLimit`](crate::middleware::BodyLimit), as in other gRPC servers.

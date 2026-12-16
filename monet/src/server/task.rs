@@ -72,7 +72,7 @@ pub struct HandleForm;
     message = "`{Self}` can't be spawned on the server",
     label = "not a server task",
     note = "a server task is a future (`async {{ .. }}`), an async closure without arguments \
-            (`async || {{ .. }}`), or one that takes the server's handle: \
+            (`async || {{ .. }}`), or one that takes the server's control: \
             `async |control: &Control| {{ .. }}`"
 )]
 pub trait IntoServerTask<K> {

@@ -68,8 +68,8 @@ grpcurl -plaintext -d '{"service": "greeter.Greeter"}' 127.0.0.1:9527 grpc.healt
 ## Re-generate the message
 
 `src/greeter.rs` holds the messages of `proto/greeter.proto` as prost types. It was generated with
-`protoc` and the [protoc-gen-prost](https://github.com/neoeinstein/protoc-gen-prost) plugin,
-to re-generate it by yourself, install below tools and run them from current folder:
+`protoc` and the [protoc-gen-prost](https://github.com/neoeinstein/protoc-gen-prost) plugin. To
+generate it again, install these tools, and run them from this folder:
 
 ```sh
 brew install protobuf            # protoc; or your system's package manager

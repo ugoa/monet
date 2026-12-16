@@ -13,7 +13,7 @@ use crate::{
 pub trait Handler: Any {
     async fn call(&self, req: Request, state: &State) -> Response;
 
-    /// Adds the states that this handler takes, which a worker checks when it starts.
+    /// Lists the states that this handler takes, which a worker checks when it starts.
     fn required_state(&self) -> Vec<StateType> {
         Vec::new()
     }
@@ -23,7 +23,8 @@ pub trait Handler: Any {
     }
 }
 
-/// A Erased [`Handler`] that router actual uses to hide the lifetime in Handler public API
+/// [`Handler`] in a form that the router can store as `dyn`: an `async fn` in a trait can't be
+/// called through `dyn`, so `call_boxed` boxes its future.
 pub(crate) trait ErasedHandler: Any {
     fn call_boxed<'a>(&'a self, req: Request, state: &'a State) -> ResponseFut<'a>;
 

@@ -120,7 +120,8 @@ impl Listener {
     }
 }
 
-// socket2's accept keeps the blocking mode that std's accept gave. mio's makes the stream non-blocking.
+// Accepts through socket2, each runtime sets the mode that it needs when it takes
+// the stream (see `runtime::connection`).
 fn accept_tcp(listener: &TcpListener) -> io::Result<TcpStream> {
     let stream = TcpStream::from(SockRef::from(listener).accept()?.0);
     // Without TCP_NODELAY, a body written after the head waits for the client's delayed ACK.
@@ -216,7 +217,7 @@ impl Acceptor {
         }
     }
 
-    /// Accepts connections on every listener until the server drains. Each listener is registered
+    /// Accepts connections on every listener until a shutdown is triggered. Each listener is registered
     /// with the poll under its index.
     fn accept(&mut self, listeners: &mut [Listener], control: &Control) -> io::Result<()> {
         let mut poll = Poll::new()?;

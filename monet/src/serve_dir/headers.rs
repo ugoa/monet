@@ -157,7 +157,7 @@ impl IfModifiedSince {
         self.0 < last_modified.0
     }
 
-    /// Convert a header value into a IfModifiedSince. Invalid values are silently ignored
+    /// Convert a header value into an IfModifiedSince. Invalid values are silently ignored
     pub(super) fn from_header_value(value: &HeaderValue) -> Option<IfModifiedSince> {
         let value = value.to_str().ok()?;
         let date = value.parse().ok()?;
@@ -168,12 +168,12 @@ impl IfModifiedSince {
 pub(super) struct IfUnmodifiedSince(HttpDate);
 
 impl IfUnmodifiedSince {
-    /// Check if the supplied time passes the precondtion.
+    /// Check if the supplied time passes the precondition.
     pub(super) fn precondition_passes(&self, last_modified: &LastModified) -> bool {
         self.0 >= last_modified.0
     }
 
-    /// Convert a header value into a IfUnmodifiedSince. Invalid values are silently ignored
+    /// Convert a header value into an IfUnmodifiedSince. Invalid values are silently ignored
     pub(super) fn from_header_value(value: &HeaderValue) -> Option<IfUnmodifiedSince> {
         let value = value.to_str().ok()?;
         let date = value.parse().ok()?;

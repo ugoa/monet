@@ -1,4 +1,4 @@
-Runs an app on one worker thread per CPU core.
+Runs an app on one worker thread per CPU.
 
 [`Server::new`] takes an app factory: a closure that returns the app's [`Router`](crate::Router),
 or the router together with its [`State`](crate::State) as `(router, state)`. Each worker calls the
@@ -129,10 +129,12 @@ or if the path is a file that isn't a socket.
 
 # Workers
 
-By default, the server starts one worker for each CPU core, and pins each worker to its core when
-the system allows it.
-[`workers`](Server::workers) sets another number, which suits a machine that runs other services
-as well. Each worker is a thread with a runtime of its own, and serves the connections that the
+By default, the server starts one worker for each CPU that the process may use, so a container
+with a CPU quota gets as many workers as its quota allows. When the workers fit the machine's
+cores and no quota applies, each worker is pinned to a core of its own, so it keeps its CPU
+cache. Under a quota, pins would put the containers of one machine on the same first cores, so
+the workers run unpinned. [`workers`](Server::workers) sets another number, which suits a
+machine that runs other services as well. Each worker is a thread with a runtime of its own, and serves the connections that the
 server hands to it from start to end.
 
 # Connections
@@ -155,8 +157,9 @@ busy client from crowding out the worker's other connections.
 
 On `SIGINT` or `SIGTERM`, such as from `Ctrl+C` or a container that stops, the server stops
 accepting connections, lets the requests in flight finish, and waits for worker tasks and server
-tasks. A second signal stops it right away.
-[`shutdown_timeout`](Server::shutdown_timeout) sets how long a graceful stop waits before it stops
+tasks. A second signal stops it right away. A signal that comes before every worker has started
+ends the process at once, because a graceful stop would wait for an app factory that may never
+return. [`shutdown_timeout`](Server::shutdown_timeout) sets how long a graceful stop waits before it stops
 everything that is left, 30 seconds by default.
 
 Three methods change what starts the stop:

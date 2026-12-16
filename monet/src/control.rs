@@ -151,12 +151,12 @@ impl Event {
 
 static SERVERS: Mutex<Vec<Control>> = Mutex::new(Vec::new());
 
-/// Monet allows several servers to run in one process. When a later server tries to install the
-/// handler again, `ctrlc` returns `MultipleHandlers`. That is fine and the 2nd server is
-/// still added and gets the signals as expected.
+/// `ctrlc` takes one handler per process, so every server shares `handle_os_signal`, which stops
+/// each server on the `SERVERS` list. A later server gets `MultipleHandlers`, which is fine: it
+/// only joins the list.
 ///
-/// However, if the app installs its own `ctrlc` handler before the server starts,
-/// monet's `handle_os_signal` is never installed, and `SIGINT` and `SIGTERM` won't stop the server.
+/// If the app installs its own `ctrlc` handler before the server starts, `handle_os_signal` is
+/// never installed, and `SIGINT` and `SIGTERM` won't stop the server:
 /// ```text
 /// fn main() {
 ///     ctrlc::set_handler(|| println!("bye")).unwrap();

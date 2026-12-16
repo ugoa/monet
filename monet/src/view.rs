@@ -41,7 +41,7 @@ impl IntoResponse for Rendered {
     }
 }
 
-/// The View template. See [Loading templates](crate::view#loading-templates) for more details.
+/// The templates of a directory, loaded once. Clones share them. See [Loading templates](crate::view#loading-templates) for more details.
 #[derive(Clone, Debug)]
 pub struct View(Arc<Environment<'static>>);
 
@@ -107,7 +107,7 @@ fn is_hidden(path: &Path) -> bool {
         .is_some_and(|name| name.to_string_lossy().starts_with('.'))
 }
 
-/// Guess the file type based on the template's name.
+/// Guesses the file type from the template's name.
 fn content_type(path: &str) -> Mime {
     let file_name = path.rsplit('/').next().unwrap_or(path);
     let (_, extensions) = file_name.split_once('.').unwrap_or_default();

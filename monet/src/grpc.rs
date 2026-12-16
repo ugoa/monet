@@ -292,7 +292,7 @@ fn encode(message: impl Message) -> Result<Bytes, Status> {
 }
 
 /// Sends each message as a data frame, then the trailers and the status. A stream ends with
-/// `UNAVAILABLE`, which clients retry, when the server starts to stop.
+/// `UNAVAILABLE`, which clients retry, once its `until` resolves.
 struct ReplyBody {
     messages: LocalBoxStream<'static, Result<Bytes, Status>>,
     trailers: Trailers,

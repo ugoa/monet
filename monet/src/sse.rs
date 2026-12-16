@@ -44,7 +44,8 @@ impl Sse {
         }
     }
 
-    /// Sends an empty comment after `interval` without an event to keep the connection open.
+    /// Sends an empty comment after each `interval` without an event, so that proxies don't close
+    /// the idle connection.
     pub fn keep_alive(mut self, interval: Duration) -> Self {
         self.keep_alive = Some(interval);
         self
@@ -167,7 +168,7 @@ impl Event {
         Ok(self.data(serde_json::to_string(value)?))
     }
 
-    /// Set the event's type. The default event is a `message`.
+    /// Sets the event's type. The default event is a `message`.
     pub fn event(mut self, name: impl AsRef<str>) -> Self {
         let name = name.as_ref();
         assert!(
@@ -178,7 +179,7 @@ impl Event {
         self
     }
 
-    /// Set the event's ID. A browser that reconnects sends the last ID that it saw in the
+    /// Sets the event's ID. A browser that reconnects sends the last ID that it saw in the
     /// `Last-Event-ID` header, so the server can continue where the stream left off.
     pub fn id(mut self, id: impl AsRef<str>) -> Self {
         let id = id.as_ref();
@@ -196,7 +197,7 @@ impl Event {
         self
     }
 
-    /// Set a comment which helps when reading the stream by hand. The client ignores it though.
+    /// Adds a comment, which helps when you read the stream by hand. Clients ignore it.
     pub fn comment(mut self, text: impl AsRef<str>) -> Self {
         for line in lines(text.as_ref()) {
             self.field("", line);
