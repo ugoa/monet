@@ -9,14 +9,14 @@ use std::{
 };
 
 use bytes::{Bytes, BytesMut};
-use futures::{Stream, StreamExt, future::LocalBoxFuture};
+use futures::{FutureExt, Stream, StreamExt, future::LocalBoxFuture};
 use http::{HeaderValue, header};
 use http_body::Frame;
 use serde::Serialize;
 
 use crate::{
     body::Body,
-    control,
+    control::{self, ShutdownTriggered},
     response::{IntoResponse, Response},
     runtime,
 };
@@ -52,9 +52,7 @@ impl IntoResponse for Sse {
                 next: Box::pin(runtime::sleep(interval)),
                 last_sent: Instant::now(),
             }),
-            shutdown_triggered: control::worker_shutdown_triggered().map(|shutdown_triggered| {
-                Box::pin(shutdown_triggered) as LocalBoxFuture<'static, ()>
-            }),
+            shutdown_triggered: control::worker_shutdown_triggered(),
             done: false,
         };
         let headers = [
@@ -71,7 +69,7 @@ impl IntoResponse for Sse {
 struct SseBody {
     events: Pin<Box<dyn Stream<Item = Event>>>,
     keep_alive: Option<KeepAlive>,
-    shutdown_triggered: Option<LocalBoxFuture<'static, ()>>,
+    shutdown_triggered: Option<ShutdownTriggered>,
     done: bool,
 }
 
@@ -96,7 +94,7 @@ impl http_body::Body for SseBody {
             return Poll::Ready(None);
         }
         if let Some(shutdown_triggered) = &mut self.shutdown_triggered
-            && shutdown_triggered.as_mut().poll(cx).is_ready()
+            && shutdown_triggered.poll_unpin(cx).is_ready()
         {
             self.done = true;
             return Poll::Ready(None);

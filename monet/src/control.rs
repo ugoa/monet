@@ -1,10 +1,12 @@
 use std::{
     cell::RefCell,
     future::Future,
+    pin::Pin,
     sync::{
         Arc, Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
+    task::{Context, Poll},
     thread,
 };
 
@@ -54,10 +56,9 @@ impl Control {
         self.trigger_shutdown();
     }
 
-    /// Resolves once a shutdown has begun, whatever started it: any clone of this `Control`, an OS
-    /// signal, or the server's shutdown signal. Long-running work can await it to finish early.
-    pub fn shutdown_triggered(&self) -> impl Future<Output = ()> + Send + use<> {
-        self.0.shutdown_triggered.wait()
+    /// Resolves once a shutdown has begun.
+    pub fn shutdown_triggered(&self) -> ShutdownTriggered {
+        ShutdownTriggered(self.0.shutdown_triggered.wait())
     }
 
     pub(crate) fn is_shutdown_triggered(&self) -> bool {
@@ -68,7 +69,7 @@ impl Control {
         self.0.shutdown_forced.has_fired()
     }
 
-    pub(crate) fn shutdown_forced(&self) -> impl Future<Output = ()> + Send + use<> {
+    pub(crate) fn shutdown_forced(&self) -> Wait {
         self.0.shutdown_forced.wait()
     }
 
@@ -81,7 +82,7 @@ impl Control {
         self.0.workers_ready.has_fired()
     }
 
-    pub(crate) fn workers_ready(&self) -> impl Future<Output = ()> + Send + use<> {
+    pub(crate) fn workers_ready(&self) -> Wait {
         self.0.workers_ready.wait()
     }
 
@@ -112,12 +113,22 @@ pub(crate) fn enter_worker(control: Control) {
 
 /// Resolves when the server of this thread's worker starts a graceful stop, or `None` off a
 /// worker thread.
-pub(crate) fn worker_shutdown_triggered() -> Option<impl Future<Output = ()> + 'static> {
+pub(crate) fn worker_shutdown_triggered() -> Option<ShutdownTriggered> {
     WORKER_CONTROL.with_borrow(|control| control.as_ref().map(Control::shutdown_triggered))
 }
 
-/// The events that one server's threads fire and wait on: its workers are ready, and its stop was
-/// triggered or forced. Every [`Control`] of that server shares it.
+#[must_use]
+pub struct ShutdownTriggered(Wait);
+
+impl Future for ShutdownTriggered {
+    type Output = ();
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+        self.0.poll_unpin(cx)
+    }
+}
+
+/// The events that one server's threads fire and wait on.
 struct ControlInner {
     workers_ready: Event,
     shutdown_triggered: Event,

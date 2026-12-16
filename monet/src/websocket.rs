@@ -2,7 +2,6 @@
 
 use std::{
     cell::Cell,
-    future::Future,
     io,
     marker::PhantomData,
     panic::AssertUnwindSafe,
@@ -33,7 +32,7 @@ use hyper::{
 use thiserror::Error as ThisError;
 
 use crate::{
-    Control, Request, State,
+    Control, Request, ShutdownTriggered, State,
     error::{impl_rejection, reject},
     middleware::body_limit::DEFAULT_BODY_LIMIT,
     response::{IntoResponse, Response},
@@ -392,7 +391,7 @@ impl WebSocket {
     /// until the shutdown timeout, so a long-lived socket should race this future against its
     /// work, and then [`close`](Self::close) itself, usually with [`CloseCode::Away`]. The future
     /// doesn't borrow the socket.
-    pub fn shutdown_triggered(&self) -> impl Future<Output = ()> + 'static {
+    pub fn shutdown_triggered(&self) -> ShutdownTriggered {
         self.control.shutdown_triggered()
     }
 

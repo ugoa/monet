@@ -12,7 +12,7 @@ use std::{
 };
 
 use bytes::{Buf, BufMut, Bytes, BytesMut};
-use futures::{Stream, StreamExt, future::LocalBoxFuture, stream::LocalBoxStream};
+use futures::{FutureExt, Stream, StreamExt, future::LocalBoxFuture, stream::LocalBoxStream};
 use futures_concurrency::future::Race;
 use http::{HeaderMap, HeaderName, HeaderValue, header};
 use http_body::{Body as _, Frame};
@@ -22,7 +22,7 @@ use prost::Message;
 
 use crate::{
     body::Body,
-    control,
+    control::{self, ShutdownTriggered},
     error::BodyError,
     response::{IntoHeaders, IntoResponse, Response},
     runtime,
@@ -215,16 +215,18 @@ where
     T: Message + 'static,
 {
     fn into_response(self) -> Response {
-        let shutdown_triggered = control::worker_shutdown_triggered()
-            .map(|shutdown_triggered| Box::pin(shutdown_triggered) as LocalBoxFuture<'static, ()>);
-        reply(self.messages, self.trailers, shutdown_triggered)
+        reply(
+            self.messages,
+            self.trailers,
+            control::worker_shutdown_triggered(),
+        )
     }
 }
 
 fn reply<T: Message + 'static>(
     messages: impl Stream<Item = Result<T, Status>> + 'static,
     trailers: Trailers,
-    shutdown_triggered: Option<LocalBoxFuture<'static, ()>>,
+    shutdown_triggered: Option<ShutdownTriggered>,
 ) -> Response {
     let body = ReplyBody {
         messages: messages.map(|item| item.and_then(encode)).boxed_local(),
@@ -288,7 +290,7 @@ fn encode(message: impl Message) -> Result<Bytes, Status> {
 struct ReplyBody {
     messages: LocalBoxStream<'static, Result<Bytes, Status>>,
     trailers: Trailers,
-    shutdown_triggered: Option<LocalBoxFuture<'static, ()>>,
+    shutdown_triggered: Option<ShutdownTriggered>,
     done: bool,
 }
 
@@ -306,7 +308,7 @@ impl http_body::Body for ReplyBody {
         let stopped = self
             .shutdown_triggered
             .as_mut()
-            .is_some_and(|shutdown_triggered| shutdown_triggered.as_mut().poll(cx).is_ready());
+            .is_some_and(|shutdown_triggered| shutdown_triggered.poll_unpin(cx).is_ready());
         let error = if stopped {
             Some(Status::new(
                 Code::Unavailable,

@@ -48,7 +48,7 @@ pub mod grpc;
 #[doc(inline)]
 pub use crate::{
     body::Body,
-    control::Control,
+    control::{Control, ShutdownTriggered},
     handler::{Handler, IntoHandler},
     middleware::{Middleware, Next},
     request::{Extensions, Parts, Request},
