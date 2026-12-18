@@ -3,8 +3,7 @@
 ## How monet compares with other frameworks: this folder
 
 This workspace serves the same four endpoints on plain hyper, monet on tokio, monet on compio,
-axum and actix-web. axum and actix-web are built from the sources in `../temp`, and every server
-is built with the same release profile.
+axum and actix-web. Each server is built with the same release profile.
 
 | endpoint | what it does |
 |---|---|
