@@ -18,7 +18,7 @@ cargo run -p serve-static-dir
 ```sh
 curl 127.0.0.1:9527/about                                   # site/about.html
 curl -I -H 'accept-encoding: br' 127.0.0.1:9527/style.css   # from style.css.br
-curl -I -H 'accept-encoding: zstd' 127.0.0.1:9527/          # compressed on the fly
+curl -s -o /dev/null -D - -H 'accept-encoding: zstd' 127.0.0.1:9527/   # compressed on the fly
 curl -i -H 'if-none-match: "<etag>"' 127.0.0.1:9527/style.css   # 304, with the ETag from above
 
 curl 127.0.0.1:9527/docs/v2/guide.html

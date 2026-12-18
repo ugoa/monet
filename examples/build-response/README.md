@@ -14,5 +14,5 @@ cargo run -p return-response
 
 ```sh
 for path in str status status-and-body html page robots.txt json headers headers-and-body \
-    created redirect empty builder; do curl -i 127.0.0.1:9527/$path; echo; done
+    status-headers-and-body redirect empty builder; do curl -i 127.0.0.1:9527/$path; echo; done
 ```
