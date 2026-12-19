@@ -1,3 +1,4 @@
+build render-view-template
 start
 expect '<h1>Recipes</h1>' curl 127.0.0.1:9527/
 expect 'Pancakes' curl 127.0.0.1:9527/recipes/pancakes

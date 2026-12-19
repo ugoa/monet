@@ -110,3 +110,53 @@ jobs:
         with:
           key: msrv-${{ matrix.runtime }}
       - run: cargo check -p monet ${{ matrix.features }}
+
+  list-examples:
+    name: List examples
+    runs-on: ubuntu-24.04
+    outputs:
+      names: ${{ steps.list.outputs.names }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: list
+        run: |
+          names=$(basename -s .sh .github/check_*.sh | sed 's/^check_//' | jq -Rnc '[inputs]')
+          echo "names=$names" >> "$GITHUB_OUTPUT"
+
+  example:
+    name: Example (${{ matrix.name }})
+    needs: list-examples
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        name: ${{ fromJSON(needs.list-examples.outputs.names) }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      # One cache for all the examples, since most of their dependencies are the same.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: examples
+
+      - name: Install grpcurl
+        if: matrix.name == 'grpc'
+        run: |
+          curl -fsSLo /tmp/grpcurl.tar.gz https://github.com/fullstorydev/grpcurl/releases/download/v1.9.4/grpcurl_1.9.4_linux_x86_64.tar.gz
+          echo '97e13d58d2733a0e62cd2571d1d5f0c02823f0d25282f08bddedf1ad9c5d1736  /tmp/grpcurl.tar.gz' | sha256sum -c
+          sudo tar -xzf /tmp/grpcurl.tar.gz -C /usr/local/bin grpcurl
+      - name: Install websocat
+        if: matrix.name == 'websocket'
+        run: |
+          curl -fsSLo /tmp/websocat https://github.com/vi/websocat/releases/download/v1.14.2/websocat.x86_64-unknown-linux-musl
+          echo 'cd26f92cb507f620e2d54fe6e126f4dc191f3eee90f2b53bccf07eac0645ec84  /tmp/websocat' | sha256sum -c
+          sudo install /tmp/websocat /usr/local/bin/websocat
+
+      - name: Check on tokio
+        run: .github/check-example.sh ${{ matrix.name }} tokio
+      - name: Check on compio
+        if: success() || failure()
+        run: .github/check-example.sh ${{ matrix.name }} compio

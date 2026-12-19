@@ -1,3 +1,4 @@
+build server-sent-events
 start
 expect 'EventSource("/clock")' curl http://localhost:9527
 expect 'event: tick' curl -N --max-time 3 127.0.0.1:9527/clock

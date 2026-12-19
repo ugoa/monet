@@ -1,3 +1,4 @@
+build parse-request
 start
 expect 'id: 42, name: alice' curl 127.0.0.1:9527/path/42/alice
 expect 'page 2, 10 per page' curl '127.0.0.1:9527/query?page=2&per_page=10'

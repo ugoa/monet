@@ -1,3 +1,4 @@
+build graceful-shutdown
 # The request in flight still gets its answer.
 start
 curl -s 127.0.0.1:9527/slow >"$tmp/slow" &

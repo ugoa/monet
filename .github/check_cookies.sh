@@ -1,3 +1,4 @@
+build cookies
 jar=$tmp/jar.txt
 old=$tmp/old.txt
 

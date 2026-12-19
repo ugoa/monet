@@ -1,3 +1,4 @@
+build spawn-background-tasks
 start
 logged 'serving v1.2.3'
 logged 'ready after'

@@ -1,3 +1,4 @@
+build define-router
 start
 expect 'GET /item' curl 127.0.0.1:9527/item
 expect 'PATCH /item' curl -X PATCH 127.0.0.1:9527/item

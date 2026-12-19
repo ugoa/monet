@@ -1,3 +1,4 @@
+build https-http2
 tally() { curl -sZ "$@" | sort | uniq -c; }
 
 start

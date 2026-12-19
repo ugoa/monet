@@ -1,3 +1,4 @@
+build grpc
 start
 expect 'greeter.Greeter' grpcurl -plaintext 127.0.0.1:9527 list
 expect 'rpc SayHello' grpcurl -plaintext 127.0.0.1:9527 describe greeter.Greeter

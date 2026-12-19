@@ -1,3 +1,4 @@
+build logging
 count() { grep -c -- "$1" "$log"; }
 
 start

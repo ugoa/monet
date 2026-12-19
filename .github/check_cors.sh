@@ -1,3 +1,4 @@
+build cors
 preflight() {
     curl -i -X OPTIONS 127.0.0.1:9527/api/note -H "Origin: $1" \
         -H 'Access-Control-Request-Method: PUT' \

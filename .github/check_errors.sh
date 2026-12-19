@@ -1,3 +1,4 @@
+build handle-errors
 J='content-type: application/json'
 T=127.0.0.1:9527/transfer
 head -c 3000000 /dev/zero >"$tmp/3mb"

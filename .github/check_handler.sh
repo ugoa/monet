@@ -1,3 +1,4 @@
+build define-handler
 start
 expect 'Hello, monet!' curl 127.0.0.1:9527/
 expect 'you asked for /fn' curl 127.0.0.1:9527/fn

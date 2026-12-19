@@ -1,3 +1,4 @@
+build define-middleware
 printed() { grep -E '^(outer|inner|handler)' "$log"; }
 
 start

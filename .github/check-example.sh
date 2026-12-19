@@ -1,17 +1,16 @@
 #!/usr/bin/env bash
-# Builds and runs an example, then runs its `check.sh`, which follows the example's README. CI
-# does this for every folder in `examples/`, so a change to a README needs one in `check.sh` too.
+# Runs `check_<name>.sh`, which builds an example and follows its README. CI does this for every
+# `check_*.sh`, so a change to an example's README needs one in its check too.
 #
-# Usage: .github/check-example.sh <folder in examples/> [tokio|compio]
+# Usage: .github/check-example.sh <name> [tokio|compio]
 set -euo pipefail
 
-example=$1
+name=$1
 runtime=${2:-tokio}
 flags=()
 # `--no-default-features` matters only to the sqlite example, whose default is tokio.
 [[ $runtime == tokio ]] || flags=(--no-default-features --features "$runtime-rt")
 
-cd "$(dirname "$0")/../examples/$example"
 tmp=$(mktemp -d)
 log=$tmp/server.log
 server=
@@ -26,6 +25,12 @@ fail() {
 trap 'fail "$BASH_COMMAND"' ERR
 
 listening() { (exec 3<>/dev/tcp/127.0.0.1/9527) 2>/dev/null; }
+
+# build <folder in examples/>: builds the example, and goes to its folder.
+build() {
+    cd "$(dirname "$0")/../examples/$1"
+    cargo build ${flags[@]+"${flags[@]}"}
+}
 
 # Starts the example, and returns once it listens.
 start() {
@@ -78,8 +83,7 @@ logged() {
     fail "not logged: $1"
 }
 
-cargo build ${flags[@]+"${flags[@]}"}
 # shellcheck source=/dev/null
-source ./check.sh
+source "$(dirname "$0")/check_$name.sh"
 [[ -z $server ]] || stop
-echo "PASS: $example on $runtime"
+echo "PASS: $name on $runtime"

@@ -1,3 +1,4 @@
+build serve-static-dir
 start
 expect "$(cat public/site/about.html)" curl 127.0.0.1:9527/about
 expect 'content-encoding: br' curl -I -H 'accept-encoding: br' 127.0.0.1:9527/style.css

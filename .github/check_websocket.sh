@@ -1,3 +1,4 @@
+build websocket
 echo_hello() { echo hello | websocat -n1 ws://localhost:9527/echo; }
 
 start

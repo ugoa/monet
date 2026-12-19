@@ -1,3 +1,4 @@
+build build-response
 start
 expect 'a static str' curl -i 127.0.0.1:9527/str
 expect 'HTTP/1.1 204' curl -i 127.0.0.1:9527/status

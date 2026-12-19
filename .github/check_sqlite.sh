@@ -1,3 +1,4 @@
+build sqlite-minijinja-htmx-template
 # Not the `todos.db` of this folder, which may hold your own todos.
 export TODO_DB=$tmp/todos.db
 printf 'Buy milk\n\nCall mom\nWater the plants\n' >"$tmp/todos.txt"
