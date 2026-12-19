@@ -2,7 +2,7 @@
 # Runs `check_<name>.sh`, which builds an example and follows its README. CI does this for every
 # `check_*.sh`, so a change to an example's README needs one in its check too.
 #
-# Usage: .github/check-example.sh <name> [tokio|compio]
+# Usage: .github/example-validation/check-example.sh <name> [tokio|compio]
 set -euo pipefail
 
 name=$1
@@ -28,7 +28,7 @@ listening() { (exec 3<>/dev/tcp/127.0.0.1/9527) 2>/dev/null; }
 
 # build <folder in examples/>: builds the example, and goes to its folder.
 build() {
-    cd "$(dirname "$0")/../examples/$1"
+    cd "$(dirname "$0")/../../examples/$1"
     cargo build ${flags[@]+"${flags[@]}"}
 }
 
