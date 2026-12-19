@@ -221,10 +221,6 @@ address:      127.0.0.1:39720
 | actix | 102926 | 99% | 2430 us | 3780 us | 0 |
 
 
-## License
-
-MIT
-
 [Async Rust can be a pleasure to work with]: https://emschwartz.me/async-rust-can-be-a-pleasure-to-work-with-without-send-sync-static/
 [structured concurrency]: https://blog.yoshuawuyts.com/tree-structured-concurrency/index
 [thread-per-core]: https://without.boats/blog/thread-per-core/

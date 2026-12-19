@@ -63,7 +63,7 @@ fn main() {
 
     let cors = Cors::new()
         .allow_origins(["http://localhost:9527"])
-        // GET, HEAD and POST are always allowed.
+        // GET, HEAD and POST are allowed by default.
         .allow_methods([Method::PUT])
         .allow_headers([header::CONTENT_TYPE, header::AUTHORIZATION])
         .expose_headers([header::ETAG])

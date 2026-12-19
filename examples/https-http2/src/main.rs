@@ -37,21 +37,19 @@ fn certificate() -> (Vec<CertificateDer<'static>>, PrivateKeyDer<'static>) {
     (vec![certified.cert.der().clone()], key)
 }
 
-fn tls_config() -> ServerConfig {
+fn main() {
+    tracing_subscriber::fmt().init();
+
     let (chain, key) = certificate();
-    ServerConfig::builder_with_provider(Arc::new(ring::default_provider()))
+    let tls_config = ServerConfig::builder_with_provider(Arc::new(ring::default_provider()))
         .with_safe_default_protocol_versions()
         .expect("ring supports the default TLS versions")
         .with_no_client_auth()
         .with_single_cert(chain, key)
-        .expect("the key matches the certificate")
-}
-
-fn main() {
-    tracing_subscriber::fmt().init();
+        .expect("the key matches the certificate");
 
     Server::new(|| Router::new().at("/", get(page)).at("/slow/{n}", get(slow)))
-        .bind_tls("127.0.0.1:9443", tls_config())
+        .bind_tls("127.0.0.1:9443", tls_config)
         .bind("127.0.0.1:9527")
         .run();
 }
