@@ -1,5 +1,5 @@
-//! The benchmark endpoints on ntex, which runs one single-threaded runtime per worker: tokio, or with
-//! the `io-uring` feature in place of `tokio`, its own.
+//! The benchmark endpoints on ntex, which runs one single-threaded runtime per worker: tokio or with
+//! the `io-uring` feature
 
 use ntex::{
     SharedCfg,
