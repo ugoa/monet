@@ -12,8 +12,8 @@
 </div>
 
 Monet is a Rust async web framework built with a [thread-per-core](https://without.boats/blog/thread-per-core/)(aka shared-nothing) architecture
-and [structured concurrency](https://blog.yoshuawuyts.com/tree-structured-concurrency/index). Besides its outstanding performance, it is batteries included,
-and focuses on simplicity, explicitness and extensibility.
+and [structured concurrency](https://blog.yoshuawuyts.com/tree-structured-concurrency/index). Besides its outstanding performance, it is batteries included, and
+focuses on simplicity, explicitness and extensibility.
 
 ## Usage Example
 
