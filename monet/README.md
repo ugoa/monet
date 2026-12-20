@@ -178,7 +178,7 @@ Apple M2 Max, 12 cores.
 
 ```text
 date:         2026-12-20T14:57:52Z
-monet:        0.4.0
+monet:        0.4.1
 axum:         0.8.9
 actix-web:    4.21.0
 salvo:        1.3.0

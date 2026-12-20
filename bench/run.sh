@@ -192,7 +192,7 @@ mkdir -p "$results/raw"
 
 {
     echo "date:         $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-    echo "monet:        0.4.0"
+    echo "monet:        0.4.1"
     echo "axum:         0.8.9"
     echo "actix-web:    4.21.0"
     echo "salvo:        1.3.0"
