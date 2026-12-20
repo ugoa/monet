@@ -107,10 +107,12 @@ Monet does this with a [thread-per-core] (also called shared-nothing) architectu
 state, handlers and middleware. It uses [futures_concurrency] to keep futures scoped, and waits for
 them to finish. The most visible gain, as the example above shows, is that handlers borrow state
 directly, without the `Arc<Mutex<T>>` wrapping that most other frameworks require. State that all
-workers must see, such as a global rate limiter, still lives behind an `Arc`; everything else is a
+workers must see, such as a global rate limiter, shall lives behind an `Arc`, and everything else is a
 plain `&T`.
 
-Besides this ergonomic gain, Monet runs on both Tokio and Compio (io_uring on Linux), and comes with
+## Features
+
+Besides the ergonomic gain, Monet runs on both Tokio and Compio (io_uring on Linux), and comes with
 many other essential features to run a web application:
 
 - HTTP/1.x and HTTP/2
@@ -165,14 +167,14 @@ monet = { version = "0.4", features = ["compio-rt"] }
 
 ## Benchmarks
 
+The [benchmark] folder has the setup, the code, and a script to run it on your own machine.
+
 On average, Monet on tokio is on par with [Actix-web], 55% faster than [Axum], 78% faster than
 [Poem], and 147% faster than [Salvo]. It is 6% slower than [ntex] on tokio, and 11% slower than
 ntex on its own io_uring runtime.
 
-The results are from a Linux Docker image built on my machine: Darwin 27.0.0 arm64, Apple M2 Max,
-12 cores.
-
-The [benchmark] folder has the setup, the code, and a script to run it on your own machine.
+The below results are from a Linux Docker image built on my machine: Darwin 27.0.0 arm64,
+Apple M2 Max, 12 cores.
 
 ```text
 date:         2026-12-20T14:57:52Z
