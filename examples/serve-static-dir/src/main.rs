@@ -1,7 +1,6 @@
-use monet::http::StatusCode;
 use monet::{
-    Path, Request, Router, ServeDir, ServeFile, middleware::Compression, response::Result,
-    router::get,
+    Path, Request, Router, ServeDir, ServeFile, http::StatusCode, middleware::Compression,
+    response::Result, router::get,
 };
 use serde::Deserialize;
 

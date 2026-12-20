@@ -1,7 +1,7 @@
-use monet::http::StatusCode;
 use monet::{
     IntoResponse, Response,
     error::{FormError, PathError, QueryError, RenderError},
+    http::StatusCode,
 };
 
 #[derive(Debug, thiserror::Error)]

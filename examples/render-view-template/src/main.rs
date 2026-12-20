@@ -1,6 +1,6 @@
-use monet::http::StatusCode;
 use monet::{
-    Page, Path, Rendered, Request, Router, State, View, context, response::Result, router::get,
+    Page, Path, Rendered, Request, Router, State, View, context, http::StatusCode,
+    response::Result, router::get,
 };
 use serde::{Deserialize, Serialize};
 

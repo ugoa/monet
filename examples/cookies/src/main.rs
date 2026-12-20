@@ -4,10 +4,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use monet::http::StatusCode;
 use monet::{
     Form, IntoResponse, Page, Redirect, Request, Response, Router, State, View, context,
     cookie::{self, Cookie, SameSite},
+    http::StatusCode,
     response::Result,
     router::{get, post},
 };

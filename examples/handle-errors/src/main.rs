@@ -1,10 +1,10 @@
 use std::io;
 
 use anyhow::Context;
-use monet::http::StatusCode;
 use monet::{
     IntoResponse, Json, Path, Request, Response, Router,
     error::{JsonError, Rejection},
+    http::StatusCode,
     middleware::BodyLimit,
     response::Result,
     router::{get, post},
