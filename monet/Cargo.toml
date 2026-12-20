@@ -15,7 +15,7 @@ features = ["websocket", "cookie", "multipart", "compression", "tls", "grpc", "v
 
 [features]
 default = ["tokio-rt"]
-# Runtimes: turn on exactly one.
+# Runtimes: with both on, monet runs on compio.
 tokio-rt = ["dep:tokio", "dep:hyper-util"]
 compio-rt = ["dep:compio", "dep:send_wrapper"]
 # Optional parts, in the order of the README.

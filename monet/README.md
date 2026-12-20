@@ -11,11 +11,11 @@
   </p>
 </div>
 
-Monet is a Rust async web framework, built with a [thread-per-core](https://without.boats/blog/thread-per-core/)(aka shared-nothing) architecture
+Monet is a Rust async web framework, built with [thread-per-core](https://without.boats/blog/thread-per-core/)(aka shared-nothing) architecture
 and [structured concurrency](https://blog.yoshuawuyts.com/tree-structured-concurrency/index). Besides its outstanding performance, it is batteries included, and
 focuses on simplicity, explicitness and extensibility.
 
-## Usage Example
+## Usage
 
 ```rust
 use monet::{Path, Rendered, Request, Router, State, View, context, response::Result, router::get};
@@ -144,10 +144,10 @@ monet = "0.4"
 To run on Compio instead of Tokio:
 
 ```toml
-monet = { version = "0.4", default-features = false, features = ["compio-rt"] }
+monet = { version = "0.4", features = ["compio-rt"] }
 ```
 
-## Features
+## Feature Flags
 
 - `tokio-rt`: runs monet on tokio, and is on by default.
 - `compio-rt`: runs monet on compio, which uses io_uring on Linux.
@@ -163,7 +163,7 @@ monet = { version = "0.4", default-features = false, features = ["compio-rt"] }
   turns on `http2`.
 - `view`: renders Jinja templates with `View::render` and `context!`, built on minijinja.
 
-## Benchmarking
+## Benchmarks
 
 On average, Monet on tokio is on par with Actix-web, 47% faster than Axum, 83% faster than Poem,
 and 116% faster than Salvo.
