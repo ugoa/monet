@@ -1,0 +1,15 @@
+[package]
+name = "bench-ntex"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+
+[features]
+default = ["tokio"]
+tokio = ["ntex/tokio"]
+# ntex's own runtime on io_uring, on Linux only, without its fallback to epoll. Not with `tokio`.
+io-uring = ["ntex/neon-uring"]
+
+[dependencies]
+ntex = "4.13.3"
+serde.workspace = true

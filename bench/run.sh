@@ -5,8 +5,9 @@
 #   ./run.sh                    on this machine
 #   ./run.sh --platform linux   in a Linux container; on Linux, it changes nothing
 #
-# On Linux, monet runs on tokio, on compio with epoll, and on compio with io_uring, which is left
-# out with a warning where io_uring isn't available.
+# On Linux, monet runs on tokio, on compio with epoll, and on compio with io_uring, and ntex runs on
+# tokio and on its own runtime with io_uring. The io_uring servers are left out with a warning where
+# io_uring isn't available.
 #
 # The settings come from the environment; the defaults suit a quick look:
 #
@@ -16,8 +17,10 @@
 #   DURATION=15    seconds of each measured round
 #   WARMUP=5       seconds of load before the rounds, not measured
 #   ROUNDS=3       measured rounds of each scenario; the summary shows their median
-#   SERVERS="hyper monet-tokio monet-compio-epoll monet-compio-io-uring axum actix salvo poem"
-#                  on macOS, monet-compio takes the place of the two compio servers.
+#   SERVERS="hyper monet-tokio monet-compio-epoll monet-compio-io-uring axum actix salvo poem
+#            ntex-tokio ntex-io-uring"
+#                  on macOS, monet-compio takes the place of the two compio servers, and
+#                  ntex-io-uring is left out.
 #                  monet-tokio-tls and monet-compio-tls serve HTTPS, and are built only when listed
 #   SCENARIOS="plaintext json path echo"
 #   HOST=127.0.0.1 PORT=39720
@@ -58,8 +61,11 @@ if [[ $os != Linux && $platform == linux ]]; then
         monet-bench ./run.sh "${args[@]}"
 fi
 
-compio=monet-compio
-[[ $os != Linux ]] || compio="monet-compio-epoll monet-compio-io-uring"
+compio=monet-compio ntex=ntex-tokio
+if [[ $os == Linux ]]; then
+    compio="monet-compio-epoll monet-compio-io-uring"
+    ntex="ntex-tokio ntex-io-uring"
+fi
 
 WORKERS=${WORKERS:-4}
 # For the servers with `#[tokio::main]`, which can't take the number from `--workers`.
@@ -69,7 +75,7 @@ CONNECTIONS=${CONNECTIONS:-256}
 DURATION=${DURATION:-15}
 WARMUP=${WARMUP:-5}
 ROUNDS=${ROUNDS:-3}
-SERVERS=${SERVERS:-"hyper monet-tokio $compio axum actix salvo poem"}
+SERVERS=${SERVERS:-"hyper monet-tokio $compio axum actix salvo poem $ntex"}
 SCENARIOS=${SCENARIOS:-"plaintext json path echo"}
 HOST=${HOST:-127.0.0.1}
 PORT=${PORT:-39720}
@@ -146,21 +152,22 @@ mkdir -p "$BIN"
 cargo build --release -q -p bench-monet --features compio
 if [[ $os == Linux ]]; then
     cp target/release/bench-monet "$BIN/monet-compio-io-uring"
-    if ! start_server monet-compio-io-uring "$BIN/io-uring.log"; then
-        echo "warning: no io_uring here, so monet-compio-io-uring is left out: Linux $(uname -r) doesn't support it, or a setting blocks it, such as the kernel.io_uring_disabled sysctl or a container's seccomp profile" >&2
-        SERVERS=" $SERVERS "
-        SERVERS=${SERVERS/ monet-compio-io-uring / }
-    fi
-    stop_server
     cargo build --release -q -p bench-monet --features epoll
     cp target/release/bench-monet "$BIN/monet-compio-epoll"
 else
     cp target/release/bench-monet "$BIN/monet-compio"
 fi
 cargo build --release -q -p bench-hyper -p bench-axum -p bench-actix -p bench-monet
-# On their own, because they turn on HTTP/2 in hyper, which a joint build gives to every server.
+# On their own, because a joint build gives every server the features that one turns on in a shared
+# crate: salvo and poem turn on HTTP/2 in hyper, and ntex changes several smaller crates.
 cargo build --release -q -p bench-salvo
 cargo build --release -q -p bench-poem
+if [[ $os == Linux ]]; then
+    cargo build --release -q -p bench-ntex --no-default-features --features io-uring
+    cp target/release/bench-ntex "$BIN/ntex-io-uring"
+fi
+cargo build --release -q -p bench-ntex
+cp target/release/bench-ntex "$BIN/ntex-tokio"
 for name in hyper axum actix salvo poem; do cp "target/release/bench-$name" "$BIN/$name"; done
 cp target/release/bench-monet "$BIN/monet-tokio"
 if [[ " $SERVERS " == *-tls\ * ]]; then
@@ -169,6 +176,16 @@ if [[ " $SERVERS " == *-tls\ * ]]; then
     cargo build --release -q -p bench-monet --features compio,tls
     cp target/release/bench-monet "$BIN/monet-compio-tls"
 fi
+
+for server in monet-compio-io-uring ntex-io-uring; do
+    [[ $os == Linux && " $SERVERS " == *" $server "* ]] || continue
+    if ! start_server "$server" "$BIN/$server.log"; then
+        echo "warning: $server can't start, so it is left out: Linux $(uname -r) doesn't support the io_uring it needs, or a setting blocks it, such as the kernel.io_uring_disabled sysctl or a container's seccomp profile; see $BIN/$server.log" >&2
+        SERVERS=" $SERVERS "
+        SERVERS=${SERVERS/ $server / }
+    fi
+    stop_server
+done
 
 results="results/$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$results/raw"
@@ -180,6 +197,7 @@ mkdir -p "$results/raw"
     echo "actix-web:    4.21.0"
     echo "salvo:        1.3.0"
     echo "poem:         3.1.12"
+    echo "ntex:         4.13.3"
     echo "rustc:        $(rustc -V)"
     echo "profile:      release, lto = fat, codegen-units = 1"
     echo "os:           $(uname -srm)"

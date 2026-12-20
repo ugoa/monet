@@ -165,8 +165,9 @@ monet = { version = "0.4", features = ["compio-rt"] }
 
 ## Benchmarks
 
-On average, Monet on tokio is on par with Actix-web, 47% faster than Axum, 83% faster than Poem,
-and 116% faster than Salvo.
+On average, Monet on tokio is on par with Actix-web, 55% faster than Axum, 78% faster than Poem,
+and 147% faster than Salvo. It is 6% slower than ntex on tokio, and 11% slower than ntex on its own
+io_uring runtime.
 
 The results are from a Linux Docker image built on my machine: Darwin 27.0.0 arm64, Apple M2 Max,
 12 cores.
@@ -174,12 +175,13 @@ The results are from a Linux Docker image built on my machine: Darwin 27.0.0 arm
 The [benchmark] folder has the setup, the code, and a script to run it on your own machine.
 
 ```text
-date:         2026-12-20T08:51:27Z
+date:         2026-12-20T14:57:52Z
 monet:        0.4.0
 axum:         0.8.9
 actix-web:    4.21.0
 salvo:        1.3.0
 poem:         3.1.12
+ntex:         4.13.3
 rustc:        rustc 1.100.1 (20ddd0171 2026-11-25)
 profile:      release, lto = fat, codegen-units = 1
 os:           Linux 6.19.13-orbstack-gbd1dc07b8cf4 aarch64
@@ -195,53 +197,61 @@ address:      127.0.0.1:39720
 
 | server | req/s | vs hyper | p50 | p99 | errors |
 |---|---:|---:|---:|---:|---:|
-| hyper | 964269 | 100% | 230 us | 552 us | 0 |
-| monet-tokio | 1198994 | 124% | 163 us | 356 us | 0 |
-| monet-compio-epoll | 747003 | 77% | 306 us | 652 us | 0 |
-| monet-compio-io-uring | 1001233 | 104% | 246 us | 367 us | 0 |
-| axum | 663846 | 69% | 376 us | 745 us | 0 |
-| actix | 1176200 | 122% | 191 us | 490 us | 0 |
-| salvo | 566344 | 59% | 417 us | 1190 us | 0 |
-| poem | 562774 | 58% | 433 us | 1040 us | 0 |
+| hyper | 951434 | 100% | 231 us | 586 us | 0 |
+| monet-tokio | 1157593 | 122% | 167 us | 465 us | 0 |
+| monet-compio-epoll | 736563 | 77% | 311 us | 689 us | 0 |
+| monet-compio-io-uring | 986478 | 104% | 221 us | 539 us | 0 |
+| axum | 692661 | 73% | 348 us | 735 us | 0 |
+| actix | 1159022 | 122% | 194 us | 667 us | 0 |
+| salvo | 453028 | 48% | 536 us | 1330 us | 0 |
+| poem | 533033 | 56% | 461 us | 1270 us | 0 |
+| ntex-tokio | 1212273 | 127% | 194 us | 307 us | 0 |
+| ntex-io-uring | 1244989 | 131% | 98 us | 381 us | 0 |
 
 ### json (`/json`)
 
 | server | req/s | vs hyper | p50 | p99 | errors |
 |---|---:|---:|---:|---:|---:|
-| hyper | 944484 | 100% | 237 us | 562 us | 0 |
-| monet-tokio | 1153675 | 122% | 175 us | 388 us | 0 |
-| monet-compio-epoll | 728442 | 77% | 324 us | 685 us | 0 |
-| monet-compio-io-uring | 979873 | 104% | 248 us | 374 us | 0 |
-| axum | 795179 | 84% | 302 us | 685 us | 0 |
-| actix | 1176846 | 125% | 205 us | 261 us | 0 |
-| salvo | 534902 | 57% | 443 us | 1290 us | 0 |
-| poem | 543771 | 58% | 448 us | 1120 us | 0 |
+| hyper | 842781 | 100% | 279 us | 647 us | 0 |
+| monet-tokio | 1127611 | 134% | 176 us | 418 us | 0 |
+| monet-compio-epoll | 719940 | 85% | 325 us | 696 us | 0 |
+| monet-compio-io-uring | 990205 | 117% | 223 us | 460 us | 0 |
+| axum | 672388 | 80% | 357 us | 847 us | 0 |
+| actix | 1148954 | 136% | 204 us | 403 us | 0 |
+| salvo | 408168 | 48% | 602 us | 1720 us | 0 |
+| poem | 694274 | 82% | 346 us | 850 us | 0 |
+| ntex-tokio | 1162867 | 138% | 188 us | 474 us | 0 |
+| ntex-io-uring | 1245218 | 148% | 99 us | 410 us | 0 |
 
 ### path (`/users/42`)
 
 | server | req/s | vs hyper | p50 | p99 | errors |
 |---|---:|---:|---:|---:|---:|
-| hyper | 942172 | 100% | 236 us | 563 us | 0 |
-| monet-tokio | 1044046 | 111% | 206 us | 447 us | 0 |
-| monet-compio-epoll | 678822 | 72% | 352 us | 741 us | 0 |
-| monet-compio-io-uring | 904409 | 96% | 261 us | 486 us | 0 |
-| axum | 721974 | 77% | 337 us | 728 us | 0 |
-| actix | 1083814 | 115% | 224 us | 435 us | 0 |
-| salvo | 475612 | 50% | 483 us | 1410 us | 0 |
-| poem | 700651 | 74% | 345 us | 870 us | 0 |
+| hyper | 912797 | 100% | 244 us | 585 us | 0 |
+| monet-tokio | 1027461 | 113% | 211 us | 465 us | 0 |
+| monet-compio-epoll | 683145 | 75% | 343 us | 737 us | 0 |
+| monet-compio-io-uring | 938466 | 103% | 242 us | 435 us | 0 |
+| axum | 665970 | 73% | 375 us | 753 us | 0 |
+| actix | 1124351 | 123% | 221 us | 276 us | 0 |
+| salvo | 403559 | 44% | 619 us | 1420 us | 0 |
+| poem | 554422 | 61% | 434 us | 1100 us | 0 |
+| ntex-tokio | 1116245 | 122% | 196 us | 751 us | 0 |
+| ntex-io-uring | 1192371 | 131% | 122 us | 596 us | 0 |
 
 ### echo (`/echo`)
 
 | server | req/s | vs hyper | p50 | p99 | errors |
 |---|---:|---:|---:|---:|---:|
-| hyper | 888078 | 100% | 266 us | 621 us | 0 |
-| monet-tokio | 1035439 | 117% | 198 us | 440 us | 0 |
-| monet-compio-epoll | 661927 | 75% | 360 us | 758 us | 0 |
-| monet-compio-io-uring | 875932 | 99% | 250 us | 950 us | 0 |
-| axum | 836058 | 94% | 276 us | 649 us | 0 |
-| actix | 969358 | 109% | 227 us | 496 us | 0 |
-| salvo | 476471 | 54% | 496 us | 1520 us | 0 |
-| poem | 629071 | 71% | 374 us | 1070 us | 0 |
+| hyper | 966554 | 100% | 227 us | 570 us | 0 |
+| monet-tokio | 999763 | 103% | 204 us | 484 us | 0 |
+| monet-compio-epoll | 678851 | 70% | 347 us | 733 us | 0 |
+| monet-compio-io-uring | 926937 | 96% | 237 us | 468 us | 0 |
+| axum | 749371 | 78% | 311 us | 842 us | 0 |
+| actix | 998343 | 103% | 218 us | 591 us | 0 |
+| salvo | 483689 | 50% | 502 us | 1380 us | 0 |
+| poem | 650567 | 67% | 367 us | 860 us | 0 |
+| ntex-tokio | 1077554 | 111% | 217 us | 458 us | 0 |
+| ntex-io-uring | 1150815 | 119% | 129 us | 522 us | 0 |
 
 [Async Rust can be a pleasure to work with]: https://emschwartz.me/async-rust-can-be-a-pleasure-to-work-with-without-send-sync-static/
 [structured concurrency]: https://blog.yoshuawuyts.com/tree-structured-concurrency/index

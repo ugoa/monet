@@ -3,7 +3,7 @@
 ## How monet compares with other frameworks: this folder
 
 This workspace serves the same four endpoints on plain hyper, monet on tokio, monet on compio,
-axum, actix-web, salvo and poem. Each server is built with the same release profile.
+axum, actix-web, salvo, poem and ntex. Each server is built with the same release profile.
 
 | endpoint | what it does |
 |---|---|
@@ -46,18 +46,22 @@ On macOS, `--platform linux` will run it in a Linux container; on Linux, the opt
 ./run.sh --platform linux
 ```
 
-Linux has two ways to wait for the network, epoll and io_uring, so monet runs there as three servers:
+Linux has two ways to wait for the network, epoll and io_uring, so monet runs there as three servers, and
+ntex as two:
 
 | server | runtime | backend |
 |---|---|---|
 | `monet-tokio` | tokio | epoll |
 | `monet-compio-epoll` | compio | epoll |
 | `monet-compio-io-uring` | compio | io_uring |
+| `ntex-tokio` | tokio | epoll |
+| `ntex-io-uring` | ntex's own | io_uring |
 
-On macOS, `monet-tokio` and `monet-compio` both use kqueue. The other servers use epoll on Linux,
-and kqueue on macOS.
+On macOS, `monet-tokio`, `monet-compio` and `ntex-tokio` all use kqueue. The other servers use epoll
+on Linux, and kqueue on macOS.
 
-Where io_uring isn't available, `run.sh` warns and the `monet-compio-io-uring` is opted-out.
+Where io_uring isn't available, `run.sh` warns and leaves out the two io_uring servers. ntex needs
+Linux 6.1 or later for it.
 
 The container runs without Docker's default seccomp profile, because that profile blocks the
 io_uring system calls. The Linux build is kept in a Docker volume, apart from `target/`. On a Mac,
