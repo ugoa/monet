@@ -8,4 +8,4 @@ publish.workspace = true
 bytes = "1"
 poem = "3.1.12"
 serde.workspace = true
-tokio = { version = "1.54.1", features = ["rt-multi-thread", "net"] }
+tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "net"] }

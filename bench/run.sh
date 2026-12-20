@@ -42,11 +42,13 @@ done
 os=$(uname)
 if [[ $os != Linux && $platform == linux ]]; then
     command -v docker >/dev/null || die "--platform linux needs docker"
-    docker build -q -t monet-bench - < Dockerfile > /dev/null
+    # To enable io_uring for image built on macOS, it needs native platfrom (linux/arm64 in my case).
+    native=$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')
+    docker build -q --platform "$native" -t monet-bench - < Dockerfile > /dev/null
     # Docker's default seccomp profile blocks the io_uring system calls. The Linux build goes to a
     # volume, apart from the host's own target folder, and the volumes keep the build and the crates
     # between runs.
-    exec docker run --rm --security-opt seccomp=unconfined \
+    exec docker run --rm --platform "$native" --security-opt seccomp=unconfined \
         -v /etc/localtime:/etc/localtime:ro \
         -v "$PWD/..:/monet" \
         -v monet-bench-target:/monet/bench/target \
@@ -60,6 +62,8 @@ compio=monet-compio
 [[ $os != Linux ]] || compio="monet-compio-epoll monet-compio-io-uring"
 
 WORKERS=${WORKERS:-4}
+# For the servers with `#[tokio::main]`, which can't take the number from `--workers`.
+export TOKIO_WORKER_THREADS=$WORKERS
 THREADS=${THREADS:-4}
 CONNECTIONS=${CONNECTIONS:-256}
 DURATION=${DURATION:-15}

@@ -43,22 +43,16 @@ fn arg(name: &str, default: &str) -> String {
         .map_or_else(|| default.to_owned(), |pair| pair[1].clone())
 }
 
-fn main() {
+// run.sh sets the number of threads with TOKIO_WORKER_THREADS.
+#[tokio::main]
+async fn main() {
     let host = arg("--host", "127.0.0.1");
     let port: u16 = arg("--port", "8080").parse().unwrap();
-    let workers: usize = arg("--workers", "4").parse().unwrap();
     let router = Router::new()
         .push(Router::with_path("plaintext").get(plaintext))
         .push(Router::with_path("json").get(json))
         .push(Router::with_path("users/{id}").get(user))
         .push(Router::with_path("echo").post(echo));
-    tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(workers)
-        .enable_all()
-        .build()
-        .unwrap()
-        .block_on(async {
-            let acceptor = TcpListener::new((host, port)).bind().await;
-            Server::new(acceptor).serve(router).await;
-        });
+    let acceptor = TcpListener::new((host, port)).bind().await;
+    Server::new(acceptor).serve(router).await;
 }
