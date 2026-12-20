@@ -48,7 +48,7 @@ A type that implements [`Middleware`] works as well. This suits middleware with 
 the ones in this module, and middleware that a library ships for others to use:
 
 ```rust
-use http::HeaderValue;
+use monet::http::HeaderValue;
 use monet::{Middleware, Next, Request, Response};
 
 struct PoweredBy(&'static str);
@@ -80,7 +80,7 @@ headers that say so, for the origins, methods and headers that you list:
 ```rust
 use std::time::Duration;
 
-use http::{Method, header};
+use monet::http::{Method, header};
 use monet::{Request, Router, middleware::Cors, router::get};
 # async fn items(_req: Request) {}
 

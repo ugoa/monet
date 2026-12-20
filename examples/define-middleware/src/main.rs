@@ -1,4 +1,4 @@
-use http::{HeaderValue, StatusCode};
+use monet::http::{HeaderValue, StatusCode};
 use monet::{IntoResponse, Next, Request, Response, Router, State, router::get};
 
 async fn handler(_req: Request) -> &'static str {
@@ -41,7 +41,7 @@ mod rate_limit {
         time::{Duration, Instant},
     };
 
-    use http::StatusCode;
+    use monet::http::StatusCode;
     use monet::{IntoResponse, Middleware, Next, Request, Response, StateType};
 
     /// How many requests a client can send each minute.

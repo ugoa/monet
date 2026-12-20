@@ -596,7 +596,6 @@ name = "cookies"
 version = "0.0.0"
 dependencies = [
  "getrandom 0.4.3",
- "http",
  "monet",
  "serde",
  "tracing-subscriber",
@@ -623,7 +622,6 @@ checksum = "7f8f80099a98041a3d1622845c271458a2d73e688351bf3cb999266764b81d48"
 name = "cors"
 version = "0.0.0"
 dependencies = [
- "http",
  "monet",
  "serde",
  "tracing-subscriber",
@@ -802,7 +800,6 @@ dependencies = [
 name = "define-middleware"
 version = "0.0.0"
 dependencies = [
- "http",
  "monet",
  "tracing-subscriber",
 ]
@@ -811,7 +808,6 @@ dependencies = [
 name = "define-router"
 version = "0.0.0"
 dependencies = [
- "http",
  "monet",
  "serde",
  "tracing-subscriber",
@@ -1341,7 +1337,6 @@ name = "handle-errors"
 version = "0.0.0"
 dependencies = [
  "anyhow",
- "http",
  "monet",
  "serde",
  "serde_json",
@@ -2034,7 +2029,6 @@ checksum = "42f5e15c9953c5e4ccceeb2e7382a716482c34515315f7b03532b8b4e8393d2d"
 name = "openapi"
 version = "0.0.0"
 dependencies = [
- "http",
  "monet",
  "serde",
  "tracing-subscriber",
@@ -2083,7 +2077,6 @@ dependencies = [
 name = "parse-request"
 version = "0.0.0"
 dependencies = [
- "http",
  "monet",
  "serde",
  "tracing-subscriber",
@@ -2381,7 +2374,6 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 name = "render-view-template"
 version = "0.0.0"
 dependencies = [
- "http",
  "monet",
  "serde",
  "tracing-subscriber",
@@ -2391,7 +2383,6 @@ dependencies = [
 name = "return-response"
 version = "0.0.0"
 dependencies = [
- "http",
  "monet",
  "serde_json",
  "tracing-subscriber",
@@ -2726,7 +2717,6 @@ dependencies = [
 name = "serve-static-dir"
 version = "0.0.0"
 dependencies = [
- "http",
  "monet",
  "serde",
  "tracing-subscriber",
@@ -2864,7 +2854,6 @@ version = "0.0.0"
 dependencies = [
  "anyhow",
  "diesel",
- "http",
  "libsqlite3-sys",
  "monet",
  "sea-orm",

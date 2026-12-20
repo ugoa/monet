@@ -4,7 +4,7 @@ A handler can return any type that implements [`IntoResponse`]. monet implements
 that web apps return most often, and picks a fitting `Content-Type` for each:
 
 ```rust
-use http::StatusCode;
+use monet::http::StatusCode;
 use monet::{Html, Json, Redirect, Request};
 
 // text/plain
@@ -45,7 +45,7 @@ A tuple adds a status code, headers, or both, in front of any body. Headers come
 name and value pairs, and replace the body's own headers of the same name:
 
 ```rust
-use http::{StatusCode, header};
+use monet::http::{StatusCode, header};
 use monet::{IntoResponse, Json, Request};
 
 async fn create(_req: Request) -> impl IntoResponse {
@@ -69,7 +69,7 @@ A handler that can fail returns this module's [`Result`], and uses `?` on anythi
 response. The error is then sent instead of the normal response:
 
 ```rust
-use http::StatusCode;
+use monet::http::StatusCode;
 use monet::{Json, Request, response::Result};
 
 #[derive(serde::Deserialize)]
@@ -96,7 +96,7 @@ types work the same way once they implement [`IntoResponse`].
 Implementing [`IntoResponse`] lets a type of your app be returned from any handler:
 
 ```rust
-use http::StatusCode;
+use monet::http::StatusCode;
 use monet::{IntoResponse, Request, Response};
 
 enum AppError {

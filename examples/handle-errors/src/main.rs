@@ -1,7 +1,7 @@
 use std::io;
 
 use anyhow::Context;
-use http::StatusCode;
+use monet::http::StatusCode;
 use monet::{
     IntoResponse, Json, Path, Request, Response, Router,
     error::{JsonError, Rejection},

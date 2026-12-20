@@ -13,7 +13,6 @@ compio-rt = ["monet/compio-rt", "dep:diesel", "dep:libsqlite3-sys"]
 [dependencies]
 monet = { path = "../../monet", default-features = false, features = ["view", "multipart"] }
 anyhow = "1"
-http = { workspace = true }
 serde = { workspace = true }
 thiserror = "2.0.18"
 tracing = "0.1.44"

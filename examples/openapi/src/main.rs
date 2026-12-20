@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex};
 
-use http::StatusCode;
+use monet::http::StatusCode;
 use monet::{
     Json, Path, Request, Router, State,
     response::Result,
