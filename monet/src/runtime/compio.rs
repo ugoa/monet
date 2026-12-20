@@ -22,6 +22,8 @@ pub fn block_on<F: Future>(future: F) -> F::Output {
     // next `io_uring_enter`. Linux before 5.19 refuses the flag, so the default ring is the fallback.
     let mut proactor = compio::driver::ProactorBuilder::new();
     proactor.coop_taskrun(true).taskrun_flag(true);
+    #[cfg(feature = "__compio_epoll")]
+    proactor.driver_type(compio::driver::DriverType::Poll);
     // The buffers that the worker's connections receive into once data arrives: 1 MiB per
     // worker. The ring hands them out in turn, so a small pool stays in the CPU cache.
     proactor

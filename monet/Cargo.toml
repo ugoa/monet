@@ -29,6 +29,8 @@ grpc = ["http2", "dep:prost"]
 view = ["dep:minijinja", "dep:walkdir"]
 # Not for users: it turns on `test_util` for monet's own tests.
 __private = []
+# Not for users: it runs compio on epoll rather than io_uring, for `bench`.
+__compio_epoll = ["compio-rt", "compio/polling"]
 
 [dependencies]
 # HTTP

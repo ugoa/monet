@@ -2,12 +2,11 @@
 # Builds every server in release mode, checks that they answer alike, and loads each one in turn
 # with wrk.
 #
-#   ./run.sh                                       on this machine
-#   ./run.sh --platform linux                      in a Linux container; on Linux, it changes nothing
-#   ./run.sh --platform linux --backend io-uring   the same, with monet on compio and io_uring
+#   ./run.sh                    on this machine
+#   ./run.sh --platform linux   in a Linux container; on Linux, it changes nothing
 #
-# --backend is epoll (the default) or io-uring, and needs Linux. It chooses monet's runtime, tokio
-# or compio; the other servers always run on epoll.
+# On Linux, monet runs on tokio, on compio with epoll, and on compio with io_uring, which is left
+# out with a warning where io_uring isn't available.
 #
 # The settings come from the environment; the defaults suit a quick look:
 #
@@ -17,8 +16,8 @@
 #   DURATION=15    seconds of each measured round
 #   WARMUP=5       seconds of load before the rounds, not measured
 #   ROUNDS=3       measured rounds of each scenario; the summary shows their median
-#   SERVERS="hyper monet-tokio axum actix salvo poem"
-#                  replaces the list that --backend chooses; on macOS, the default has monet-compio too.
+#   SERVERS="hyper monet-tokio monet-compio-epoll monet-compio-io-uring axum actix salvo poem"
+#                  on macOS, monet-compio takes the place of the two compio servers.
 #                  monet-tokio-tls and monet-compio-tls serve HTTPS, and are built only when listed
 #   SCENARIOS="plaintext json path echo"
 #   HOST=127.0.0.1 PORT=39720
@@ -31,12 +30,11 @@ cd "$(dirname "$0")"
 die() { echo "run.sh: $*" >&2; exit 1; }
 
 args=("$@")
-platform="" backend=""
+platform=""
 while (( $# )); do
     case "$1 ${2-}" in
         "--platform linux") platform=linux ;;
-        "--backend epoll" | "--backend io-uring") backend=$2 ;;
-        *) die "unknown option: $*; use [--platform linux] [--backend epoll|io-uring]" ;;
+        *) die "unknown option: $*; use [--platform linux]" ;;
     esac
     shift 2
 done
@@ -57,13 +55,9 @@ if [[ $os != Linux && $platform == linux ]]; then
         -e SERVERS -e SCENARIOS -e HOST -e PORT \
         monet-bench ./run.sh "${args[@]}"
 fi
-[[ $os == Linux || -z $backend ]] || die "--backend needs Linux; add --platform linux"
 
-case $os-$backend in
-    Linux-io-uring) monet=monet-compio ;;
-    Linux-*) monet=monet-tokio ;;
-    *) monet="monet-tokio monet-compio" ;;
-esac
+compio=monet-compio
+[[ $os != Linux ]] || compio="monet-compio-epoll monet-compio-io-uring"
 
 WORKERS=${WORKERS:-4}
 THREADS=${THREADS:-4}
@@ -71,7 +65,7 @@ CONNECTIONS=${CONNECTIONS:-256}
 DURATION=${DURATION:-15}
 WARMUP=${WARMUP:-5}
 ROUNDS=${ROUNDS:-3}
-SERVERS=${SERVERS:-"hyper $monet axum actix salvo poem"}
+SERVERS=${SERVERS:-"hyper monet-tokio $compio axum actix salvo poem"}
 SCENARIOS=${SCENARIOS:-"plaintext json path echo"}
 HOST=${HOST:-127.0.0.1}
 PORT=${PORT:-39720}
@@ -140,20 +134,24 @@ start_server() {
         kill -0 "$pid" 2>/dev/null || break
         sleep 0.1
     done
-    check_answers "$base" || { cat "$log" >&2; return 1; }
+    check_answers "$base"
 }
 
 echo "== building the servers"
 mkdir -p "$BIN"
-if [[ " $SERVERS " == *" monet-compio"* ]]; then
-    cargo build --release -q -p bench-monet --features compio
-    cp target/release/bench-monet "$BIN/monet-compio"
-    # First of all, so that a kernel without io_uring is found before the other builds and loads.
-    if [[ $os == Linux ]]; then
-        start_server monet-compio "$BIN/monet-compio.log" ||
-            die "compio can't use io_uring here. Linux $(uname -r) doesn't support it, or a setting blocks it, such as the kernel.io_uring_disabled sysctl or a container's seccomp profile"
-        stop_server
+cargo build --release -q -p bench-monet --features compio
+if [[ $os == Linux ]]; then
+    cp target/release/bench-monet "$BIN/monet-compio-io-uring"
+    if ! start_server monet-compio-io-uring "$BIN/io-uring.log"; then
+        echo "warning: no io_uring here, so monet-compio-io-uring is left out: Linux $(uname -r) doesn't support it, or a setting blocks it, such as the kernel.io_uring_disabled sysctl or a container's seccomp profile" >&2
+        SERVERS=" $SERVERS "
+        SERVERS=${SERVERS/ monet-compio-io-uring / }
     fi
+    stop_server
+    cargo build --release -q -p bench-monet --features epoll
+    cp target/release/bench-monet "$BIN/monet-compio-epoll"
+else
+    cp target/release/bench-monet "$BIN/monet-compio"
 fi
 cargo build --release -q -p bench-hyper -p bench-axum -p bench-actix -p bench-monet
 # On their own, because they turn on HTTP/2 in hyper, which a joint build gives to every server.
@@ -216,7 +214,8 @@ echo "server,scenario,round,requests_per_sec,p50_us,p99_us,errors" > "$results/r
 
 for server in $SERVERS; do
     echo "== $server"
-    start_server "$server" "$results/raw/$server.log" || die "$server doesn't give the expected answers"
+    start_server "$server" "$results/raw/$server.log" ||
+        { cat "$results/raw/$server.log" >&2; die "$server doesn't give the expected answers"; }
     base=$(base_of "$server")
     for scenario in $SCENARIOS; do
         url="$base$(path_of "$scenario")"

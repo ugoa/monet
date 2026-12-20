@@ -38,24 +38,26 @@ Each run writes `results/<local date and time>/`, such as `results/20261220-1415
 - `summary.md`: the median of the rounds for each server and scenario, with its throughput as a
   share of hyper's.
 
-### Choosing the platform and the backend
+### Run benchmark
 
-| command | on macOS | on Linux |
-|---|---|---|
-| `./run.sh` | runs on macOS, with monet on both tokio and compio | runs monet on tokio, with epoll |
-| `./run.sh --platform linux` | runs in a Linux container, with monet on tokio and epoll | the same as `./run.sh` |
-| `./run.sh --platform linux --backend io-uring` | runs in a Linux container, with monet on compio and io_uring | runs monet on compio, with io_uring |
-
-`--backend` changes only monet. The other servers run on epoll either way, so that there is
-something to compare with. To compare monet's two runtimes in one run, list them:
+On macOS, `--platform linux` will run it in a Linux container; on Linux, the option takes no effect:
 
 ```sh
-SERVERS="monet-tokio monet-compio" ./run.sh --platform linux
+./run.sh --platform linux
 ```
 
-With compio on Linux, `run.sh` first starts its server on its own, and stops with an error if
-io_uring isn't available. A container uses the kernel of the machine that runs it, or of Docker's
-virtual machine on a Mac, so that kernel must support io_uring, whatever the image is.
+Linux has two ways to wait for the network, epoll and io_uring, so monet runs there as three servers:
+
+| server | runtime | backend |
+|---|---|---|
+| `monet-tokio` | tokio | epoll |
+| `monet-compio-epoll` | compio | epoll |
+| `monet-compio-io-uring` | compio | io_uring |
+
+On macOS, `monet-tokio` and `monet-compio` both use kqueue. The other servers use epoll on Linux,
+and kqueue on macOS.
+
+Where io_uring isn't available, `run.sh` warns and the `monet-compio-io-uring` is opted-out.
 
 The container runs without Docker's default seccomp profile, because that profile blocks the
 io_uring system calls. The Linux build is kept in a Docker volume, apart from `target/`. On a Mac,
