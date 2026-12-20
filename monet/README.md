@@ -165,9 +165,9 @@ monet = { version = "0.4", features = ["compio-rt"] }
 
 ## Benchmarks
 
-On average, Monet on tokio is on par with Actix-web, 55% faster than Axum, 78% faster than Poem,
-and 147% faster than Salvo. It is 6% slower than ntex on tokio, and 11% slower than ntex on its own
-io_uring runtime.
+On average, Monet on tokio is on par with [Actix-web], 55% faster than [Axum], 78% faster than
+[Poem], and 147% faster than [Salvo]. It is 6% slower than [ntex] on tokio, and 11% slower than
+ntex on its own io_uring runtime.
 
 The results are from a Linux Docker image built on my machine: Darwin 27.0.0 arm64, Apple M2 Max,
 12 cores.
@@ -259,3 +259,8 @@ address:      127.0.0.1:39720
 [futures_concurrency]: https://crates.io/crates/futures-concurrency
 [monet-examples]: https://github.com/ugoa/monet/tree/main/examples
 [benchmark]: https://github.com/ugoa/monet/tree/main/bench
+[Actix-web]: https://github.com/actix/actix-web
+[Axum]: https://github.com/tokio-rs/axum
+[Poem]: https://github.com/poem-web/poem
+[Salvo]: https://github.com/salvo-rs/salvo
+[ntex]: https://github.com/ntex-rs/ntex
