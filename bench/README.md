@@ -3,8 +3,7 @@
 ## How monet compares with other frameworks: this folder
 
 This workspace serves the same four endpoints on plain hyper, monet on tokio, monet on compio,
-axum and actix-web. axum and actix-web are built from the sources in `../temp`, and every server
-is built with the same release profile.
+axum, actix-web, salvo and poem. Each server is built with the same release profile.
 
 | endpoint | what it does |
 |---|---|
@@ -31,29 +30,39 @@ WORKERS=8 THREADS=8 CONNECTIONS=1024 ./run.sh
 SERVERS="hyper monet-tokio" SCENARIOS=plaintext ./run.sh
 ```
 
-Each run writes `results/<date>-<host>/`, which holds:
+Each run writes `results/<local date and time>/`, such as `results/20261220-141544/`, which holds:
 
-- `meta.txt`: the commits of monet, axum and actix-web, the Rust version, the machine and the
-  settings;
+- `meta.txt`: the versions of monet, the other frameworks and Rust, the machine and the settings;
 - `raw/`: wrk's own output for every round, and each server's log;
 - `rounds.csv`: every round's requests per second, p50 and p99 latency, and errors;
 - `summary.md`: the median of the rounds for each server and scenario, with its throughput as a
   share of hyper's.
 
-### On Linux
+### Run benchmark
 
-compio uses io_uring only on Linux. `docker.sh` runs `run.sh` in a Linux container with the same
-settings, and writes the results to `results/` as usual:
+On macOS, `--platform linux` will run it in a Linux container; on Linux, the option takes no effect:
 
 ```sh
-WORKERS=3 THREADS=3 SERVERS="monet-tokio monet-compio" ./docker.sh
+./run.sh --platform linux
 ```
 
+Linux has two ways to wait for the network, epoll and io_uring, so monet runs there as three servers:
+
+| server | runtime | backend |
+|---|---|---|
+| `monet-tokio` | tokio | epoll |
+| `monet-compio-epoll` | compio | epoll |
+| `monet-compio-io-uring` | compio | io_uring |
+
+On macOS, `monet-tokio` and `monet-compio` both use kqueue. The other servers use epoll on Linux,
+and kqueue on macOS.
+
+Where io_uring isn't available, `run.sh` warns and the `monet-compio-io-uring` is opted-out.
+
 The container runs without Docker's default seccomp profile, because that profile blocks the
-io_uring system calls, and compio on Linux has no other driver. The Linux build is kept in a Docker
-volume, apart from `target/`. On a Mac, Docker runs in a virtual machine, so keep `WORKERS +
-THREADS` within the machine's cores so that `run.sh` can pin them, and treat the numbers as a
-comparison between servers rather than as absolute numbers.
+io_uring system calls. The Linux build is kept in a Docker volume, apart from `target/`. On a Mac,
+keep `WORKERS + THREADS` within the virtual machine's cores so that `run.sh` can pin them, and treat
+the numbers as a comparison between servers rather than as absolute numbers.
 
 ## Making the numbers mean something
 

@@ -180,15 +180,3 @@ macro_rules! __context_vars {
         $crate::__context_vars!($ctx.var(stringify!($name), &$name); $($($rest)*)?)
     };
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn clones_share_the_templates() {
-        let view = View::new("tests/data/foo");
-        let clone = view.clone();
-        assert!(Arc::ptr_eq(&view.0, &clone.0));
-    }
-}

@@ -6,6 +6,8 @@ publish.workspace = true
 
 [features]
 compio = ["monet/compio-rt"]
+# compio on epoll, on Linux only: elsewhere compio never uses io_uring.
+epoll = ["compio", "monet/__compio_epoll"]
 # Serves HTTPS with a self-signed certificate. It also turns on HTTP/2, which plain HTTP leaves off.
 tls = ["monet/tls", "dep:rcgen", "dep:rustls"]
 

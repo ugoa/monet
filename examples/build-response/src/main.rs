@@ -45,7 +45,7 @@ async fn headers_and_body(_req: Request) -> impl IntoResponse {
     )
 }
 
-async fn created(_req: Request) -> impl IntoResponse {
+async fn status_headers_and_body(_req: Request) -> impl IntoResponse {
     (
         StatusCode::CREATED,
         [(header::LOCATION, "/json")],
@@ -82,7 +82,7 @@ fn main() {
             .at("/json", get(json))
             .at("/headers", get(headers))
             .at("/headers-and-body", get(headers_and_body))
-            .at("/created", get(created))
+            .at("/status-headers-and-body", get(status_headers_and_body))
             .at("/redirect", get(redirect))
             .at("/empty", get(empty))
             .at("/builder", get(builder));

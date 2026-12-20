@@ -1,6 +1,14 @@
 #!/usr/bin/env bash
 # Builds every server in release mode, checks that they answer alike, and loads each one in turn
-# with wrk. The settings come from the environment; the defaults suit a quick look:
+# with wrk.
+#
+#   ./run.sh                    on this machine
+#   ./run.sh --platform linux   in a Linux container; on Linux, it changes nothing
+#
+# On Linux, monet runs on tokio, on compio with epoll, and on compio with io_uring, which is left
+# out with a warning where io_uring isn't available.
+#
+# The settings come from the environment; the defaults suit a quick look:
 #
 #   WORKERS=4      threads (or workers) for each server
 #   THREADS=4      wrk threads
@@ -8,50 +16,73 @@
 #   DURATION=15    seconds of each measured round
 #   WARMUP=5       seconds of load before the rounds, not measured
 #   ROUNDS=3       measured rounds of each scenario; the summary shows their median
-#   SERVERS="hyper monet-tokio monet-compio axum actix"
+#   SERVERS="hyper monet-tokio monet-compio-epoll monet-compio-io-uring axum actix salvo poem"
+#                  on macOS, monet-compio takes the place of the two compio servers.
 #                  monet-tokio-tls and monet-compio-tls serve HTTPS, and are built only when listed
 #   SCENARIOS="plaintext json path echo"
 #   HOST=127.0.0.1 PORT=39720
 #
-# Every run goes to results/<date>-<host>/: the machine and the versions in meta.txt, wrk's own
+# Every run goes to results/<local date and time>/: the machine and the versions in meta.txt, wrk's own
 # output for each round, every round in rounds.csv, and the medians in summary.md.
 set -euo pipefail
 cd "$(dirname "$0")"
 
+die() { echo "run.sh: $*" >&2; exit 1; }
+
+args=("$@")
+platform=""
+while (( $# )); do
+    case "$1 ${2-}" in
+        "--platform linux") platform=linux ;;
+        *) die "unknown option: $*; use [--platform linux]" ;;
+    esac
+    shift 2
+done
+
+os=$(uname)
+if [[ $os != Linux && $platform == linux ]]; then
+    command -v docker >/dev/null || die "--platform linux needs docker"
+    # To enable io_uring for image built on macOS, it needs native platfrom (linux/arm64 in my case).
+    native=$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')
+    docker build -q --platform "$native" -t monet-bench - < Dockerfile > /dev/null
+    # Docker's default seccomp profile blocks the io_uring system calls. The Linux build goes to a
+    # volume, apart from the host's own target folder, and the volumes keep the build and the crates
+    # between runs.
+    exec docker run --rm --platform "$native" --security-opt seccomp=unconfined \
+        -v /etc/localtime:/etc/localtime:ro \
+        -v "$PWD/..:/monet" \
+        -v monet-bench-target:/monet/bench/target \
+        -v monet-bench-cargo:/usr/local/cargo/registry \
+        -e WORKERS -e THREADS -e CONNECTIONS -e DURATION -e WARMUP -e ROUNDS \
+        -e SERVERS -e SCENARIOS -e HOST -e PORT \
+        monet-bench ./run.sh "${args[@]}"
+fi
+
+compio=monet-compio
+[[ $os != Linux ]] || compio="monet-compio-epoll monet-compio-io-uring"
+
 WORKERS=${WORKERS:-4}
+# For the servers with `#[tokio::main]`, which can't take the number from `--workers`.
+export TOKIO_WORKER_THREADS=$WORKERS
 THREADS=${THREADS:-4}
 CONNECTIONS=${CONNECTIONS:-256}
 DURATION=${DURATION:-15}
 WARMUP=${WARMUP:-5}
 ROUNDS=${ROUNDS:-3}
-SERVERS=${SERVERS:-"hyper monet-tokio monet-compio axum actix"}
+SERVERS=${SERVERS:-"hyper monet-tokio $compio axum actix salvo poem"}
 SCENARIOS=${SCENARIOS:-"plaintext json path echo"}
 HOST=${HOST:-127.0.0.1}
 PORT=${PORT:-39720}
 BIN=target/bench-bin
 
 for tool in wrk curl cargo; do
-    command -v "$tool" >/dev/null || { echo "run.sh needs $tool" >&2; exit 1; }
+    command -v "$tool" >/dev/null || die "needs $tool"
 done
-
-echo "== building the servers"
-cargo build --release -q -p bench-hyper -p bench-axum -p bench-actix -p bench-monet
-mkdir -p "$BIN"
-for name in hyper axum actix; do cp "target/release/bench-$name" "$BIN/$name"; done
-cp target/release/bench-monet "$BIN/monet-tokio"
-cargo build --release -q -p bench-monet --features compio
-cp target/release/bench-monet "$BIN/monet-compio"
-if [[ " $SERVERS " == *-tls\ * ]]; then
-    cargo build --release -q -p bench-monet --features tls
-    cp target/release/bench-monet "$BIN/monet-tokio-tls"
-    cargo build --release -q -p bench-monet --features compio,tls
-    cp target/release/bench-monet "$BIN/monet-compio-tls"
-fi
 
 # On Linux, the servers get the first WORKERS cores, and wrk the THREADS cores after them, so that
 # the load generator doesn't take CPU from the server it measures.
 server_cpus="" client_cpus=""
-if [[ "$(uname)" == Linux ]] && command -v taskset >/dev/null; then
+if [[ $os == Linux ]] && command -v taskset >/dev/null; then
     if (( $(nproc) < WORKERS + THREADS )); then
         echo "warning: $(nproc) cores is fewer than WORKERS + THREADS; wrk shares cores with the server" >&2
     else
@@ -63,18 +94,96 @@ else
 fi
 pinned() { local cpus=$1; shift; if [[ -n "$cpus" ]]; then taskset -c "$cpus" "$@"; else "$@"; fi; }
 
-results="results/$(date +%Y%m%d-%H%M%S)-$(hostname -s)"
+# The `-tls` servers serve HTTPS, with a self-signed certificate that curl is told to accept.
+base_of() { if [[ $1 == *-tls ]]; then echo "https://$HOST:$PORT"; else echo "http://$HOST:$PORT"; fi; }
+
+# Each server must give the same answers, or the comparison means nothing.
+check_answers() {
+    local base=$1
+    [[ "$(curl -sk "$base/plaintext")" == "Hello, World!" ]] &&
+    [[ "$(curl -sk "$base/json")" == '{"message":"Hello, World!"}' ]] &&
+    [[ "$(curl -sk "$base/users/42")" == "user 42" ]] &&
+    [[ "$(curl -sk -X POST --data-binary ping "$base/echo")" == "ping" ]]
+}
+
+# Stops the running server, also when the script ends early.
+pid=""
+stop_server() {
+    [[ -n "$pid" ]] || return 0
+    kill -TERM "$pid" 2>/dev/null || true
+    for _ in $(seq 100); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
+    kill -KILL "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+    pid=""
+}
+trap stop_server EXIT
+
+# Starts a server, and fails unless it gives the expected answers.
+start_server() {
+    local server=$1 log=$2 base server_cmd
+    if curl -sk -o /dev/null "http://$HOST:$PORT/" || curl -sk -o /dev/null "https://$HOST:$PORT/"; then
+        die "something already answers on $HOST:$PORT; set PORT to a free port"
+    fi
+    # Started directly rather than through `pinned`, so that `$!` is the server's own PID.
+    server_cmd=("$BIN/$server" --host "$HOST" --port "$PORT" --workers "$WORKERS")
+    if [[ -n "$server_cpus" ]]; then
+        taskset -c "$server_cpus" "${server_cmd[@]}" > "$log" 2>&1 &
+    else
+        "${server_cmd[@]}" > "$log" 2>&1 &
+    fi
+    pid=$!
+    base=$(base_of "$server")
+    for _ in $(seq 100); do
+        curl -sk -o /dev/null "$base/plaintext" && break
+        kill -0 "$pid" 2>/dev/null || break
+        sleep 0.1
+    done
+    check_answers "$base"
+}
+
+echo "== building the servers"
+mkdir -p "$BIN"
+cargo build --release -q -p bench-monet --features compio
+if [[ $os == Linux ]]; then
+    cp target/release/bench-monet "$BIN/monet-compio-io-uring"
+    if ! start_server monet-compio-io-uring "$BIN/io-uring.log"; then
+        echo "warning: no io_uring here, so monet-compio-io-uring is left out: Linux $(uname -r) doesn't support it, or a setting blocks it, such as the kernel.io_uring_disabled sysctl or a container's seccomp profile" >&2
+        SERVERS=" $SERVERS "
+        SERVERS=${SERVERS/ monet-compio-io-uring / }
+    fi
+    stop_server
+    cargo build --release -q -p bench-monet --features epoll
+    cp target/release/bench-monet "$BIN/monet-compio-epoll"
+else
+    cp target/release/bench-monet "$BIN/monet-compio"
+fi
+cargo build --release -q -p bench-hyper -p bench-axum -p bench-actix -p bench-monet
+# On their own, because they turn on HTTP/2 in hyper, which a joint build gives to every server.
+cargo build --release -q -p bench-salvo
+cargo build --release -q -p bench-poem
+for name in hyper axum actix salvo poem; do cp "target/release/bench-$name" "$BIN/$name"; done
+cp target/release/bench-monet "$BIN/monet-tokio"
+if [[ " $SERVERS " == *-tls\ * ]]; then
+    cargo build --release -q -p bench-monet --features tls
+    cp target/release/bench-monet "$BIN/monet-tokio-tls"
+    cargo build --release -q -p bench-monet --features compio,tls
+    cp target/release/bench-monet "$BIN/monet-compio-tls"
+fi
+
+results="results/$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$results/raw"
 
 {
     echo "date:         $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-    echo "monet:        0.3.3"
+    echo "monet:        0.4.0"
     echo "axum:         0.8.9"
     echo "actix-web:    4.21.0"
+    echo "salvo:        1.3.0"
+    echo "poem:         3.1.12"
     echo "rustc:        $(rustc -V)"
     echo "profile:      release, lto = fat, codegen-units = 1"
     echo "os:           $(uname -srm)"
-    if [[ "$(uname)" == Darwin ]]; then
+    if [[ $os == Darwin ]]; then
         echo "cpu:          $(sysctl -n machdep.cpu.brand_string), $(sysctl -n hw.ncpu) cores"
     else
         echo "cpu:          $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2 | xargs), $(nproc) cores"
@@ -97,18 +206,6 @@ path_of() {
     esac
 }
 
-# The `-tls` servers serve HTTPS, with a self-signed certificate that curl is told to accept.
-base_of() { if [[ $1 == *-tls ]]; then echo "https://$HOST:$PORT"; else echo "http://$HOST:$PORT"; fi; }
-
-# Each server must give the same answers, or the comparison means nothing.
-check_answers() {
-    local base=$1
-    [[ "$(curl -sk "$base/plaintext")" == "Hello, World!" ]] &&
-    [[ "$(curl -sk "$base/json")" == '{"message":"Hello, World!"}' ]] &&
-    [[ "$(curl -sk "$base/users/42")" == "user 42" ]] &&
-    [[ "$(curl -sk -X POST --data-binary ping "$base/echo")" == "ping" ]]
-}
-
 # Converts a wrk duration such as 512.00us, 1.23ms or 1.02s to microseconds.
 to_us() {
     awk -v t="$1" 'BEGIN {
@@ -119,41 +216,11 @@ to_us() {
 
 echo "server,scenario,round,requests_per_sec,p50_us,p99_us,errors" > "$results/rounds.csv"
 
-# Stops the running server, also when the script ends early.
-pid=""
-stop_server() {
-    [[ -n "$pid" ]] || return 0
-    kill -TERM "$pid" 2>/dev/null || true
-    for _ in $(seq 100); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
-    kill -KILL "$pid" 2>/dev/null || true
-    wait "$pid" 2>/dev/null || true
-    pid=""
-}
-trap stop_server EXIT
-
 for server in $SERVERS; do
-    if curl -sk -o /dev/null "http://$HOST:$PORT/" || curl -sk -o /dev/null "https://$HOST:$PORT/"; then
-        echo "something already answers on $HOST:$PORT; set PORT to a free port" >&2
-        exit 1
-    fi
     echo "== $server"
-    # Started directly rather than through `pinned`, so that `$!` is the server's own PID.
-    server_cmd=("$BIN/$server" --host "$HOST" --port "$PORT" --workers "$WORKERS")
-    if [[ -n "$server_cpus" ]]; then
-        taskset -c "$server_cpus" "${server_cmd[@]}" > "$results/raw/$server.log" 2>&1 &
-    else
-        "${server_cmd[@]}" > "$results/raw/$server.log" 2>&1 &
-    fi
-    pid=$!
+    start_server "$server" "$results/raw/$server.log" ||
+        { cat "$results/raw/$server.log" >&2; die "$server doesn't give the expected answers"; }
     base=$(base_of "$server")
-    for _ in $(seq 100); do
-        curl -sk -o /dev/null "$base/plaintext" && break
-        sleep 0.1
-    done
-    if ! check_answers "$base"; then
-        echo "$server doesn't give the expected answers" >&2
-        exit 1
-    fi
     for scenario in $SCENARIOS; do
         url="$base$(path_of "$scenario")"
         script=()
