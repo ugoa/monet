@@ -11,10 +11,9 @@
   </p>
 </div>
 
-
-Monet is Rust async web framework built with thread-per-core(aka share-nothing) architecture and
-structured concurrency. Besides its outstanding performance, it is batteries included, and priotise on simplicity,
-explicity and extendibility.
+Monet is a Rust async web framework built with a thread-per-core (aka shared-nothing) architecture
+and structured concurrency. Besides its outstanding performance, it is batteries included, and
+prioritises simplicity, explicitness and extensibility.
 
 ## Usage Example
 
@@ -75,7 +74,6 @@ fn main() {
 }
 ```
 
-
 ## Why Monet
 
 There is a long-standing problem in async Rust that keeps hitting newcomers. Soon after the
@@ -107,7 +105,7 @@ inspired by that post. After a year of work, here is a web framework that does n
 Monet does this with a [thread-per-core] (also called shared-nothing) architecture and
 [structured concurrency]. It is multi-threaded, but each worker thread has its own runtime, router,
 state, handlers and middleware. It uses [futures_concurrency] to keep futures scoped, and waits for
-them to finish. The most visible gain, as the example below shows, is that handlers borrow state
+them to finish. The most visible gain, as the example above shows, is that handlers borrow state
 directly, without the `Arc<Mutex<T>>` wrapping that most other frameworks require. State that all
 workers must see, such as a global rate limiter, still lives behind an `Arc`; everything else is a
 plain `&T`.
@@ -115,21 +113,20 @@ plain `&T`.
 Besides this ergonomic gain, Monet runs on both Tokio and Compio (io_uring on Linux), and comes with
 many other essential features to run a web application:
 
-* HTTP/1.x and HTTP/2
-* TLS
-* Server-sent events (SSE)
-* WebSocket
-* gRPC
-* Built-in middlewares, and your own with the `Middleware` trait
-* Request parsers for JSON, forms, bytes and more
-* Streaming multipart
-* HTML template rendering
-* Static files
-* Routing
-* The HTTP `QUERY` method
-* Cookies
-* Compression
-
+- HTTP/1.x and HTTP/2
+- TLS
+- Server-sent events (SSE)
+- WebSocket
+- gRPC
+- Built-in middlewares, and your own with the `Middleware` trait
+- Request parsers for JSON, forms, bytes and more
+- Streaming multipart
+- HTML template rendering
+- Static files
+- Routing
+- The HTTP `QUERY` method
+- Cookies
+- Compression
 
 ## More Examples
 
@@ -137,7 +134,7 @@ Check out the [examples][monet-examples] directory for sample projects that show
 
 Run one with `cargo run -p <name>`, and add `--features compio-rt` to run it on Compio.
 
-## Getting started
+## Getting Started
 
 ```toml
 [dependencies]
@@ -171,12 +168,12 @@ monet = { version = "0.4", default-features = false, features = ["compio-rt"] }
 On average, Monet on tokio is on par with Actix-web, 47% faster than Axum, 83% faster than Poem,
 and 116% faster than Salvo.
 
-The result is from Linux Docker image built on my machine: Darwin 27.0.0 arm64,
-Apple M2 Max, 12 cores.
+The results are from a Linux Docker image built on my machine: Darwin 27.0.0 arm64, Apple M2 Max,
+12 cores.
 
-The [benchmark] folder has the setup, the code, and script to run it on your own machine.
+The [benchmark] folder has the setup, the code, and a script to run it on your own machine.
 
-```
+```text
 date:         2026-12-20T08:51:27Z
 monet:        0.4.0
 axum:         0.8.9
@@ -194,7 +191,7 @@ pinning:      server 0-3, wrk 4-7
 address:      127.0.0.1:39720
 ```
 
-## plaintext (/plaintext)
+### plaintext (`/plaintext`)
 
 | server | req/s | vs hyper | p50 | p99 | errors |
 |---|---:|---:|---:|---:|---:|
@@ -207,7 +204,7 @@ address:      127.0.0.1:39720
 | salvo | 566344 | 59% | 417 us | 1190 us | 0 |
 | poem | 562774 | 58% | 433 us | 1040 us | 0 |
 
-## json (/json)
+### json (`/json`)
 
 | server | req/s | vs hyper | p50 | p99 | errors |
 |---|---:|---:|---:|---:|---:|
@@ -220,7 +217,7 @@ address:      127.0.0.1:39720
 | salvo | 534902 | 57% | 443 us | 1290 us | 0 |
 | poem | 543771 | 58% | 448 us | 1120 us | 0 |
 
-## path (/users/42)
+### path (`/users/42`)
 
 | server | req/s | vs hyper | p50 | p99 | errors |
 |---|---:|---:|---:|---:|---:|
@@ -233,7 +230,7 @@ address:      127.0.0.1:39720
 | salvo | 475612 | 50% | 483 us | 1410 us | 0 |
 | poem | 700651 | 74% | 345 us | 870 us | 0 |
 
-## echo (/echo)
+### echo (`/echo`)
 
 | server | req/s | vs hyper | p50 | p99 | errors |
 |---|---:|---:|---:|---:|---:|
@@ -245,7 +242,6 @@ address:      127.0.0.1:39720
 | actix | 969358 | 109% | 227 us | 496 us | 0 |
 | salvo | 476471 | 54% | 496 us | 1520 us | 0 |
 | poem | 629071 | 71% | 374 us | 1070 us | 0 |
-
 
 [Async Rust can be a pleasure to work with]: https://emschwartz.me/async-rust-can-be-a-pleasure-to-work-with-without-send-sync-static/
 [structured concurrency]: https://blog.yoshuawuyts.com/tree-structured-concurrency/index
