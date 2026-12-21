@@ -18,7 +18,9 @@ focuses on simplicity, explicitness and extensibility.
 ## Usage
 
 ```rust
-use monet::{Path, Rendered, Request, Router, State, View, context, response::Result, router::get};
+use monet::{
+    Path, Rendered, Request, Router, State, View, context, response::Result, router::get
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone)]
