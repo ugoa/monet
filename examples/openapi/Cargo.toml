@@ -9,7 +9,6 @@ compio-rt = ["monet/compio-rt"]
 
 [dependencies]
 monet = { workspace = true }
-http = { workspace = true }
 serde = { workspace = true }
 tracing-subscriber = "0.3.23"
 utoipa = "6.0.0"

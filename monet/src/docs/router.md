@@ -175,7 +175,7 @@ that implements [`Middleware`](crate::Middleware). It calls `next.run(req)` to p
 on, and can change the request before that or the response after:
 
 ```rust
-use http::StatusCode;
+use monet::http::StatusCode;
 use monet::{IntoResponse, Next, Request, Response, Router, router::get};
 # async fn admin(_req: Request) {}
 

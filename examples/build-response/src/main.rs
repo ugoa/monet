@@ -1,6 +1,7 @@
-use http::{StatusCode, header};
 use monet::{
-    Html, IntoResponse, Json, Page, Redirect, Request, Router, State, View, context, router::get,
+    Html, IntoResponse, Json, Page, Redirect, Request, Router, State, View, context,
+    http::{StatusCode, header},
+    router::get,
 };
 use serde_json::{Value, json};
 
@@ -59,8 +60,8 @@ async fn redirect(_req: Request) -> Redirect {
 
 async fn empty(_req: Request) {}
 
-async fn builder(_req: Request) -> http::Response<String> {
-    http::Response::builder()
+async fn builder(_req: Request) -> monet::http::Response<String> {
+    monet::http::Response::builder()
         .status(StatusCode::ACCEPTED)
         .header("x-request-id", "42")
         .body("built by hand\n".to_string())

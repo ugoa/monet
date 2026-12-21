@@ -48,7 +48,7 @@ each of these errors into its own type. They all implement the [`Rejection`] tra
 `From` implementation covers every one of them:
 
 ```rust
-use http::StatusCode;
+use monet::http::StatusCode;
 use monet::{IntoResponse, Json, Request, Response, error::Rejection};
 
 struct ApiError {
@@ -88,7 +88,7 @@ the chain of errors that caused it, and returns the response of the first monet 
 Everything else can then become a `500`:
 
 ```rust
-use http::StatusCode;
+use monet::http::StatusCode;
 use monet::{IntoResponse, Response, error::find_rejection};
 
 struct AppError(anyhow::Error);

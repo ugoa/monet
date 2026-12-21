@@ -1,5 +1,8 @@
-use http::{HeaderValue, StatusCode};
-use monet::{IntoResponse, Next, Request, Response, Router, State, router::get};
+use monet::{
+    IntoResponse, Next, Request, Response, Router, State,
+    http::{HeaderValue, StatusCode},
+    router::get,
+};
 
 async fn handler(_req: Request) -> &'static str {
     println!("handler");
@@ -41,8 +44,7 @@ mod rate_limit {
         time::{Duration, Instant},
     };
 
-    use http::StatusCode;
-    use monet::{IntoResponse, Middleware, Next, Request, Response, StateType};
+    use monet::{IntoResponse, Middleware, Next, Request, Response, StateType, http::StatusCode};
 
     /// How many requests a client can send each minute.
     pub struct Limit(pub u32);

@@ -1,8 +1,8 @@
 use std::sync::{Arc, Mutex};
 
-use http::StatusCode;
 use monet::{
     Json, Path, Request, Router, State,
+    http::StatusCode,
     response::Result,
     router::{get, post},
 };

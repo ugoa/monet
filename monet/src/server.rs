@@ -14,7 +14,6 @@ use std::{
 use tracing::{debug, info, trace};
 
 use self::task::{IntoServerTask, PendingTask, PendingTasks};
-
 use crate::{
     Router, acceptor,
     control::{Control, ShutdownSignal, watch_custom_signal, watch_os_signal},

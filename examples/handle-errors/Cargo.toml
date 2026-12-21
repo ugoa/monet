@@ -9,7 +9,6 @@ compio-rt = ["monet/compio-rt"]
 
 [dependencies]
 monet = { workspace = true }
-http = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 anyhow = "1"
