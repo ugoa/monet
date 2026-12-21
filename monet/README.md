@@ -175,6 +175,9 @@ On average, Monet on tokio is on par with [Actix-web], 55% faster than [Axum], 7
 [Poem], and 147% faster than [Salvo]. It is 6% slower than [ntex] on tokio, and 11% slower than
 ntex on its own io_uring runtime.
 
+<details>
+<summary>Full benchmark results</summary>
+
 The below results are from a Linux Docker image built on my machine: Darwin 27.0.0 arm64,
 Apple M2 Max, 12 cores.
 
@@ -256,6 +259,8 @@ address:      127.0.0.1:39720
 | poem | 650567 | 67% | 367 us | 860 us | 0 |
 | ntex-tokio | 1077554 | 111% | 217 us | 458 us | 0 |
 | ntex-io-uring | 1150815 | 119% | 129 us | 522 us | 0 |
+
+</details>
 
 [Async Rust can be a pleasure to work with]: https://emschwartz.me/async-rust-can-be-a-pleasure-to-work-with-without-send-sync-static/
 [structured concurrency]: https://blog.yoshuawuyts.com/tree-structured-concurrency/index
