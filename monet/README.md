@@ -142,13 +142,13 @@ Run one with `cargo run -p <name>`, and add `--features compio-rt` to run it on 
 
 ```toml
 [dependencies]
-monet = "0.4"
+monet = "0.5"
 ```
 
 To run on Compio instead of Tokio:
 
 ```toml
-monet = { version = "0.4", features = ["compio-rt"] }
+monet = { version = "0.5", features = ["compio-rt"] }
 ```
 
 ## Feature Flags
