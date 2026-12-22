@@ -10,10 +10,23 @@ Every log target that monet writes to, in one small server. monet logs through
 | `monet::worker` | debug | each worker: ready, draining, stopped; error: a handler panicked |
 | `monet::worker::task` | info | each background task: started, finished, panicked |
 | `monet::request` | info | one line per request: method, path, status, time |
+| `monet::span` | info | the span around each request, not a line of its own |
 | `monet::rejection` | trace / error | a request a handler refused: 4xx at trace, 5xx at error |
 
 Server task and worker task lines carry an `at` field with the place in the code that started
 them, and each worker task gets a number, so its lines can be matched.
+
+Every line that is logged while a request is handled, by monet or by the app, starts with the
+request's span. Its `id` is the worker's number and that worker's count of requests, so the lines
+of one request can be found among the others. The span also records the `status`, for subscribers
+that export spans, such as OpenTelemetry. Worker tasks and streamed bodies run outside of it.
+
+## Your own fields
+
+A middleware can put a span of its own inside monet's, as `with_request_id` does with the
+`x-request-id` header. The lines that the handler logs then carry both. monet's `monet::request`
+line and its line for a panic are logged outside of the middleware, so they have only monet's `id`,
+which is enough to match them.
 
 ## Usage
 
@@ -28,7 +41,7 @@ The server listens on `127.0.0.1:9527`. Without `RUST_LOG`, it shows `info`, and
 
 ```sh
 curl 127.0.0.1:9527/signup        # 200, and a task that runs for 1s
-curl 127.0.0.1:9527/users/7       # 200
+curl -H 'x-request-id: abc-123' 127.0.0.1:9527/users/7   # 200, with an id from a proxy
 curl 127.0.0.1:9527/users/abc     # 400, a rejection
 curl 127.0.0.1:9527/crash         # 500, a handler panic
 ```
@@ -40,21 +53,22 @@ DEBUG monet::worker: worker 0 is ready
 DEBUG monet::worker: worker 1 is ready
  INFO monet::server: listening on http://127.0.0.1:9527
  INFO monet::server: started 2 worker(s) on tokio
- INFO monet::server::task: server task started at=examples/logging/src/main.rs:55:6
- INFO monet::request: GET /signup 200 133.1µs
- INFO monet::worker::task: task 1 started at=examples/logging/src/main.rs:9:12
- INFO monet::request: GET /users/7 200 52.3µs
-TRACE monet::rejection: Failed to deserialize the path parameters: id: invalid digit found in string status=400
- INFO monet::request: GET /users/abc 400 173.2µs
-ERROR monet::worker: a handler panicked: the handler broke method=GET uri=/crash
- INFO monet::request: GET /crash 500 611.4µs
+ INFO monet::server::task: server task started at=examples/logging/src/main.rs:63:6
+ INFO request{id=0-1 method=GET path=/signup}: monet::request: GET /signup 200 133.1µs
+ INFO monet::worker::task: task 1 started at=examples/logging/src/main.rs:22:12
+ INFO request{id=1-1 method=GET path=/users/7}:proxy{request_id="abc-123"}: logging: loading user 7
+ INFO request{id=1-1 method=GET path=/users/7}: monet::request: GET /users/7 200 52.3µs
+TRACE request{id=0-2 method=GET path=/users/abc}: monet::rejection: Failed to deserialize the path parameters: id: invalid digit found in string status=400
+ INFO request{id=0-2 method=GET path=/users/abc}: monet::request: GET /users/abc 400 173.2µs
+ERROR request{id=1-2 method=GET path=/crash}: monet::worker: a handler panicked: the handler broke method=GET path=/crash
+ INFO request{id=1-2 method=GET path=/crash}: monet::request: GET /crash 500 611.4µs
  INFO monet::server: stopping gracefully; signal again to stop now
  INFO monet::server: stopped accepting connections; waiting up to 30s for open ones and tasks
 DEBUG monet::worker: worker 0 is draining 0 connection(s) and 0 task(s)
 DEBUG monet::worker: worker 1 is draining 0 connection(s) and 1 task(s)
 DEBUG monet::worker: worker 0 stopped
- INFO monet::server::task: server task finished in 372.9ms at=examples/logging/src/main.rs:55:6
- INFO monet::worker::task: task 1 finished in 1.0s at=examples/logging/src/main.rs:9:12
+ INFO monet::server::task: server task finished in 372.9ms at=examples/logging/src/main.rs:63:6
+ INFO monet::worker::task: task 1 finished in 1.0s at=examples/logging/src/main.rs:22:12
 DEBUG monet::worker: worker 1 stopped
  INFO monet::server: stopped
 ```
@@ -64,10 +78,14 @@ to stderr, as it does for every panic.
 
 ## Filter
 
-A target also covers the targets below it, and the most specific rule wins:
+A target also covers the targets below it, and the most specific rule wins. The request span is
+filtered like a line at `info`, so a filter for the app alone, or for `warn`, needs
+`monet::span=info` to keep it:
 
 ```sh
 RUST_LOG=info cargo run -p logging                           # only the info lines
 RUST_LOG=info,monet::worker::task=off cargo run -p logging   # no task lines
+RUST_LOG=info,monet::span=off cargo run -p logging           # no request span
+RUST_LOG=logging=info,monet::span=info cargo run -p logging  # only the app, with the request span
 RUST_LOG=warn,monet::request=info cargo run -p logging       # only requests, warnings, errors
 ```

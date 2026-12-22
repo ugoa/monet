@@ -386,15 +386,15 @@ fn spawn_workers<R, F, B>(
     let (ready_tx, ready_rx) = mpsc::channel();
 
     thread::scope(|scope| {
-        for (id, (core_id, inbox)) in core_ids.into_iter().zip(inboxes).enumerate() {
+        for (worker_id, (core_id, inbox)) in core_ids.into_iter().zip(inboxes).enumerate() {
             let factory = Arc::clone(factory);
             let ready_tx = ready_tx.clone();
 
-            let thread = thread::Builder::new().name(format!("monet-worker-{id}"));
+            let thread = thread::Builder::new().name(format!("monet-worker-{worker_id}"));
             let spawned = thread.spawn_scoped(scope, move || {
                 trace!(
                     target: "monet::worker",
-                    "worker {id} starts on core {:?}",
+                    "worker {worker_id} starts on core {:?}",
                     core_id.map(|core| core.id)
                 );
 
@@ -409,7 +409,7 @@ fn spawn_workers<R, F, B>(
                 }
 
                 worker::run(
-                    id,
+                    worker_id,
                     async move { factory().await },
                     inbox,
                     ready_tx,
