@@ -360,8 +360,11 @@ async fn next_event(
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ConnectionConfig {
     pub(crate) header_read_timeout: Option<Duration>,
+    pub(crate) max_header_size: Option<usize>,
     #[cfg(feature = "http2")]
     pub(crate) http2_max_concurrent_streams: u32,
+    #[cfg(feature = "http2")]
+    pub(crate) http2_keep_alive: Option<Duration>,
 }
 
 type Drain = Shared<oneshot::Receiver<()>>;
@@ -379,6 +382,7 @@ async fn serve(
 ) -> hyper::Result<()> {
     let ConnectionConfig {
         header_read_timeout,
+        max_header_size,
         ..
     } = config;
     let (peer_addr, tls) = (stream.peer_addr(), stream.is_tls());
@@ -465,12 +469,15 @@ async fn serve(
     });
     let result = match protocol {
         runtime::Protocol::Http1 => {
-            let conn = http1::Builder::new()
+            let mut builder = http1::Builder::new();
+            builder
                 .timer(runtime::timer())
                 .header_read_timeout(header_read_timeout)
-                .keep_alive(true)
-                .serve_connection(io, service)
-                .with_upgrades();
+                .keep_alive(true);
+            if let Some(bytes) = max_header_size {
+                builder.max_header_size(bytes);
+            }
+            let conn = builder.serve_connection(io, service).with_upgrades();
             until_drained(conn, drain, |conn| conn.graceful_shutdown()).await
         }
         #[cfg(feature = "http2")]
@@ -478,7 +485,14 @@ async fn serve(
             let mut builder = hyper::server::conn::http2::Builder::new(tasks.clone());
             builder
                 .timer(runtime::timer())
-                .max_concurrent_streams(config.http2_max_concurrent_streams);
+                .max_concurrent_streams(config.http2_max_concurrent_streams)
+                .keep_alive_interval(config.http2_keep_alive);
+            if let Some(interval) = config.http2_keep_alive {
+                builder.keep_alive_timeout(interval);
+            }
+            if let Some(bytes) = max_header_size {
+                builder.max_header_list_size(u32::try_from(bytes).unwrap_or(u32::MAX));
+            }
             #[cfg(feature = "websocket")]
             builder.enable_connect_protocol();
             let conn = builder.serve_connection(io, service);

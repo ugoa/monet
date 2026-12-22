@@ -23,12 +23,6 @@ use crate::{
 
 mod task;
 
-const DEFAULT_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(30);
-const DEFAULT_HEADER_READ_TIMEOUT: Duration = Duration::from_secs(30);
-
-#[cfg(feature = "http2")]
-const DEFAULT_HTTP2_MAX_CONCURRENT_STREAMS: u32 = 200;
-
 #[diagnostic::on_unimplemented(
     message = "a server factory must return `Router`, `(Router, State)` or `(State, Router)`",
     note = "build the state with `State::new().add(a).add(b)` and return `(router, state)`"
@@ -174,11 +168,14 @@ where
             workers: 0,
             control: Control::new(),
             shutdown_signal: ShutdownSignal::Os,
-            shutdown_timeout: DEFAULT_SHUTDOWN_TIMEOUT,
+            shutdown_timeout: Duration::from_secs(30),
             connections: worker::ConnectionConfig {
-                header_read_timeout: Some(DEFAULT_HEADER_READ_TIMEOUT),
+                header_read_timeout: Some(Duration::from_secs(30)),
+                max_header_size: None,
                 #[cfg(feature = "http2")]
-                http2_max_concurrent_streams: DEFAULT_HTTP2_MAX_CONCURRENT_STREAMS,
+                http2_max_concurrent_streams: 200,
+                #[cfg(feature = "http2")]
+                http2_keep_alive: Some(Duration::from_secs(60)),
             },
             tasks: (),
             _marker: PhantomData,
@@ -260,11 +257,26 @@ where
         self
     }
 
+    /// Sets the largest size of all the headers of a request together in bytes. See
+    /// [Connections](Server#connections) for more details.
+    pub fn max_header_size(mut self, bytes: usize) -> Self {
+        self.connections.max_header_size = Some(bytes);
+        self
+    }
+
     /// Sets how many requests one HTTP/2 connection may have in flight. See
     /// [Connections](Server#connections) for more details.
     #[cfg(feature = "http2")]
     pub fn http2_max_concurrent_streams(mut self, max: u32) -> Self {
         self.connections.http2_max_concurrent_streams = max;
+        self
+    }
+
+    /// Sets how often an HTTP/2 client is pinged. See [Connections](Server#connections)
+    /// for more details.
+    #[cfg(feature = "http2")]
+    pub fn http2_keep_alive(mut self, interval: impl Into<Option<Duration>>) -> Self {
+        self.connections.http2_keep_alive = interval.into();
         self
     }
 

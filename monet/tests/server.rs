@@ -159,6 +159,31 @@ mod accepting {
     }
 
     #[test]
+    fn a_request_with_headers_over_the_limit_gets_a_431() {
+        thread::spawn(|| {
+            Server::new(|| Router::new().at("/", get(who)))
+                .bind(("127.0.0.1", 39707))
+                .workers(1)
+                .max_header_size(1024)
+                .disable_signal()
+                .run()
+        });
+        for (size, status) in [(500, "200"), (1500, "431")] {
+            let mut stream = connect(39707);
+            let token = "x".repeat(size);
+            let request =
+                format!("GET / HTTP/1.1\r\nHost: t\r\nToken: {token}\r\nConnection: close\r\n\r\n");
+            stream.write_all(request.as_bytes()).unwrap();
+            let mut response = String::new();
+            stream.read_to_string(&mut response).unwrap();
+            assert!(
+                response.starts_with(&format!("HTTP/1.1 {status}")),
+                "{response}"
+            );
+        }
+    }
+
+    #[test]
     fn without_a_header_timeout_a_slow_client_keeps_its_connection() {
         serve_with_header_timeout(39617, None);
 

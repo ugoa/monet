@@ -40,11 +40,15 @@ Each run writes `results/<local date and time>/`, such as `results/20261220-1415
 
 ### Run benchmark
 
-On macOS, `--platform linux` will run it in a Linux container; on Linux, the option takes no effect:
+The benchmark runs on Linux. On macOS and other systems, `run.sh` starts a Linux container VM, which
+needs a running Docker.
 
 ```sh
-./run.sh --platform linux
+./run.sh                      # on Linux by default.
+./run.sh --platform native    # on users own machine
 ```
+
+`--platform native` needs `wrk`, `curl` and Rust on the machine.
 
 Linux has two ways to wait for the network, epoll and io_uring, so monet runs there as three servers, and
 ntex as two:
@@ -57,8 +61,8 @@ ntex as two:
 | `ntex-tokio` | tokio | epoll |
 | `ntex-io-uring` | ntex's own | io_uring |
 
-On macOS, `monet-tokio`, `monet-compio` and `ntex-tokio` all use kqueue. The other servers use epoll
-on Linux, and kqueue on macOS.
+With `--platform native` on macOS, every server uses kqueue. `monet-compio` takes the place of the
+two compio servers there, and `ntex-io-uring` is left out.
 
 Where io_uring isn't available, `run.sh` warns and leaves out the two io_uring servers. ntex needs
 Linux 6.1 or later for it.

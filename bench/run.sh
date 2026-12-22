@@ -2,8 +2,8 @@
 # Builds every server in release mode, checks that they answer alike, and loads each one in turn
 # with wrk.
 #
-#   ./run.sh                    on this machine
-#   ./run.sh --platform linux   in a Linux container; on Linux, it changes nothing
+#   ./run.sh                     on Linux: in a container, unless this machine runs Linux
+#   ./run.sh --platform native   on this machine, whatever it runs
 #
 # On Linux, monet runs on tokio, on compio with epoll, and on compio with io_uring, and ntex runs on
 # tokio and on its own runtime with io_uring. The io_uring servers are left out with a warning where
@@ -19,8 +19,8 @@
 #   ROUNDS=3       measured rounds of each scenario; the summary shows their median
 #   SERVERS="hyper monet-tokio monet-compio-epoll monet-compio-io-uring axum actix salvo poem
 #            ntex-tokio ntex-io-uring"
-#                  on macOS, monet-compio takes the place of the two compio servers, and
-#                  ntex-io-uring is left out.
+#                  on macOS with --platform native, monet-compio takes the place of the two
+#                  compio servers, and ntex-io-uring is left out.
 #                  monet-tokio-tls and monet-compio-tls serve HTTPS, and are built only when listed
 #   SCENARIOS="plaintext json path echo"
 #   HOST=127.0.0.1 PORT=39720
@@ -32,33 +32,32 @@ cd "$(dirname "$0")"
 
 die() { echo "run.sh: $*" >&2; exit 1; }
 
-args=("$@")
-platform=""
+platform=linux
 while (( $# )); do
     case "$1 ${2-}" in
-        "--platform linux") platform=linux ;;
-        *) die "unknown option: $*; use [--platform linux]" ;;
+        "--platform native") platform=native ;;
+        *) die "unknown option: $*; use [--platform native]" ;;
     esac
     shift 2
 done
 
 os=$(uname)
 if [[ $os != Linux && $platform == linux ]]; then
-    command -v docker >/dev/null || die "--platform linux needs docker"
-    # To enable io_uring for image built on macOS, it needs native platfrom (linux/arm64 in my case).
-    native=$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')
-    docker build -q --platform "$native" -t monet-bench - < Dockerfile > /dev/null
+    # io_uring needs an image for docker's own architecture, such as linux/arm64 on an Apple chip.
+    image_platform=$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}') ||
+        die "needs a running docker for the Linux container; to run on this machine, use --platform native"
+    docker build -q --platform "$image_platform" -t monet-bench - < Dockerfile > /dev/null
     # Docker's default seccomp profile blocks the io_uring system calls. The Linux build goes to a
     # volume, apart from the host's own target folder, and the volumes keep the build and the crates
     # between runs.
-    exec docker run --rm --platform "$native" --security-opt seccomp=unconfined \
+    exec docker run --rm --platform "$image_platform" --security-opt seccomp=unconfined \
         -v /etc/localtime:/etc/localtime:ro \
         -v "$PWD/..:/monet" \
         -v monet-bench-target:/monet/bench/target \
         -v monet-bench-cargo:/usr/local/cargo/registry \
         -e WORKERS -e THREADS -e CONNECTIONS -e DURATION -e WARMUP -e ROUNDS \
         -e SERVERS -e SCENARIOS -e HOST -e PORT \
-        monet-bench ./run.sh "${args[@]}"
+        monet-bench ./run.sh
 fi
 
 compio=monet-compio ntex=ntex-tokio
