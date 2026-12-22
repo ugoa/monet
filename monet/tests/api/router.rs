@@ -635,6 +635,23 @@ mod fallbacks {
     }
 
     #[test]
+    fn route_wrap_covers_only_the_handlers_added_before_it() {
+        let client = TestClient::new(
+            Router::new()
+                .at("/page", post(page).wrap(teapot).get(page))
+                .at("/any", get(page).wrap(teapot).any(page))
+                .at("/open", get(page)),
+        );
+        assert_eq!(send(client.post("/page")).0, StatusCode::IM_A_TEAPOT);
+        assert_eq!(send(client.get("/page")).0, StatusCode::OK);
+        assert_eq!(send(client.put("/page")).0, StatusCode::IM_A_TEAPOT);
+        assert_eq!(send(client.get("/any")).0, StatusCode::IM_A_TEAPOT);
+        assert_eq!(send(client.put("/any")).0, StatusCode::OK);
+        assert_eq!(send(client.get("/open")).0, StatusCode::OK);
+        assert_eq!(send(client.get("/nowhere")).0, StatusCode::NOT_FOUND);
+    }
+
+    #[test]
     fn merged_routes_without_a_fallback_answer_the_405_through_both_sides_middleware() {
         let gated = || Router::new().at("/page", get(page)).wrap(teapot);
         let open = || Router::new().at("/page", post(page));

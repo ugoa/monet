@@ -211,6 +211,28 @@ let app = Router::new()
     .wrap(log); // covers both, and runs before require_login
 ```
 
+## Middleware for one route
+
+[`Route::wrap`] runs middleware around a single route, such as a larger body limit for uploads. It
+covers the handlers that the route has so far, so its place in the chain decides which methods run
+through it:
+
+```rust
+use monet::{Next, Request, Response, Router, middleware::BodyLimit, router::{get, post}};
+# async fn upload(_req: Request) {}
+# async fn list(_req: Request) {}
+# async fn create(_req: Request) {}
+# async fn require_login(req: Request, next: Next<'_>) -> Response { next.run(req).await }
+
+let app = Router::new()
+    .at("/upload", post(upload).wrap(BodyLimit(50 * 1024 * 1024)))
+    // Anyone can read the posts, but creating one needs a login.
+    .at("/posts", post(create).wrap(require_login).get(list));
+```
+
+To cover every method, call `wrap` last. The middleware also runs before the default
+`405 Method Not Allowed` for a method that the route doesn't handle.
+
 ## Unknown paths
 
 Middleware also runs for paths that match no route, so a request log sees the `404`s as well.
