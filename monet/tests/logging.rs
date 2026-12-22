@@ -10,7 +10,7 @@ use std::{
 };
 
 use monet::{Body, Request, Router, Server, router::get, test_util::TestClient};
-use tracing_subscriber::fmt::MakeWriter;
+use tracing_subscriber::fmt::{MakeWriter, format::FmtSpan};
 
 static LOGS: Mutex<Vec<u8>> = Mutex::new(Vec::new());
 
@@ -41,6 +41,7 @@ fn capture_logs() {
         tracing_subscriber::fmt()
             .with_writer(Capture)
             .with_ansi(false)
+            .with_span_events(FmtSpan::CLOSE)
             .init();
     });
 }
@@ -118,8 +119,8 @@ fn a_5xx_rejection_is_logged_as_an_error_while_a_4xx_stays_quiet() {
         assert_eq!(client.get("/none").await.status(), 500);
     });
 
-    let logs = wait_for_log("status=500");
-    assert!(logs.contains("ERROR monet::rejection"), "{logs}");
+    let logs = wait_for_log("ERROR monet::rejection");
+    assert!(logs.contains("status=500"), "{logs}");
     assert!(!logs.contains("status=400"), "{logs}");
 }
 
@@ -140,7 +141,7 @@ fn each_request_is_logged_without_its_query() {
         .disable_signal()
         .run()
     });
-    for path in ["/?token=secret", "/nowhere", "/crash"] {
+    for path in ["/?token=secret", "/nowhere", "/crash?token=secret"] {
         let mut stream = connect(39689);
         let request = format!("GET {path} HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n");
         stream.write_all(request.as_bytes()).unwrap();
@@ -149,12 +150,77 @@ fn each_request_is_logged_without_its_query() {
 
     let logs = wait_for_log("GET /crash 500");
     for line in ["GET / 200", "GET /nowhere 404", "GET /crash 500"] {
+        assert!(logs.contains(&format!("monet::request: {line} ")), "{logs}");
+    }
+    assert!(!logs.contains("secret"), "{logs}");
+}
+
+#[test]
+fn every_line_of_a_request_carries_its_span() {
+    capture_logs();
+    async fn order(req: Request) -> &'static str {
+        tracing::info!("before the pause");
+        monet::rt::time::sleep(Duration::from_millis(200)).await;
+        tracing::info!("after the pause");
+        if req.uri().path() == "/orders/2" {
+            panic!("the order broke")
+        }
+        "order"
+    }
+    thread::spawn(|| {
+        Server::new(|| Router::new().at("/orders/{id}", get(order)))
+            .bind(("127.0.0.1", 39706))
+            .workers(1)
+            .disable_signal()
+            .run()
+    });
+    // Both requests are open on the one worker at the same time, so their lines mix.
+    let streams = ["/orders/1?token=hidden", "/orders/2"].map(|path| {
+        let mut stream = connect(39706);
+        let request = format!("GET {path} HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n");
+        stream.write_all(request.as_bytes()).unwrap();
+        stream
+    });
+    for mut stream in streams {
+        let _ = stream.read_to_end(&mut Vec::new());
+    }
+
+    wait_for_log("path=/orders/1 status=200}");
+    let logs = wait_for_log("path=/orders/2 status=500}");
+    let lines_of = |path: &str| -> Vec<&str> {
+        let path = format!("path={path}");
+        logs.lines().filter(|line| line.contains(&path)).collect()
+    };
+    let id_of = |line: &str| -> String {
+        let (_, rest) = line.split_once("request{id=0-").expect(line);
+        rest.split_once(" method=GET ").expect(line).0.to_owned()
+    };
+    let (first, second) = (lines_of("/orders/1"), lines_of("/orders/2"));
+    for (lines, messages) in [
+        (
+            &first,
+            vec!["before the pause", "after the pause", "GET /orders/1 200"],
+        ),
+        (
+            &second,
+            vec![
+                "before the pause",
+                "after the pause",
+                "a handler panicked",
+                "GET /orders/2 500",
+            ],
+        ),
+    ] {
+        for message in messages {
+            assert!(lines.iter().any(|line| line.contains(message)), "{logs}");
+        }
         assert!(
-            logs.contains(&format!("INFO monet::request: {line} ")),
+            lines.iter().all(|line| id_of(line) == id_of(lines[0])),
             "{logs}"
         );
     }
-    assert!(!logs.contains("secret"), "{logs}");
+    assert_ne!(id_of(first[0]), id_of(second[0]));
+    assert!(!logs.contains("hidden"), "{logs}");
 }
 
 #[test]
@@ -268,9 +334,6 @@ fn a_grpc_call_that_ends_early_logs_its_status() {
         "POST /test.Grpc/Slow 200 grpc-status=4",
         "POST /test.Grpc/Refuse 200 grpc-status=5",
     ] {
-        assert!(
-            logs.contains(&format!("INFO monet::request: {line} ")),
-            "{logs}"
-        );
+        assert!(logs.contains(&format!("monet::request: {line} ")), "{logs}");
     }
 }

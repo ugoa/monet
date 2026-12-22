@@ -147,6 +147,18 @@ turns the limit off. On a `bind_tls` listener, the limit also applies to the TLS
 HTTP/2 connection, which sends its requests side by side, is closed once it has had no request in
 flight for as long, and a request that takes longer keeps it open.
 
+[`max_header_size`](Server::max_header_size) sets how large the headers of a request may be, all
+together. A request with larger ones gets `431 Request Header Fields Too Large`. Raise it for
+clients that send large cookies or tokens, or lower it to save memory. Without it, the limit is
+about 400 KB for HTTP/1.1, which it can't exceed, and 16 KB for HTTP/2. HTTP/1.1 also counts the
+request line, and HTTP/2 counts 32 bytes more for each header.
+
+[`http2_keep_alive`](Server::http2_keep_alive) sets how often the server pings an HTTP/2 client, 60
+seconds by default. A client that sends nothing, not even the answer to the ping, before the same
+time passes again is disconnected, and its handlers are dropped. This finds clients that went away
+without closing the connection while a request is in flight, such as a phone that lost its network
+during a quiet gRPC stream. `None` turns the pings off. It needs the `http2` feature.
+
 [`http2_max_concurrent_streams`](Server::http2_max_concurrent_streams) sets how many requests one
 HTTP/2 connection may have in flight at once, 200 by default, and needs the `http2` feature. The
 server tells each client the limit, and a client that has that many waits for one to finish before

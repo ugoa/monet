@@ -259,6 +259,126 @@ fn a_connection_has_no_more_requests_in_flight_than_the_limit() {
     stop(&control, &stopped);
 }
 
+#[test]
+fn the_header_limit_can_be_raised_and_lowered() {
+    async fn status(port: u16, size: usize) -> u16 {
+        let stream = connect(port);
+        stream.set_nonblocking(true).unwrap();
+        let mut send = http2_client(tokio::net::TcpStream::from_std(stream).unwrap()).await;
+        let req = hyper::Request::get("http://localhost/")
+            .header("token", "x".repeat(size))
+            .body(Empty::<Bytes>::new())
+            .unwrap();
+        send.send_request(req).await.unwrap().status().as_u16()
+    }
+    let (default, default_stopped) = serve(|server| server.bind(("127.0.0.1", 39708)));
+    let (raised, raised_stopped) =
+        serve(|server| server.bind(("127.0.0.1", 39709)).max_header_size(64 * 1024));
+    let (lowered, lowered_stopped) =
+        serve(|server| server.bind(("127.0.0.1", 39710)).max_header_size(1024));
+    block_on(async {
+        assert_eq!(status(39708, 20 * 1024).await, 431);
+        assert_eq!(status(39709, 20 * 1024).await, 200);
+        assert_eq!(status(39710, 500).await, 200);
+        assert_eq!(status(39710, 1500).await, 431);
+    });
+    stop(&default, &default_stopped);
+    stop(&raised, &raised_stopped);
+    stop(&lowered, &lowered_stopped);
+}
+
+/// Serves `/hang`, whose handler sends on the returned channels when it starts and is dropped, and
+/// `/slow`, which answers after a second.
+fn serve_with_keep_alive(
+    port: u16,
+    interval: Option<Duration>,
+) -> (mpsc::Receiver<()>, mpsc::Receiver<()>) {
+    struct OnDrop(mpsc::Sender<()>);
+    impl Drop for OnDrop {
+        fn drop(&mut self) {
+            let _ = self.0.send(());
+        }
+    }
+    let (started_tx, started) = mpsc::channel();
+    let (dropped_tx, dropped) = mpsc::channel();
+    thread::spawn(move || {
+        Server::new(move || {
+            let (started, dropped) = (started_tx.clone(), dropped_tx.clone());
+            Router::new()
+                .at(
+                    "/hang",
+                    get(move |_: Request| {
+                        let (started, dropped) = (started.clone(), OnDrop(dropped.clone()));
+                        async move {
+                            let _dropped = dropped;
+                            let _ = started.send(());
+                            std::future::pending::<&'static str>().await
+                        }
+                    }),
+                )
+                .at(
+                    "/slow",
+                    get(async |_: Request| {
+                        monet::rt::time::sleep(Duration::from_secs(1)).await;
+                        "slow"
+                    }),
+                )
+        })
+        .bind(("127.0.0.1", port))
+        .workers(1)
+        .http2_keep_alive(interval)
+        .disable_signal()
+        .run()
+    });
+    (started, dropped)
+}
+
+/// Sends `GET /hang` as raw frames, so that nothing answers the server's pings.
+fn hang_silently(port: u16) -> TcpStream {
+    let mut stream = connect(port);
+    let mut bytes = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".to_vec();
+    bytes.extend([0, 0, 0, 4, 0, 0, 0, 0, 0]); // an empty SETTINGS frame
+    // `:method: GET`, `:scheme: http`, `:path: /hang` and `:authority: t`
+    let headers = b"\x82\x86\x04\x05/hang\x01\x01t";
+    bytes.extend([0, 0, headers.len() as u8, 1, 0x05, 0, 0, 0, 1]);
+    bytes.extend(headers);
+    stream.write_all(&bytes).unwrap();
+    stream
+}
+
+#[test]
+fn a_client_that_answers_no_ping_is_disconnected_and_its_handler_dropped() {
+    let (started, dropped) = serve_with_keep_alive(39711, Some(Duration::from_millis(200)));
+    let mut stream = hang_silently(39711);
+    started.recv_timeout(Duration::from_secs(5)).unwrap();
+    dropped
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the handler still runs");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let mut rest = Vec::new();
+    if let Err(e) = stream.read_to_end(&mut rest) {
+        assert_eq!(e.kind(), std::io::ErrorKind::ConnectionReset, "{e}");
+    }
+
+    // A client that answers keeps its connection, through several pings.
+    let stream = connect(39711);
+    stream.set_nonblocking(true).unwrap();
+    block_on(async {
+        let mut send = http2_client(tokio::net::TcpStream::from_std(stream).unwrap()).await;
+        assert_eq!(send_get(&mut send, "/slow").await.1, "slow");
+    });
+}
+
+#[test]
+fn without_keep_alive_a_silent_client_keeps_its_connection() {
+    let (started, dropped) = serve_with_keep_alive(39712, None);
+    let _stream = hang_silently(39712);
+    started.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(dropped.recv_timeout(Duration::from_secs(1)).is_err());
+}
+
 #[cfg(feature = "grpc")]
 #[test]
 fn a_grpc_reply_ends_with_its_status_in_the_trailers() {

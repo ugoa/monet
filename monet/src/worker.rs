@@ -1,6 +1,6 @@
 use std::{
     any::TypeId,
-    cell::RefCell,
+    cell::{Cell, RefCell},
     convert::Infallible,
     future::Future,
     marker::PhantomData,
@@ -19,7 +19,7 @@ use futures::{
 };
 use futures_concurrency::future::{FutureGroup, Race};
 use hyper::{server::conn::http1, service::service_fn};
-use tracing::{debug, error, info, warn};
+use tracing::{Instrument, debug, error, field, info, info_span, warn};
 
 use crate::{
     IntoResponse, Router, acceptor,
@@ -213,7 +213,7 @@ macro_rules! impl_task {
 all_states!(impl_task);
 
 pub fn run<R>(
-    id: usize,
+    worker_id: usize,
     init: impl Future<Output = R>,
     mut inbox: acceptor::Inbox,
     ready_tx: std::sync::mpsc::Sender<()>,
@@ -237,6 +237,7 @@ pub fn run<R>(
         queue.set_state(&state);
 
         let mut tasks: FutureGroup<LocalBoxFuture<'_, ()>> = FutureGroup::new();
+        let request_counter = Cell::new(0);
         let mut connections = FutureGroup::new();
 
         let (drain_tx, drain_rx) = oneshot::channel::<()>();
@@ -245,7 +246,7 @@ pub fn run<R>(
         let mut deadline: Option<LocalBoxFuture<'static, ()>> = None;
         let mut forced = pin!(control.shutdown_forced());
 
-        debug!(target: "monet::worker", "worker {id} is ready");
+        debug!(target: "monet::worker", "worker {worker_id} is ready");
         let _ = ready_tx.send(());
         drop(ready_tx);
 
@@ -294,13 +295,20 @@ pub fn run<R>(
 
             match next_event(stop_fut, connections_fut, tasks_fut, accept_fut).await {
                 Event::NewConnection(stream) => {
-                    let conn = serve(stream, &router, &state, drain.clone(), config);
+                    let conn = serve(
+                        stream,
+                        &router,
+                        &state,
+                        drain.clone(),
+                        config,
+                        (worker_id, &request_counter),
+                    );
                     connections.insert(AssertUnwindSafe(conn).catch_unwind());
                 }
                 Event::AcceptorStopped => {
                     debug!(
                         target: "monet::worker",
-                        "worker {id} is draining {} connection(s) and {} task(s)",
+                        "worker {worker_id} is draining {} connection(s) and {} task(s)",
                         connections.len(),
                         tasks.len()
                     );
@@ -334,7 +342,7 @@ pub fn run<R>(
     };
 
     runtime::block_on(app);
-    debug!(target: "monet::worker", "worker {id} stopped");
+    debug!(target: "monet::worker", "worker {worker_id} stopped");
 }
 
 /// `race` polls in order, so a stop wins, and the work that the worker has goes before a new
@@ -352,24 +360,29 @@ async fn next_event(
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ConnectionConfig {
     pub(crate) header_read_timeout: Option<Duration>,
+    pub(crate) max_header_size: Option<usize>,
     #[cfg(feature = "http2")]
     pub(crate) http2_max_concurrent_streams: u32,
+    #[cfg(feature = "http2")]
+    pub(crate) http2_keep_alive: Option<Duration>,
 }
 
 type Drain = Shared<oneshot::Receiver<()>>;
 
 /// Serves an accepted connection until it closes. Once the worker drains, the connection finishes
 /// the requests in flight and then closes, and one whose TLS handshake hasn't finished closes
-/// at once.
+/// at once. `worker_id` and the worker's count of `requests` make the id of each request.
 async fn serve(
     stream: acceptor::Stream,
     router: &Router,
     state: &State,
     drain: Drain,
     config: ConnectionConfig,
+    (worker_id, request_counter): (usize, &Cell<u64>),
 ) -> hyper::Result<()> {
     let ConnectionConfig {
         header_read_timeout,
+        max_header_size,
         ..
     } = config;
     let (peer_addr, tls) = (stream.peer_addr(), stream.is_tls());
@@ -384,7 +397,7 @@ async fn serve(
     };
     // The WebSocket of an HTTP/1.1 connection, which runs once hyper hands the connection over.
     #[cfg(feature = "websocket")]
-    let upgraded = std::cell::Cell::new(None);
+    let upgraded = Cell::new(None);
     #[cfg(feature = "http2")]
     let tasks = crate::http2::Tasks::default();
     #[cfg(all(feature = "websocket", feature = "http2"))]
@@ -394,7 +407,18 @@ async fn serve(
         let spawner = spawner.clone();
         #[cfg(feature = "websocket")]
         let upgraded = &upgraded;
+        request_counter.set(request_counter.get() + 1);
+        let span = info_span!(
+            target: "monet::span",
+            "request",
+            id = format_args!("{worker_id}-{}", request_counter.get()),
+            method = %req.method(),
+            path = %req.uri().path(),
+            status = field::Empty,
+        );
+        let request_span = span.clone();
         async move {
+            // The logs leave the query out, as it often holds tokens or other private data.
             let (method, uri, start) = (req.method().clone(), req.uri().clone(), Instant::now());
             #[cfg(feature = "grpc")]
             let grpc = crate::grpc::GrpcCall::of(req.headers());
@@ -409,7 +433,7 @@ async fn serve(
             let handler = crate::grpc::until_deadline(grpc.as_ref(), handler);
             // A panicking handler gets a 500, instead of a connection that closes without a response.
             let response = handler.await.unwrap_or_else(|panic| {
-                error!(%method, %uri, "a handler panicked: {}", panic_message(&*panic));
+                error!(%method, path = %uri.path(), "a handler panicked: {}", panic_message(&*panic));
                 http::StatusCode::INTERNAL_SERVER_ERROR.into_response()
             });
             // A gRPC call that ends before any message, such as at its deadline, has its status here.
@@ -417,7 +441,6 @@ async fn serve(
                 Some(code) => format!(" grpc-status={}", code.to_str().unwrap_or("?")),
                 None => String::new(),
             };
-            // The query is left out, as it often holds tokens or other private data.
             info!(
                 target: "monet::request",
                 "{method} {} {}{grpc_status} {:.1?}",
@@ -425,6 +448,7 @@ async fn serve(
                 response.status().as_u16(),
                 start.elapsed()
             );
+            request_span.record("status", response.status().as_u16());
             // An HTTP/2 socket is a stream of the connection, and runs beside its other requests.
             #[cfg(feature = "websocket")]
             if let Some(task) = slot.and_then(|slot| slot.take()) {
@@ -441,15 +465,19 @@ async fn serve(
             };
             Ok::<_, Infallible>(response)
         }
+        .instrument(span)
     });
     let result = match protocol {
         runtime::Protocol::Http1 => {
-            let conn = http1::Builder::new()
+            let mut builder = http1::Builder::new();
+            builder
                 .timer(runtime::timer())
                 .header_read_timeout(header_read_timeout)
-                .keep_alive(true)
-                .serve_connection(io, service)
-                .with_upgrades();
+                .keep_alive(true);
+            if let Some(bytes) = max_header_size {
+                builder.max_header_size(bytes);
+            }
+            let conn = builder.serve_connection(io, service).with_upgrades();
             until_drained(conn, drain, |conn| conn.graceful_shutdown()).await
         }
         #[cfg(feature = "http2")]
@@ -457,7 +485,14 @@ async fn serve(
             let mut builder = hyper::server::conn::http2::Builder::new(tasks.clone());
             builder
                 .timer(runtime::timer())
-                .max_concurrent_streams(config.http2_max_concurrent_streams);
+                .max_concurrent_streams(config.http2_max_concurrent_streams)
+                .keep_alive_interval(config.http2_keep_alive);
+            if let Some(interval) = config.http2_keep_alive {
+                builder.keep_alive_timeout(interval);
+            }
+            if let Some(bytes) = max_header_size {
+                builder.max_header_list_size(u32::try_from(bytes).unwrap_or(u32::MAX));
+            }
             #[cfg(feature = "websocket")]
             builder.enable_connect_protocol();
             let conn = builder.serve_connection(io, service);

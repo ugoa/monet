@@ -39,10 +39,10 @@ fn main() {
             .at("/fn", get(plain))
             .at("/fn-with-state", get(with_state))
             .at("/fn-with-states", get(with_states))
-            .at("/closure", get(async |_req: Request| "from a closure"))
+            .at("/closure", get(async |_: Request| "from a closure"))
             .at(
                 "/closure-with-state",
-                get(async |_req: Request, greeting: &Greeting| greeting.0),
+                get(async |_: Request, greeting: &Greeting| greeting.0),
             )
             .at("/custom", get(Version("1.0.0")));
 

@@ -1,7 +1,7 @@
 use monet::{
     IntoResponse, Next, Request, Response, Router, State,
     http::{HeaderValue, StatusCode},
-    router::get,
+    router::{get, post},
 };
 
 async fn handler(_req: Request) -> &'static str {
@@ -91,14 +91,19 @@ fn main() {
             .wrap(inner)
             .wrap(outer)
             .at("/order/skipped", get(handler));
-        let private = Router::new()
-            .at("/private", get(async |_req: Request| "private\n"))
-            .wrap(require_token);
         let limited = Router::new()
-            .at("/limited", get(async |_req: Request| "within the limit\n"))
+            .at("/limited", get(async |_: Request| "within the limit\n"))
             .wrap(rate_limit::RateLimit);
 
-        let router = Router::new().merge(order).merge(private).merge(limited);
+        let router = Router::new()
+            .at(
+                "/posts",
+                post(async |_: Request| "created\n")
+                    .wrap(require_token)
+                    .get(async |_: Request| "posts\n"),
+            )
+            .merge(order)
+            .merge(limited);
         let state = State::new()
             .add(Tokens(vec!["secret"]))
             .add(rate_limit::Limit(3))

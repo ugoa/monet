@@ -26,4 +26,4 @@ logged 'the stored report for 2025 is corrupt'
 expect 'HTTP/1.1 400' curl -i 127.0.0.1:9527/reports/last-year
 expect 'HTTP/1.1 500' curl -i 127.0.0.1:9527/panic
 logged 'a handler panicked'
-logged 'TRACE monet::rejection'
+logged 'method=GET path=/reports/last-year}: monet::rejection'

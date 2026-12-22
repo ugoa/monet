@@ -211,13 +211,7 @@ impl Router {
         let mw: Rc<dyn ErasedMiddleware> = Rc::new(mw.into_middleware());
 
         self.routes.iter_mut().for_each(|endpoint| match endpoint {
-            Endpoint::Route(route) => {
-                route
-                    .methods
-                    .values_mut()
-                    .chain([&mut route.any])
-                    .for_each(|chain| chain.push(Rc::clone(&mw)));
-            }
+            Endpoint::Route(route) => route.push(&mw),
             Endpoint::NestFallback(chain) => chain.push(Rc::clone(&mw)),
         });
         self.fallback.push(mw);
@@ -287,16 +281,6 @@ pub struct Route {
     any: Chain,
 }
 
-impl Default for Route {
-    fn default() -> Self {
-        let default_fallback = MethodNotAllowed("".to_string());
-        Self {
-            methods: HashMap::new(),
-            any: Chain::new(Rc::new(default_fallback)),
-        }
-    }
-}
-
 #[derive(Debug, Clone)]
 pub(crate) struct Chain {
     pub(crate) middlewares: Vec<Rc<dyn ErasedMiddleware>>,
@@ -355,51 +339,58 @@ impl Chain {
 }
 
 pub fn get<M>(handler: impl IntoHandler<M>) -> Route {
-    Route::default().get(handler)
+    Route::empty().get(handler)
 }
 
 pub fn post<M>(handler: impl IntoHandler<M>) -> Route {
-    Route::default().post(handler)
+    Route::empty().post(handler)
 }
 
 pub fn connect<M>(handler: impl IntoHandler<M>) -> Route {
-    Route::default().connect(handler)
+    Route::empty().connect(handler)
 }
 
 pub fn head<M>(handler: impl IntoHandler<M>) -> Route {
-    Route::default().head(handler)
+    Route::empty().head(handler)
 }
 
 pub fn put<M>(handler: impl IntoHandler<M>) -> Route {
-    Route::default().put(handler)
+    Route::empty().put(handler)
 }
 
 pub fn patch<M>(handler: impl IntoHandler<M>) -> Route {
-    Route::default().patch(handler)
+    Route::empty().patch(handler)
 }
 
 pub fn delete<M>(handler: impl IntoHandler<M>) -> Route {
-    Route::default().delete(handler)
+    Route::empty().delete(handler)
 }
 
 pub fn trace<M>(handler: impl IntoHandler<M>) -> Route {
-    Route::default().trace(handler)
+    Route::empty().trace(handler)
 }
 
 pub fn options<M>(handler: impl IntoHandler<M>) -> Route {
-    Route::default().options(handler)
+    Route::empty().options(handler)
 }
 
 /// A route for `QUERY` (RFC 10008): a safe request like `GET`, whose query is in the body.
 pub fn query<M>(handler: impl IntoHandler<M>) -> Route {
-    Route::default().query(handler)
+    Route::empty().query(handler)
 }
 
 pub fn any<M>(handler: impl IntoHandler<M>) -> Route {
-    Route::default().any(handler)
+    Route::empty().any(handler)
 }
 
 impl Route {
+    fn empty() -> Self {
+        Self {
+            methods: HashMap::new(),
+            any: Chain::new(Rc::new(MethodNotAllowed(String::new()))),
+        }
+    }
+
     pub fn head<M>(self, handler: impl IntoHandler<M>) -> Self {
         self.register(handler, Method::HEAD)
     }
@@ -458,6 +449,21 @@ impl Route {
     pub fn any<M>(mut self, handler: impl IntoHandler<M>) -> Self {
         self.any = Chain::new(Rc::new(handler.into_handler()));
         self
+    }
+
+    /// Add middleware around the Method handlers added so far. See
+    /// [Middleware for one route](crate::router#middleware-for-one-route) for more details.
+    pub fn wrap<M>(mut self, mw: impl IntoMiddleware<M>) -> Self {
+        let mw: Rc<dyn ErasedMiddleware> = Rc::new(mw.into_middleware());
+        self.push(&mw);
+        self
+    }
+
+    fn push(&mut self, mw: &Rc<dyn ErasedMiddleware>) {
+        self.methods
+            .values_mut()
+            .chain([&mut self.any])
+            .for_each(|chain| chain.push(Rc::clone(mw)));
     }
 
     fn merge(&mut self, other: Route) {
