@@ -63,20 +63,18 @@ async fn require_token(req: Request, next: Next<'_>) -> Response {
 fn main() {
     tracing_subscriber::fmt().init();
 
-    let cors = Cors::new()
-        .allow_origins(["http://localhost:9527"])
-        // GET, HEAD and POST are allowed by default.
-        .allow_methods([Method::PUT])
-        .allow_headers([header::CONTENT_TYPE, header::AUTHORIZATION])
-        .expose_headers([header::ETAG])
-        .max_age(Duration::from_secs(10));
+    monet::Server::new(|| {
+        let cors = Cors::new()
+            .allow_origins(["http://localhost:9527"])
+            .allow_methods([Method::PUT])
+            .allow_headers([header::CONTENT_TYPE, header::AUTHORIZATION])
+            .expose_headers([header::ETAG])
+            .max_age(Duration::from_secs(10));
 
-    monet::Server::new(move || {
         let api = Router::new()
             .at("/api/note", get(read).put(write))
             .wrap(require_token)
-            // Outside `require_token`, since a preflight carries no token.
-            .wrap(cors.clone());
+            .wrap(cors);
         let router = Router::new().at("/", get(page)).merge(api);
         (router, State::new().add(Note::default()))
     })

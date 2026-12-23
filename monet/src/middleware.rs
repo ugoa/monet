@@ -1,10 +1,14 @@
 #![doc = include_str!("docs/middleware.md")]
 
 pub(crate) mod body_limit;
-#[cfg(feature = "compression")]
-pub(crate) mod compression;
 pub(crate) mod cors;
 pub(crate) mod timeout;
+
+#[cfg(feature = "csrf")]
+pub(crate) mod csrf;
+
+#[cfg(feature = "compression")]
+pub(crate) mod compression;
 
 use std::{
     any::{Any, type_name},
