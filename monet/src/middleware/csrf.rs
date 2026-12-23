@@ -28,14 +28,14 @@ pub struct Csrf<T = DefaultCsrfErrorResponse> {
 
 pub trait CsrfErrorResponse {
     /// Builds the response from the rejection error.
-    fn build(&self, error: CsrfError) -> Response;
+    fn build(&self, error: CsrfRejectionError) -> Response;
 }
 
 #[derive(Default)]
 pub struct DefaultCsrfErrorResponse;
 
 impl CsrfErrorResponse for DefaultCsrfErrorResponse {
-    fn build(&self, _error: CsrfError) -> Response {
+    fn build(&self, _error: CsrfRejectionError) -> Response {
         StatusCode::FORBIDDEN.into_response()
     }
 }
@@ -61,7 +61,7 @@ where
         Csrf::default()
     }
 
-    pub fn add_trusted_origin<S: AsRef<str>>(mut self, origin: S) -> Result<Self, ConfigError> {
+    pub fn add_trusted_origin<S: AsRef<str>>(mut self, origin: S) -> Result<Self, CsrfConfigError> {
         let origin = origin.as_ref();
 
         use url::UriExt;
@@ -76,7 +76,7 @@ where
 
     pub fn with_insecure_bypass<F>(mut self, predicate: F) -> Self
     where
-        F: Fn(&Method, &Uri) -> bool + Send + Sync + 'static,
+        F: Fn(&Method, &Uri) -> bool + 'static,
     {
         debug!("added insecure bypass");
 
@@ -92,7 +92,7 @@ where
         }
     }
 
-    fn verify(&self, req: &Request) -> Result<(), CsrfError> {
+    fn verify(&self, req: &Request) -> Result<(), CsrfRejectionError> {
         if matches!(
             req.method(),
             &Method::GET | &Method::HEAD | &Method::OPTIONS
@@ -139,8 +139,8 @@ where
             None | Some(b"") => {} // fall through to Origin check
             Some(_) if is_exempt() => return Ok(()),
             Some(_) => {
-                return Err(CsrfError {
-                    kind: CsrfErrorKind::CrossOriginRequest,
+                return Err(CsrfRejectionError {
+                    kind: CsrfRejectionErrorKind::CrossOriginRequest,
                 });
             }
         }
@@ -169,16 +169,16 @@ where
             return Ok(());
         }
 
-        Err(CsrfError {
-            kind: CsrfErrorKind::CrossOriginRequestFromLegacyClient,
+        Err(CsrfRejectionError {
+            kind: CsrfRejectionErrorKind::CrossOriginRequestFromLegacyClient,
         })
     }
 }
 
-/// Errors that can occur while configuring [`CsrfLayer`].
+/// Errors that can occur while configuring [`Csrf`].
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
-pub enum ConfigError {
+pub enum CsrfConfigError {
     /// The origin string could not be parsed as a URI.
     InvalidOriginUrl {
         /// The offending origin string.
@@ -212,6 +212,27 @@ pub enum ConfigError {
     },
 }
 
+impl fmt::Display for CsrfConfigError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            CsrfConfigError::InvalidOriginUrl { origin, message } => {
+                write!(f, "invalid origin {origin:?}: {message}")
+            }
+            CsrfConfigError::InvalidOriginUrlComponents { origin } => write!(
+                f,
+                "invalid origin {origin:?}: path, query, and fragment are not allowed"
+            ),
+            CsrfConfigError::OpaqueOrigin { origin } => {
+                write!(f, "invalid origin {origin:?}: scheme must be http or https")
+            }
+            CsrfConfigError::NonAsciiHostname { origin } => write!(
+                f,
+                "invalid origin {origin:?}: non-ASCII hostnames must be supplied in punycode (xn--…)"
+            ),
+        }
+    }
+}
+
 impl Middleware for Csrf {
     async fn transform(&self, req: Request, next: Next<'_>) -> Response {
         match self.verify(&req) {
@@ -228,13 +249,13 @@ impl Middleware for Csrf {
 }
 
 #[derive(Clone, Debug)]
-pub struct CsrfError {
-    kind: CsrfErrorKind,
+pub struct CsrfRejectionError {
+    pub kind: CsrfRejectionErrorKind,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
-pub enum CsrfErrorKind {
+pub enum CsrfRejectionErrorKind {
     /// A cross-origin request was detected via `Sec-Fetch-Site`.
     CrossOriginRequest,
 
@@ -244,11 +265,13 @@ pub enum CsrfErrorKind {
     CrossOriginRequestFromLegacyClient,
 }
 
-impl fmt::Display for CsrfError {
+impl fmt::Display for CsrfRejectionError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.kind {
-            CsrfErrorKind::CrossOriginRequest => f.write_str("Cross-Origin request detected"),
-            CsrfErrorKind::CrossOriginRequestFromLegacyClient => {
+            CsrfRejectionErrorKind::CrossOriginRequest => {
+                f.write_str("Cross-Origin request detected")
+            }
+            CsrfRejectionErrorKind::CrossOriginRequestFromLegacyClient => {
                 f.write_str("Cross-Origin request from legacy client detected")
             }
         }
@@ -259,7 +282,7 @@ mod url {
 
     use http::Uri;
 
-    use super::ConfigError;
+    use super::CsrfConfigError;
 
     /// Internal extension methods on [`http::Uri`] used by the CSRF middleware to
     /// validate trusted-origin strings.
@@ -278,26 +301,26 @@ mod url {
         ///
         /// The returned [`Uri`] is parsed but not normalized; the origin is matched
         /// against the request's `Origin` header byte-for-byte.
-        fn parse_origin(input: &str) -> Result<Self, ConfigError>;
+        fn parse_origin(input: &str) -> Result<Self, CsrfConfigError>;
     }
 
     impl UriExt for Uri {
-        fn parse_origin(input: &str) -> Result<Self, ConfigError> {
+        fn parse_origin(input: &str) -> Result<Self, CsrfConfigError> {
             if input.contains('#') {
-                return Err(ConfigError::InvalidOriginUrlComponents {
+                return Err(CsrfConfigError::InvalidOriginUrlComponents {
                     origin: input.to_owned(),
                 });
             }
 
             // browsers will send punycode anyways
             if !input.is_ascii() {
-                return Err(ConfigError::NonAsciiHostname {
+                return Err(CsrfConfigError::NonAsciiHostname {
                     origin: input.to_owned(),
                 });
             }
 
             let uri: Uri = input.parse().map_err(|e: http::uri::InvalidUri| {
-                ConfigError::InvalidOriginUrl {
+                CsrfConfigError::InvalidOriginUrl {
                     origin: input.to_owned(),
                     message: e.to_string(),
                 }
@@ -306,7 +329,7 @@ mod url {
             if !matches!(uri.scheme_str(), Some("http" | "https"))
                 || uri.host().map_or(true, |h| h.is_empty())
             {
-                return Err(ConfigError::OpaqueOrigin {
+                return Err(CsrfConfigError::OpaqueOrigin {
                     origin: input.to_owned(),
                 });
             }
@@ -318,7 +341,7 @@ mod url {
             let after_scheme = input.split_once("://").map_or("", |(_, rest)| rest);
 
             if after_scheme.contains('/') || uri.query().is_some() {
-                return Err(ConfigError::InvalidOriginUrlComponents {
+                return Err(CsrfConfigError::InvalidOriginUrlComponents {
                     origin: input.to_owned(),
                 });
             }
@@ -352,59 +375,59 @@ mod url {
             // Each row maps an input to the expected ConfigError variant.
             // Marker functions over closures because PartialEq on the enum already
             // makes equality the easy assertion shape.
-            type Check = fn(&ConfigError) -> bool;
+            type Check = fn(&CsrfConfigError) -> bool;
             let cases: &[(&str, Check)] = &[
                 // http::Uri rejects these outright at parse time.
                 ("not a valid url", |e| {
-                    matches!(e, ConfigError::InvalidOriginUrl { .. })
+                    matches!(e, CsrfConfigError::InvalidOriginUrl { .. })
                 }),
                 ("https://", |e| {
-                    matches!(e, ConfigError::InvalidOriginUrl { .. })
+                    matches!(e, CsrfConfigError::InvalidOriginUrl { .. })
                 }),
                 ("file:///", |e| {
-                    matches!(e, ConfigError::InvalidOriginUrl { .. })
+                    matches!(e, CsrfConfigError::InvalidOriginUrl { .. })
                 }),
                 // Parse OK but scheme is not http/https (or absent).
                 ("example.com", |e| {
-                    matches!(e, ConfigError::OpaqueOrigin { .. })
+                    matches!(e, CsrfConfigError::OpaqueOrigin { .. })
                 }),
                 ("file://host/path", |e| {
-                    matches!(e, ConfigError::OpaqueOrigin { .. })
+                    matches!(e, CsrfConfigError::OpaqueOrigin { .. })
                 }),
                 ("mailto:x@y.z", |e| {
-                    matches!(e, ConfigError::OpaqueOrigin { .. })
+                    matches!(e, CsrfConfigError::OpaqueOrigin { .. })
                 }),
                 ("javascript:alert(1)", |e| {
-                    matches!(e, ConfigError::OpaqueOrigin { .. })
+                    matches!(e, CsrfConfigError::OpaqueOrigin { .. })
                 }),
                 // Path/query/fragment not allowed on a trusted origin. A bare
                 // trailing slash is a (non-empty) path too — rejected, matching Go.
                 ("https://example.com/", |e| {
-                    matches!(e, ConfigError::InvalidOriginUrlComponents { .. })
+                    matches!(e, CsrfConfigError::InvalidOriginUrlComponents { .. })
                 }),
                 ("https://example.com/path", |e| {
-                    matches!(e, ConfigError::InvalidOriginUrlComponents { .. })
+                    matches!(e, CsrfConfigError::InvalidOriginUrlComponents { .. })
                 }),
                 ("https://example.com/path?query=value", |e| {
-                    matches!(e, ConfigError::InvalidOriginUrlComponents { .. })
+                    matches!(e, CsrfConfigError::InvalidOriginUrlComponents { .. })
                 }),
                 ("https://example.com/path#fragment", |e| {
-                    matches!(e, ConfigError::InvalidOriginUrlComponents { .. })
+                    matches!(e, CsrfConfigError::InvalidOriginUrlComponents { .. })
                 }),
                 // http::Uri silently strips fragments; the `contains('#')` pre-check
                 // surfaces these as component errors instead of letting them slip in.
                 ("https://example.com#fragment", |e| {
-                    matches!(e, ConfigError::InvalidOriginUrlComponents { .. })
+                    matches!(e, CsrfConfigError::InvalidOriginUrlComponents { .. })
                 }),
                 ("https://example.com/#fragment", |e| {
-                    matches!(e, ConfigError::InvalidOriginUrlComponents { .. })
+                    matches!(e, CsrfConfigError::InvalidOriginUrlComponents { .. })
                 }),
                 // IDN hosts must be supplied in punycode.
                 ("https://ümlaut.de", |e| {
-                    matches!(e, ConfigError::NonAsciiHostname { .. })
+                    matches!(e, CsrfConfigError::NonAsciiHostname { .. })
                 }),
                 ("https://日本.jp", |e| {
-                    matches!(e, ConfigError::NonAsciiHostname { .. })
+                    matches!(e, CsrfConfigError::NonAsciiHostname { .. })
                 }),
             ];
 

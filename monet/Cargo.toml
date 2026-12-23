@@ -27,7 +27,6 @@ http2 = ["hyper/http2"]
 tls = ["http2", "dep:rustls", "dep:tokio-rustls", "compio?/rustls"]
 grpc = ["http2", "dep:prost"]
 view = ["dep:minijinja", "dep:walkdir"]
-csrf = []
 # Not for users: it turns on `test_util` for monet's own tests.
 __private = []
 # Not for users: it runs compio on epoll rather than io_uring, for `bench`.

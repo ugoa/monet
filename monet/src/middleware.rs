@@ -25,7 +25,7 @@ pub use self::compression::Compression;
 pub use self::{
     body_limit::BodyLimit,
     cors::Cors,
-    csrf::{Csrf, CsrfError},
+    csrf::{Csrf, CsrfConfigError, CsrfRejectionError},
     timeout::Timeout,
 };
 
