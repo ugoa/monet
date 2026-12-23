@@ -20,6 +20,7 @@ impl Origins {
 
 type ByPassFn = dyn Fn(&Method, &Uri) -> bool + 'static;
 
+#[derive(Default)]
 pub struct Csrf {
     trusted_origins: Origins,
     insecure_bypass: Option<Rc<ByPassFn>>,
@@ -27,10 +28,7 @@ pub struct Csrf {
 
 impl Csrf {
     pub fn new() -> Self {
-        Self {
-            insecure_bypass: None,
-            trusted_origins: Origins::default(),
-        }
+        Self::default()
     }
 
     pub fn add_trusted_origin<S: AsRef<str>>(mut self, origin: S) -> Result<Self, CsrfConfigError> {
@@ -41,7 +39,7 @@ impl Csrf {
 
         debug!(origin = %origin, "added trusted origin");
 
-        self.trusted_origins.insert(origin.to_owned());
+        self.trusted_origins.insert(origin.to_ascii_lowercase());
 
         Ok(self)
     }
@@ -196,6 +194,7 @@ impl fmt::Display for CsrfConfigError {
         }
     }
 }
+impl std::error::Error for CsrfConfigError {}
 
 impl Middleware for Csrf {
     async fn transform(&self, req: Request, next: Next<'_>) -> Response {
