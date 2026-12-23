@@ -28,7 +28,7 @@ const FORBIDDEN: StatusCode = StatusCode::FORBIDDEN;
 #[test]
 fn a_request_from_another_site_is_refused() {
     let client = client(Csrf::new());
-    let cases: [(&[_], _); 8] = [
+    let cases: [(&[_], _); 12] = [
         (&[("sec-fetch-site", "same-origin")], OK),
         (&[("sec-fetch-site", "none")], OK),
         (&[("sec-fetch-site", "cross-site")], FORBIDDEN),
@@ -41,6 +41,17 @@ fn a_request_from_another_site_is_refused() {
             FORBIDDEN,
         ),
         (&[("origin", "null"), ("host", "a.com")], FORBIDDEN),
+        // An empty header counts as a missing one.
+        (&[("origin", "")], OK),
+        (&[("origin", ""), ("sec-fetch-site", "")], OK),
+        (
+            &[("origin", ""), ("sec-fetch-site", "cross-site")],
+            FORBIDDEN,
+        ),
+        (
+            &[("sec-fetch-site", ""), ("origin", "https://evil.com")],
+            FORBIDDEN,
+        ),
     ];
     for (headers, expected) in cases {
         assert_eq!(
