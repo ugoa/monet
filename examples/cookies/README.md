@@ -1,8 +1,9 @@
 # Cookies
 
 Two common uses of cookies: a login session, where the cookie holds a random id and the server
-keeps the rest, and a theme preference, where the cookie holds the value itself. The page is the
-template `templates/index.html`.
+keeps the rest, and a theme preference, where the cookie holds the value itself. `Csrf` keeps
+forms on other sites from posting to the routes in the user's name. The page is the template
+`templates/index.html`.
 
 For the basics, see `parse-request`, which reads cookies, and `build-response`, which sets and
 deletes them.

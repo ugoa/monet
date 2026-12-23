@@ -1,5 +1,9 @@
 # Changelog
 
+# 0.6.0
+- **added** `Csrf` middleware refuses requests that pages on other sites send in a logged-in user's
+  name, from the `Sec-Fetch-Site` and `Origin` headers.
+
 # 0.5.0
 - **added** request level `tracing` span. Turn it off with the log filter `monet::span=off`.
 - **added** `Server::max_header_size` limits the size of a request's headers, for HTTP/1.1 and HTTP/2.
@@ -8,8 +12,6 @@
 - **added** `Route::wrap` register middleware around the Method handlers of one route.
 - **fixed** the log line of a handler panic no longer contains whole query for sequrity.
 - **removed** `Default` impl for `Route`. Route initiation will be private.
-- **added** `Csrf` middleware refuses requests that pages on other sites send in a logged-in user's
-  name, from the `Sec-Fetch-Site` and `Origin` headers.
 
 # 0.4.1
 - **added** `monet::http` re-exports the `http` crate.
