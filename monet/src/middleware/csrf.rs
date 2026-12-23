@@ -69,6 +69,7 @@ impl Csrf {
             };
         }
 
+        // sec-fetch-site is non-exist at this point
         let Some(origin) = origin_opt else {
             trace!(
                 "request passed: neither sec-fetch-site nor origin header (same-origin or not a browser request)"
