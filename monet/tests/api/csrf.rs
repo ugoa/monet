@@ -102,10 +102,7 @@ fn a_refused_request_says_why() {
         .request(Method::POST, "/hello")
         .header("sec-fetch-site", "cross-site");
     let body = monet::block_on(async { req.await.into_body().collect().await.unwrap() });
-    assert_eq!(
-        body.to_bytes(),
-        "The browser says that a page on another site sent this request"
-    );
+    assert_eq!(body.to_bytes(), "Cross-Origin request detected");
 }
 
 #[test]

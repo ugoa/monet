@@ -1,6 +1,5 @@
-use http::{Method, StatusCode, Uri, header, uri::Authority};
-
 use crate::{Middleware, Next, Request, Response, error::reject};
+use http::{Method, StatusCode, Uri, header, uri::Authority};
 
 /// Refuses requests that pages on other sites send in the name of a logged-in user. See
 /// [CSRF](crate::middleware#csrf) for more details.
@@ -10,6 +9,7 @@ pub struct Csrf {
 }
 
 impl Csrf {
+    /// Creates an new `Csrf` Middleware with no trusted origins.
     pub fn new() -> Self {
         Self::default()
     }
@@ -40,39 +40,44 @@ impl Csrf {
         if matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS) {
             return Ok(());
         }
-        let headers = req.headers();
-        let origin = headers
+
+        let origin_opt = req
+            .headers()
             .get(header::ORIGIN)
             .map(|v| v.as_bytes())
             .filter(|v| !v.is_empty());
-        let trusted = || {
-            origin.is_some_and(|origin| {
-                self.origins
-                    .iter()
-                    .any(|allowed| allowed.as_bytes().eq_ignore_ascii_case(origin))
-            })
-        };
 
-        match headers.get("sec-fetch-site").map(|v| v.as_bytes()) {
-            Some(b"same-origin" | b"none") => return Ok(()),
-            None | Some(b"") => {}
-            Some(_) if trusted() => return Ok(()),
-            Some(_) => {
-                return Err("The browser says that a page on another site sent this request");
-            }
+        if origin_opt.is_some_and(|orig| {
+            self.origins
+                .iter()
+                .any(|allowed| allowed.as_bytes().eq_ignore_ascii_case(orig))
+        }) {
+            return Ok(());
         }
 
-        // Browsers that don't send `Sec-Fetch-Site` still send `Origin` on such requests, so a
-        // request with neither comes from outside a browser, and carries no cookies by itself.
-        let Some(origin) = origin else {
+        // Ref: https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Sec-Fetch-Site#syntax
+        if let Some(value) = req.headers().get("sec-fetch-site").map(|v| v.as_bytes())
+            && !value.is_empty()
+        {
+            return if value == b"same-origin" || value == b"none" {
+                Ok(())
+            } else {
+                Err("Cross-Origin request detected")
+            };
+        }
+
+        let Some(origin) = origin_opt else {
             return Ok(());
         };
+
+        // "http://example.org:80/hello/world" -> "example.org:80"
         let host = req
             .uri()
             .authority()
             .map(|a| a.as_str().as_bytes())
-            .or_else(|| headers.get(header::HOST).map(|v| v.as_bytes()));
-        let same = host.is_some_and(|host| {
+            .or_else(|| req.headers().get(header::HOST).map(|v| v.as_bytes()));
+
+        let same_host = host.is_some_and(|host| {
             Uri::try_from(origin).is_ok_and(|uri| {
                 matches!(uri.scheme_str(), Some("http" | "https"))
                     && uri
@@ -80,10 +85,11 @@ impl Csrf {
                         .is_some_and(|a| a.as_str().as_bytes().eq_ignore_ascii_case(host))
             })
         });
-        if same || trusted() {
+
+        if same_host {
             Ok(())
         } else {
-            Err("The request's Origin doesn't match its Host")
+            Err("Cross-Origin request from legacy client detected")
         }
     }
 }
