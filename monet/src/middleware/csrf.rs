@@ -20,45 +20,17 @@ impl Origins {
 
 type ByPassFn = dyn Fn(&Method, &Uri) -> bool + 'static;
 
-pub struct Csrf<T = DefaultCsrfErrorResponse> {
+pub struct Csrf {
     trusted_origins: Origins,
     insecure_bypass: Option<Rc<ByPassFn>>,
-    rejection_response: T,
 }
 
-pub trait CsrfErrorResponse {
-    /// Builds the response from the rejection error.
-    fn build(&self, error: CsrfRejectionError) -> Response;
-}
-
-#[derive(Default)]
-pub struct DefaultCsrfErrorResponse;
-
-impl CsrfErrorResponse for DefaultCsrfErrorResponse {
-    fn build(&self, _error: CsrfRejectionError) -> Response {
-        StatusCode::FORBIDDEN.into_response()
-    }
-}
-
-impl<T> Default for Csrf<T>
-where
-    T: Default,
-{
-    fn default() -> Self {
+impl Csrf {
+    pub fn new() -> Self {
         Self {
             insecure_bypass: None,
-            rejection_response: T::default(),
             trusted_origins: Origins::default(),
         }
-    }
-}
-
-impl<T> Csrf<T>
-where
-    T: Default,
-{
-    pub fn new() -> Self {
-        Csrf::default()
     }
 
     pub fn add_trusted_origin<S: AsRef<str>>(mut self, origin: S) -> Result<Self, CsrfConfigError> {
@@ -82,14 +54,6 @@ where
 
         self.insecure_bypass = Some(Rc::new(predicate));
         self
-    }
-
-    pub fn with_rejection_response<T2>(self, rejection_response: T2) -> Csrf<T2> {
-        Csrf {
-            insecure_bypass: self.insecure_bypass,
-            trusted_origins: self.trusted_origins,
-            rejection_response,
-        }
     }
 
     fn verify(&self, req: &Request) -> Result<(), CsrfRejectionError> {
@@ -240,7 +204,7 @@ impl Middleware for Csrf {
             Err(err) => {
                 trace!(uri = %req.uri().path(), error = %err, "request rejected");
 
-                let mut response = self.rejection_response.build(err.clone());
+                let mut response = StatusCode::FORBIDDEN.into_response();
                 response.extensions_mut().insert(err);
                 response
             }
@@ -327,7 +291,7 @@ mod url {
             })?;
 
             if !matches!(uri.scheme_str(), Some("http" | "https"))
-                || uri.host().map_or(true, |h| h.is_empty())
+                || uri.host().is_none_or(|h| h.is_empty())
             {
                 return Err(CsrfConfigError::OpaqueOrigin {
                     origin: input.to_owned(),
