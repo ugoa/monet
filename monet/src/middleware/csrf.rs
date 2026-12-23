@@ -1,5 +1,6 @@
 use crate::{Middleware, Next, Request, Response, error::reject};
 use http::{Method, StatusCode, Uri, header, uri::Authority};
+use tracing::trace;
 
 /// Refuses requests that pages on other sites send in the name of a logged-in user. See
 /// [CSRF](crate::middleware#csrf) for more details.
@@ -9,12 +10,12 @@ pub struct Csrf {
 }
 
 impl Csrf {
-    /// Creates an new `Csrf` Middleware with no trusted origins.
+    /// Creates a new `Csrf` Middleware with no trusted origins.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Other origins who may send requests, such as `"https://app.example.com"`, compared
+    /// Other origins whose page may send requests, such as `"https://app.example.com"`, compared
     /// case-insensitively.
     ///
     /// # Panics
@@ -52,6 +53,7 @@ impl Csrf {
                 .iter()
                 .any(|allowed| allowed.as_bytes().eq_ignore_ascii_case(orig))
         }) {
+            trace!("request passed: allowed origin");
             return Ok(());
         }
 
@@ -60,6 +62,7 @@ impl Csrf {
             && !value.is_empty()
         {
             return if value == b"same-origin" || value == b"none" {
+                trace!("request passed: sec-fetch-site is same-origin or none");
                 Ok(())
             } else {
                 Err("Cross-Origin request detected")
@@ -67,6 +70,9 @@ impl Csrf {
         }
 
         let Some(origin) = origin_opt else {
+            trace!(
+                "request passed: neither sec-fetch-site nor origin header (same-origin or not a browser request)"
+            );
             return Ok(());
         };
 
@@ -87,6 +93,7 @@ impl Csrf {
         });
 
         if same_host {
+            trace!("request passed: origin is same as host");
             Ok(())
         } else {
             Err("Cross-Origin request from legacy client detected")
