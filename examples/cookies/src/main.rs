@@ -8,6 +8,7 @@ use monet::{
     Form, IntoResponse, Page, Redirect, Request, Response, Router, State, View, context,
     cookie::{self, Cookie, SameSite},
     http::StatusCode,
+    middleware::Csrf,
     response::Result,
     router::{get, post},
 };
@@ -132,7 +133,10 @@ fn main() {
             .at("/me", get(me))
             .at("/login", post(login))
             .at("/logout", post(logout))
-            .at("/theme", post(set_theme));
+            .at("/theme", post(set_theme))
+            // The session cookie is sent with any request to this site, so forms on other sites
+            // mustn't be able to log out or change the theme in the user's name.
+            .wrap(Csrf::new());
         (router, State::new().add(sessions.clone()).add(view.clone()))
     })
     .bind("127.0.0.1:9527")

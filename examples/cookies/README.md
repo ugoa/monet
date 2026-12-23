@@ -42,3 +42,11 @@ curl -i -b jar.txt -c jar.txt -X POST 127.0.0.1:9527/logout        # 303, and th
 curl -i -b old.txt 127.0.0.1:9527/me                               # 401, a copy of the cookie is useless
 rm jar.txt old.txt
 ```
+
+The routes are wrapped in `Csrf`, so a form on another site can't post to them in the user's
+name. A browser marks such a request with `Sec-Fetch-Site: cross-site`:
+
+```sh
+curl -i -H 'sec-fetch-site: cross-site' -d theme=dark 127.0.0.1:9527/theme   # 403
+curl -i -H 'origin: https://evil.example' -d theme=dark 127.0.0.1:9527/theme  # 403, from an old browser
+```

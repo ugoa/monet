@@ -15,6 +15,8 @@ cp "$jar" "$old"
 expect 'HTTP/1.1 303' curl -i -b "$jar" -c "$jar" -X POST 127.0.0.1:9527/logout
 expect 'HTTP/1.1 401' curl -i -b "$old" 127.0.0.1:9527/me
 expect 'color-scheme: dark' curl -s -b "$jar" 127.0.0.1:9527/
+expect 'HTTP/1.1 403' curl -i -H 'sec-fetch-site: cross-site' -d theme=dark 127.0.0.1:9527/theme
+expect 'HTTP/1.1 403' curl -i -H 'origin: https://evil.example' -d theme=dark 127.0.0.1:9527/theme
 
 # A restart forgets the session, but not the theme.
 curl -s -c "$jar" -b "$jar" -d user=ada 127.0.0.1:9527/login
