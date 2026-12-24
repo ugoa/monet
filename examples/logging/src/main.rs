@@ -1,22 +1,12 @@
 use std::time::Duration;
 
 use monet::{
-    Control, Next, Path, Request, Response, Router, Worker, error::PathError, router::get,
+    Control, Path, Request, Router, Worker, error::PathError, middleware::RequestId, router::get,
     rt::time::sleep,
 };
 use serde::Deserialize;
-use tracing::{Instrument, Span, info, info_span};
+use tracing::info;
 use tracing_subscriber::EnvFilter;
-
-/// Puts the id that a proxy gave the request on each line that the handler logs.
-async fn with_request_id(req: Request, next: Next<'_>) -> Response {
-    let id = req.headers().get("x-request-id");
-    let span = match id.and_then(|id| id.to_str().ok()) {
-        Some(id) => info_span!("proxy", request_id = id),
-        None => Span::none(),
-    };
-    next.run(req).instrument(span).await
-}
 
 async fn signup(_req: Request, worker: &Worker) -> &'static str {
     worker.spawn(async || {
@@ -56,7 +46,8 @@ fn main() {
             .at("/signup", get(signup))
             .at("/users/{id}", get(user))
             .at("/crash", get(crash))
-            .wrap(with_request_id)
+            // Puts an id on each line logged for a request, or keeps the one a proxy gave it.
+            .wrap(RequestId::new())
     })
     .bind("127.0.0.1:9527")
     .workers(2)

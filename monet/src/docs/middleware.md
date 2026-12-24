@@ -154,6 +154,36 @@ after the `wrap`, or wrap only the routes that need it with
 front of the server must pass `Host` on unchanged. A WebSocket handshake is a `GET` and isn't
 checked: a WebSocket route that relies on cookies must check `Origin` itself.
 
+# Request id
+
+[`RequestId`] gives each request an id in its `x-request-id` header. The request span records it
+as `request_id`, so every line logged for the request carries it, and the response sends it back.
+A user who reports a failed request can then give the id, and the logs of every service that the
+request went through can be searched for it:
+
+```rust
+use monet::{Request, Router, middleware::RequestId, router::get};
+# async fn orders(_req: Request) {}
+
+let app = Router::new()
+    .at("/orders", get(orders))
+    .wrap(RequestId::new());
+```
+
+- An `x-request-id` that the request comes with, such as one from a load balancer, is kept.
+- Otherwise the request gets a new id, such as `3f9a0c1d2b4e5f67-42`: a random number for each
+  worker, and the worker's count of requests. It doesn't repeat after a restart or on other
+  servers. [`make_id`](RequestId::make_id) makes ids of another kind, such as UUIDs.
+- An id must be visible ASCII characters. A request whose own id isn't gets a new one, so a client
+  can't break the log lines with its own. An id from `make_id` that isn't is a bug in it: the
+  request goes on without an id, and the id is logged as an error.
+- An id has no length limit of its own: [`Server::max_header_size`](crate::Server::max_header_size)
+  limits it, together with the other headers.
+
+Add the `RequestId` as the last `wrap`, so that it runs before the other middleware and their log
+lines carry the id too. A response that monet makes outside the middleware, such as the
+`500 Internal Server Error` for a handler that panicked, has no `x-request-id`.
+
 # Compression
 
 [`Compression`] compresses the responses of the routes it wraps. It needs the `compression`

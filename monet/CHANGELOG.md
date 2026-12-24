@@ -3,6 +3,8 @@
 # 0.6.0
 - **added** `Csrf` middleware refuses requests that pages on other sites send in a logged-in user's
   name, from the `Sec-Fetch-Site` and `Origin` headers.
+- **added** `RequestId` middleware gives each request an id in `x-request-id`, records it in the
+  request span as `request_id`, and sends it back in the response.
 
 # 0.5.0
 - **added** request level `tracing` span. Turn it off with the log filter `monet::span=off`.

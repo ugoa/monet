@@ -4,6 +4,7 @@ pub(crate) mod body_limit;
 pub(crate) mod cors;
 pub(crate) mod timeout;
 pub(crate) mod csrf;
+pub(crate) mod request_id;
 
 #[cfg(feature = "compression")]
 pub(crate) mod compression;
@@ -22,7 +23,9 @@ use crate::{
 
 #[cfg(feature = "compression")]
 pub use self::compression::Compression;
-pub use self::{body_limit::BodyLimit, cors::Cors, csrf::Csrf, timeout::Timeout};
+pub use self::{
+    body_limit::BodyLimit, cors::Cors, csrf::Csrf, request_id::RequestId, timeout::Timeout,
+};
 
 /// Runs around requests. See [Writing middleware](crate::middleware#writing-middleware) for more
 /// details.

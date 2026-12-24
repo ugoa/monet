@@ -403,6 +403,7 @@ async fn serve(
             id = format_args!("{worker_id}-{}", request_counter.get()),
             method = %req.method(),
             path = %req.uri().path(),
+            request_id = field::Empty,
             status = field::Empty,
         );
         let request_span = span.clone();
