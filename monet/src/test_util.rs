@@ -50,7 +50,7 @@ use http_body_util::BodyExt;
 
 use crate::{
     Control, Request, Response, Router, State, Worker, body::Body, response::ResponseFut,
-    worker::Queue,
+    worker::TaskQueue,
 };
 
 /// Server types that the tests in `monet/tests` name, which the crate root does not export.
@@ -69,7 +69,7 @@ pub fn validate(router: &Router, state: &State) -> Result<(), String> {
 pub struct TestClient {
     router: Router,
     state: State,
-    queue: Rc<Queue>,
+    queue: Rc<TaskQueue>,
 }
 
 impl TestClient {

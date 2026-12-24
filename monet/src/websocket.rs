@@ -37,7 +37,7 @@ use crate::{
     middleware::body_limit::DEFAULT_BODY_LIMIT,
     response::{IntoResponse, Response},
     state::StateType,
-    worker::Queue,
+    worker::TaskQueue,
 };
 
 /// Why [`Request::into_websocket`] failed.
@@ -523,7 +523,7 @@ type Callback = Box<dyn for<'a> FnOnce(WebSocket, &'a State) -> LocalBoxFuture<'
 pub(crate) struct SocketSlot {
     task: Rc<Cell<Option<SocketTask>>>,
     /// The worker's queue, which knows the worker's state.
-    queue: Rc<Queue>,
+    queue: Rc<TaskQueue>,
 }
 
 impl SocketSlot {

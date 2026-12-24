@@ -35,18 +35,18 @@ static NEXT_TASK_ID: AtomicU64 = AtomicU64::new(1);
 
 type Task = Box<dyn for<'a> FnOnce(&'a State) -> LocalBoxFuture<'a, ()>>;
 
-pub struct Worker(pub(crate) Rc<Queue>);
+pub struct Worker(pub(crate) Rc<TaskQueue>);
 
 #[derive(Default)]
-pub(crate) struct Queue {
+pub(crate) struct TaskQueue {
     tasks: RefCell<Vec<(Task, &'static Location<'static>)>>,
     waker: RefCell<Option<Waker>>,
     state: RefCell<Vec<(TypeId, &'static str)>>,
 }
 
 impl Worker {
-    pub(crate) fn new() -> (Self, Rc<Queue>) {
-        let queue = Rc::new(Queue::default());
+    pub(crate) fn new() -> (Self, Rc<TaskQueue>) {
+        let queue = Rc::new(TaskQueue::default());
         (Self(Rc::clone(&queue)), queue)
     }
 
@@ -63,7 +63,7 @@ impl Worker {
     }
 }
 
-impl Queue {
+impl TaskQueue {
     pub(crate) fn set_state(&self, state: &State) {
         *self.state.borrow_mut() = state.provided();
     }
