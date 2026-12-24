@@ -266,7 +266,7 @@ pub fn run<R>(
                 }
             };
 
-            let conn_fut = async {
+            let conns_fut = async {
                 if !connections.is_empty() {
                     if let Some(closed) = connections.next().await {
                         report_closed(closed);
@@ -293,7 +293,7 @@ pub fn run<R>(
                 }
             };
 
-            match (stop_fut, conn_fut, tasks_fut, accept_fut).race().await {
+            match (stop_fut, conns_fut, tasks_fut, accept_fut).race().await {
                 Event::NewConnection(stream) => {
                     let conn = serve(
                         stream,
