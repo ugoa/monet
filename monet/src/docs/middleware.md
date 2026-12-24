@@ -156,10 +156,10 @@ checked: a WebSocket route that relies on cookies must check `Origin` itself.
 
 # Request id
 
-[`RequestId`] gives each request an id in its `x-request-id` header. The request span records it
-as `request_id`, so every line logged for the request carries it, and the response sends it back.
-A user who reports a failed request can then give the id, and the logs of every service that the
-request went through can be searched for it:
+[`RequestId`] gives every request an id that makes it easy to follow through the logs. Every line
+logged while the request runs carries it as `request_id`, and the response sends it back in
+`x-request-id`. When someone reports a failed request, ask for that id, and its lines can be found
+in the logs of every service it went through:
 
 ```rust
 use monet::{Request, Router, middleware::RequestId, router::get};
@@ -170,19 +170,21 @@ let app = Router::new()
     .wrap(RequestId::new());
 ```
 
-- An `x-request-id` that the request comes with, such as one from a load balancer, is kept.
-- Otherwise the request gets a new id, such as `3f9a0c1d2b4e5f67-42`: a random number for each
-  worker, and the worker's count of requests. It doesn't repeat after a restart or on other
-  servers. [`make_id`](RequestId::make_id) makes ids of another kind, such as UUIDs.
-- An id must be visible ASCII characters. A request whose own id isn't gets a new one, so a client
-  can't break the log lines with its own. An id from `make_id` that isn't is a bug in it: the
-  request goes on without an id, and the id is logged as an error.
-- An id has no length limit of its own: [`Server::max_header_size`](crate::Server::max_header_size)
-  limits it, together with the other headers.
+If the request already comes with an `x-request-id`, say from a load balancer, that one is kept.
+Otherwise monet makes one like `3f9a0c1d2b4e5f67-42`: a random prefix for each worker plus a
+count, so ids don't repeat after a restart or across servers. For another kind of id, such as
+UUIDs, pass a closure to [`make_id`](RequestId::make_id).
 
-Add the `RequestId` as the last `wrap`, so that it runs before the other middleware and their log
-lines carry the id too. A response that monet makes outside the middleware, such as the
-`500 Internal Server Error` for a handler that panicked, has no `x-request-id`.
+An id can only contain visible ASCII characters, because spaces or control characters would mess
+up the log lines. When a client sends one that doesn't fit, its request just gets a new id. When
+`make_id` returns one, that's a bug in it: the request goes without an id, and an error shows up in
+the logs. There's no separate length limit, since
+[`Server::max_header_size`](crate::Server::max_header_size) already caps it along with the other
+headers.
+
+Add `RequestId` as the last `wrap`, so it runs before the other middleware and their log lines get
+the id too. The one response that won't have an `x-request-id` is the `500 Internal Server Error`
+for a handler that panicked, because monet sends it from outside the middleware.
 
 # Compression
 

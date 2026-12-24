@@ -23,9 +23,11 @@ that export spans, such as OpenTelemetry. Worker tasks and streamed bodies run o
 
 ## Request ids
 
-The `RequestId` middleware adds a `request_id` to the span. It reuse the `x-request-id` that a
-proxy gave the request, or makes a new one, and sends it back in the response. The response of a
-panic handler has no `x-request-id`.
+The routes are wrapped in `RequestId`, which adds a `request_id` to the span. If a proxy already
+gave the request an `x-request-id`, that one is used; otherwise a new one is made. Either way it's
+sent back in the response, so what a client saw can be matched with the logs. The only response
+without one is the `500` from `/crash`, because monet answers a panicked handler from outside the
+middleware.
 
 ## Usage
 

@@ -21,6 +21,7 @@ pub struct RequestId {
 impl RequestId {
     /// Creates a new `RequestId` middleware, which makes ids such as `3f9a0c1d2b4e5f67-42`.
     pub fn new() -> Self {
+        // A new random prefix for each worker, so ids stay unique across restarts and servers.
         let prefix = RandomState::new().hash_one(());
         let count = Cell::new(0u64);
         Self {
@@ -31,7 +32,9 @@ impl RequestId {
         }
     }
 
-    /// Customize process for making id.
+    /// Makes ids of another kind, such as UUIDs. It's only called when a request doesn't bring its
+    /// own `x-request-id`. If it returns something that isn't a valid id, the request goes without
+    /// one and an error shows up in the logs.
     pub fn make_id(mut self, make_id: impl Fn(&Request) -> String + 'static) -> Self {
         self.make_id = Box::new(make_id);
         self
