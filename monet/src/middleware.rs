@@ -1,10 +1,12 @@
 #![doc = include_str!("docs/middleware.md")]
 
 pub(crate) mod body_limit;
-#[cfg(feature = "compression")]
-pub(crate) mod compression;
 pub(crate) mod cors;
 pub(crate) mod timeout;
+pub(crate) mod csrf;
+
+#[cfg(feature = "compression")]
+pub(crate) mod compression;
 
 use std::{
     any::{Any, type_name},
@@ -20,7 +22,7 @@ use crate::{
 
 #[cfg(feature = "compression")]
 pub use self::compression::Compression;
-pub use self::{body_limit::BodyLimit, cors::Cors, timeout::Timeout};
+pub use self::{body_limit::BodyLimit, cors::Cors, csrf::Csrf, timeout::Timeout};
 
 /// Runs around requests. See [Writing middleware](crate::middleware#writing-middleware) for more
 /// details.
