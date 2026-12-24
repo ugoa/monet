@@ -134,9 +134,8 @@ fn main() {
             .at("/login", post(login))
             .at("/logout", post(logout))
             .at("/theme", post(set_theme))
-            // The session cookie is sent with any request to this site, so forms on other sites
-            // mustn't be able to log out or change the theme in the user's name.
-            .wrap(Csrf::new());
+            // Allow other sites to send requests with session cookies
+            .wrap(Csrf::new().allow_origins(["https://accounts.example.com"]));
         (router, State::new().add(sessions.clone()).add(view.clone()))
     })
     .bind("127.0.0.1:9527")

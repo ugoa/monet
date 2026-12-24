@@ -51,3 +51,11 @@ name. A browser marks such a request with `Sec-Fetch-Site: cross-site`:
 curl -i -H 'sec-fetch-site: cross-site' -d theme=dark 127.0.0.1:9527/theme   # 403
 curl -i -H 'origin: https://evil.example' -d theme=dark 127.0.0.1:9527/theme  # 403, from an old browser
 ```
+
+`allow_origins` trusts pages on other sites that you own, here a sign-in page on
+`https://accounts.example.com`:
+
+```sh
+curl -i -H 'sec-fetch-site: cross-site' -H 'origin: https://accounts.example.com' \
+  -d user=ada 127.0.0.1:9527/login                                 # 303, with Set-Cookie: session=...
+```
