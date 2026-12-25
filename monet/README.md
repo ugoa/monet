@@ -26,13 +26,13 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone)]
 struct Config { site_name: String, db_url: String }
 
-#[derive(Serialize)]
-struct Order {/* fields */}
-
 #[derive(Deserialize)]
 struct UserId { id: u64 }
 
-struct Db {/* connections */}
+#[derive(Serialize)]
+struct Order;
+
+struct Db;
 
 impl Db {
     async fn connect(_url: &str) -> Self { todo!() }
