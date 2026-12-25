@@ -72,7 +72,7 @@ the same question comes up: why is there so much `Arc<Mutex<T>>` in the code? Th
 the cache, the config: pretty much everything ends up wrapped, and it starts to feel like that's
 just how async Rust works.
 
-Well there are mainly two factors cause it. The first is Tokio, the de facto async runtime. Its scheduler
+Well, there are mainly two factors behind it. The first is Tokio, the de facto async runtime. Its scheduler
 is multi-threaded and work-stealing, so an idle thread can steal a future from a busy one. There are
 good reasons for that design, but it means every spawned future must be `Send`, and anything those
 futures share must be `Sync`.
@@ -86,16 +86,15 @@ that's safe to share across threads, which means an `Arc`, plus a `Mutex` for an
 changes.
 
 The community knows this well. Evan Schwartz's excellent post
-[Async Rust can be a pleasure to work with] lays it all out, and Monet is directly inspired by this post,
-and I am happy to report Monet will be the first web framework that doesn't require `Send` or `'static` anymore!
+[Async Rust can be a pleasure to work with] lays it all out, and Monet is directly inspired by it.
+After a yearlong effort, I am happy to report that Monet, as a web framework needs neither `Send` nor `'static`, is ready for public review!
 
-Monet achieves this by a [thread-per-core] (also called shared-nothing) architecture, combined with
-[structured concurrency]. It is multithreaded, but each worker thread has its own runtime,
+Monet achieves this through a [thread-per-core] (also called shared-nothing) architecture, combined with
+[structured concurrency]. It is multi-threaded, but each worker thread has its own runtime,
 router, state, handlers and middleware, and futures never move between threads. [futures_concurrency]
 keeps every future scoped to its worker, which waits for all of them to finish, so nothing
 outlives the state it borrows. That's why the handler in the example above can simply take `&Db`
-and `&Config`.  Everything else is a plain `&T`, except state that every worker must share, such as a global rate limiter, needs an
-`Arc`.
+and `&Config`. All state is a plain `&T`. Only state that all workers share needs an `Arc`.
 
 ## Features
 
