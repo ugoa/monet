@@ -32,9 +32,9 @@ impl RequestId {
         }
     }
 
-    /// Makes ids of another kind, such as UUIDs. It's only called when a request doesn't bring its
-    /// own `x-request-id`. If it returns something that isn't a valid id, the request goes without
-    /// one and an error shows up in the logs.
+    /// User defined method to makes ids, such as UUIDs. It's only called when a request doesn't
+    /// bring its own `x-request-id`. If it returns something that isn't a valid id, the request
+    /// goes without one and an error shows up in the logs.
     pub fn make_id(mut self, make_id: impl Fn(&Request) -> String + 'static) -> Self {
         self.make_id = Box::new(make_id);
         self
