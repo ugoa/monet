@@ -25,8 +25,10 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Clone)]
 struct Config { site_name: String, db_url: String }
+
 #[derive(Serialize)]
 struct Order {/* fields */}
+
 #[derive(Deserialize)]
 struct UserId { id: u64 }
 
@@ -34,6 +36,7 @@ struct Db {/* connections */}
 
 impl Db {
     async fn connect(_url: &str) -> Self { todo!() }
+
     async fn orders(&self, _user_id: u64) -> Vec<Order> { todo!() }
 }
 
