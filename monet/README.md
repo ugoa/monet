@@ -24,28 +24,17 @@ use monet::{
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone)]
-struct Config {
-    site_name: String,
-    db_url: String,
-}
+struct Config { site_name: String, db_url: String }
+#[derive(Serialize)]
+struct Order {/* fields */}
+#[derive(Deserialize)]
+struct UserId { id: u64 }
 
 struct Db {/* connections */}
 
-#[derive(Serialize)]
-struct Order {/* fields */}
-
 impl Db {
-    async fn connect(_url: &str) -> Self {
-        todo!()
-    }
-    async fn orders(&self, _user_id: u64) -> Vec<Order> {
-        todo!()
-    }
-}
-
-#[derive(Deserialize)]
-struct UserId {
-    id: u64,
+    async fn connect(_url: &str) -> Self { todo!() }
+    async fn orders(&self, _user_id: u64) -> Vec<Order> { todo!() }
 }
 
 async fn orders(req: Request, db: &Db, config: &Config, view: &View) -> Result<Rendered> {
@@ -78,39 +67,36 @@ fn main() {
 
 ## Why Monet
 
-There is a long-standing problem in async Rust that keeps hitting newcomers. Soon after the
-honeymoon period, they start to wonder: why is there so much `Arc<Mutex<T>>` in my code? After some
-digging, they find the cause in Tokio, the runtime they are most likely using. Its `spawn()`, the
-primary way to run a future, requires the future to be `Send + 'static`. So the future must own
-everything it uses, and all of it must be safe to move to another thread. In a web application,
-that is most of your resources: the database pool, the cache, the config, and so on. Pretty soon you
-wrap everything in `Arc<Mutex<T>>`, and think this is just how Rust does async.
+Async Rust has a long-standing problem that keeps catching newcomers. After the honeymoon period,
+the same question comes up: why is there so much `Arc<Mutex<T>>` in the code? The database pool,
+the cache, the config: pretty much everything ends up wrapped, and it starts to feel like that's
+just how async Rust works.
 
-It doesn't have to be this way.
+Well, there are mainly two factors behind it. The first is Tokio, the de facto async runtime. Its
+scheduler is multi-threaded and work-stealing, so an idle thread can steal a future from a busy one.
+There are good reasons for that design, but it means every spawned future must be `Send`, and
+anything those futures share must be `Sync`.
 
-Two factors cause this. The first is Tokio, the de facto async runtime in Rust. It uses a
-multi-threaded, work-stealing scheduler. There are many good reasons for that design, but its
-biggest drawback is that the futures it spawns must be `Send`, because another thread can steal
-them. Any data that those futures share must then also be `Sync`.
+The second is Rust itself. A spawned future runs in the background and can outlive the code that
+spawned it. The borrow checker can't tell when it will end, so it asks for `'static`: the future
+may only hold what it owns, or references to things that live forever.
 
-The second factor is Rust itself. A spawned future runs in the background, managed by the runtime,
-and it can outlive the code that spawned it. The borrow checker cannot know when the future will
-end, so it requires `'static`: the future can only hold values that it owns, or references to
-values that live forever.
+Put the two together, and a handler can't simply borrow the database pool. It has to own a handle
+that's safe to share across threads, which means an `Arc`, plus a `Mutex` for anything that
+changes.
 
-Fortunately, the community is well aware of this. Evan Schwartz's excellent post
-[Async Rust can be a pleasure to work with] sums up the problem thoroughly: its root causes, the
-possible solutions and the reasoning behind them. I'm not shy to say it: Monet is directly
-inspired by that post. After a year of work, here is a web framework that does not need `Send` or
-`'static` anymore!
+The community knows this well. Evan Schwartz's excellent post [Async Rust can be a pleasure to work
+with] lays it all out, and Monet is directly inspired by it. After a yearlong effort, I am happy to
+report that Monet, as a web framework needs neither `Send` nor `'static`, is ready for public
+review!
 
-Monet does this with a [thread-per-core] (also called shared-nothing) architecture and
-[structured concurrency]. It is multi-threaded, but each worker thread has its own runtime, router,
-state, handlers and middleware. It uses [futures_concurrency] to keep futures scoped, and waits for
-them to finish. The most visible gain, as the example above shows, is that handlers borrow state
-directly, without the `Arc<Mutex<T>>` wrapping that most other frameworks require. State that all
-workers must see, such as a global rate limiter, shall lives behind an `Arc`, and everything else is a
-plain `&T`.
+Monet achieves this through a [thread-per-core] (also called shared-nothing) architecture, combined
+with [structured concurrency]. It is multi-threaded, but each worker thread has its own runtime,
+router, state, handlers and middleware, and futures never move between threads.
+[futures_concurrency] keeps every future scoped to its worker, which waits for all of them to
+finish, so nothing outlives the state it borrows. That's why the handler in the example above can
+simply take `&Db` and `&Config`. All state is a plain `&T`. Only state that all workers share needs
+an `Arc`.
 
 ## Features
 

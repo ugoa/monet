@@ -5,6 +5,7 @@ mod body;
 mod cors;
 mod csrf;
 mod error;
+mod request_id;
 mod response;
 mod router;
 mod serve_dir;

@@ -98,7 +98,8 @@ async fn log(req: Request, next: Next<'_>) -> Response {
 let app = Router::new().at("/dashboard", get(dashboard)).wrap(log);
 ```
 
-monet comes with [`Cors`](middleware::Cors), [`Timeout`](middleware::Timeout),
+monet comes with [`Cors`](middleware::Cors), [`Csrf`](middleware::Csrf),
+[`RequestId`](middleware::RequestId), [`Timeout`](middleware::Timeout),
 [`BodyLimit`](middleware::BodyLimit) and, with the `compression` feature,
 [`Compression`](middleware::Compression). A type that implements [`Middleware`] works as well,
 which is how a library can ship its own middleware. The [`middleware`] module covers each of them.

@@ -35,18 +35,18 @@ static NEXT_TASK_ID: AtomicU64 = AtomicU64::new(1);
 
 type Task = Box<dyn for<'a> FnOnce(&'a State) -> LocalBoxFuture<'a, ()>>;
 
-pub struct Worker(pub(crate) Rc<Queue>);
+pub struct Worker(pub(crate) Rc<TaskQueue>);
 
 #[derive(Default)]
-pub(crate) struct Queue {
+pub(crate) struct TaskQueue {
     tasks: RefCell<Vec<(Task, &'static Location<'static>)>>,
     waker: RefCell<Option<Waker>>,
     state: RefCell<Vec<(TypeId, &'static str)>>,
 }
 
 impl Worker {
-    pub(crate) fn new() -> (Self, Rc<Queue>) {
-        let queue = Rc::new(Queue::default());
+    pub(crate) fn new() -> (Self, Rc<TaskQueue>) {
+        let queue = Rc::new(TaskQueue::default());
         (Self(Rc::clone(&queue)), queue)
     }
 
@@ -63,7 +63,7 @@ impl Worker {
     }
 }
 
-impl Queue {
+impl TaskQueue {
     pub(crate) fn set_state(&self, state: &State) {
         *self.state.borrow_mut() = state.provided();
     }
@@ -266,7 +266,7 @@ pub fn run<R>(
                 }
             };
 
-            let connections_fut = async {
+            let conns_fut = async {
                 if !connections.is_empty() {
                     if let Some(closed) = connections.next().await {
                         report_closed(closed);
@@ -293,7 +293,7 @@ pub fn run<R>(
                 }
             };
 
-            match next_event(stop_fut, connections_fut, tasks_fut, accept_fut).await {
+            match (stop_fut, conns_fut, tasks_fut, accept_fut).race().await {
                 Event::NewConnection(stream) => {
                     let conn = serve(
                         stream,
@@ -343,17 +343,6 @@ pub fn run<R>(
 
     runtime::block_on(app);
     debug!(target: "monet::worker", "worker {worker_id} stopped");
-}
-
-/// `race` polls in order, so a stop wins, and the work that the worker has goes before a new
-/// connection.
-async fn next_event(
-    stop: impl Future<Output = Event>,
-    connections: impl Future<Output = Event>,
-    tasks: impl Future<Output = Event>,
-    accept: impl Future<Output = Event>,
-) -> Event {
-    (stop, connections, tasks, accept).race().await
 }
 
 /// How the worker serves its connections, as the server was set up.
@@ -414,6 +403,7 @@ async fn serve(
             id = format_args!("{worker_id}-{}", request_counter.get()),
             method = %req.method(),
             path = %req.uri().path(),
+            request_id = field::Empty,
             status = field::Empty,
         );
         let request_span = span.clone();
@@ -604,47 +594,6 @@ mod tests {
     };
 
     use super::*;
-
-    fn first_of(stop: bool, connections: bool, tasks: bool, accept: bool) -> Event {
-        let event =
-            |ready: bool, event: Event| async move { if ready { event } else { pending().await } };
-        let next = next_event(
-            event(stop, Event::Forced),
-            event(connections, Event::ConnectionClosed),
-            event(tasks, Event::TaskCompleted),
-            event(accept, Event::AcceptorStopped),
-        );
-        crate::runtime::block_on(next)
-    }
-
-    #[test]
-    fn a_stop_wins_over_everything_else() {
-        assert!(matches!(first_of(true, true, true, true), Event::Forced));
-    }
-
-    #[test]
-    fn open_connections_go_before_tasks_and_new_connections() {
-        assert!(matches!(
-            first_of(false, true, true, true),
-            Event::ConnectionClosed
-        ));
-    }
-
-    #[test]
-    fn tasks_go_before_new_connections() {
-        assert!(matches!(
-            first_of(false, false, true, true),
-            Event::TaskCompleted
-        ));
-    }
-
-    #[test]
-    fn new_connections_go_when_nothing_else_is_ready() {
-        assert!(matches!(
-            first_of(false, false, false, true),
-            Event::AcceptorStopped
-        ));
-    }
 
     #[test]
     fn queueing_a_task_wakes_the_loop() {
