@@ -23,30 +23,6 @@ use monet::{
 };
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone)]
-struct Config { site_name: String, db_url: String }
-
-#[derive(Deserialize)]
-struct UserId { id: u64 }
-
-#[derive(Serialize)]
-struct Order;
-
-struct Db;
-
-impl Db {
-    async fn connect(_url: &str) -> Self { todo!() }
-
-    async fn orders(&self, _user_id: u64) -> Vec<Order> { todo!() }
-}
-
-async fn orders(req: Request, db: &Db, config: &Config, view: &View) -> Result<Rendered> {
-    let Path(UserId { id }) = req.path()?;
-    let orders = db.orders(id).await;
-    let site = &config.site_name;
-    Ok(view.render("orders.html", context! { site, orders })?)
-}
-
 fn main() {
     let config = Config {
         site_name: "Shop".to_owned(),
@@ -65,6 +41,30 @@ fn main() {
     .bind("127.0.0.1:9527")
     .workers(4)
     .run();
+}
+
+async fn orders(req: Request, db: &Db, config: &Config, view: &View) -> Result<Rendered> {
+    let Path(UserId { id }) = req.path()?;
+    let orders = db.orders(id).await;
+    let site = &config.site_name;
+    Ok(view.render("orders.html", context! { site, orders })?)
+}
+
+#[derive(Clone)]
+struct Config { site_name: String, db_url: String }
+
+#[derive(Deserialize)]
+struct UserId { id: u64 }
+
+#[derive(Serialize)]
+struct Order;
+
+struct Db;
+
+impl Db {
+    async fn connect(_url: &str) -> Self { todo!() }
+
+    async fn orders(&self, _user_id: u64) -> Vec<Order> { todo!() }
 }
 ```
 
