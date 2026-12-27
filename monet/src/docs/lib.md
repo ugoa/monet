@@ -201,7 +201,7 @@ next to the workers, on the thread that called `run`.
 # Server
 
 [`Server`] runs the app on one worker thread per CPU by default. Its methods set where it listens
-and how it behaves, and [`run`](Server::run) starts it:
+and how it behaves, and [`Server::run`] starts it:
 
 ```rust,no_run
 use std::time::Duration;

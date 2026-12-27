@@ -13,4 +13,4 @@ std::thread::spawn(move || {
 server.run();
 ```
 
-See [`shutdown_timeout`](Server::shutdown_timeout) for what a graceful stop does.
+See [`Server::shutdown_timeout`] for what a graceful stop does.

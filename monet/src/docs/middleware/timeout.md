@@ -18,4 +18,4 @@ let app = Router::new()
 When time runs out, the handler and the middleware inside the `Timeout` are dropped, which cancels
 them at whatever `.await` they're waiting on. Reading the request body counts toward the limit,
 since handlers read the body themselves. For another status, such as `504 Gateway Timeout` in a
-proxy, use [`status`](Timeout::status).
+proxy, use [`Timeout::status`].

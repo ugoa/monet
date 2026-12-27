@@ -106,7 +106,7 @@ impl Redirect {
         Self::new(http::StatusCode::TEMPORARY_REDIRECT, uri)
     }
 
-    /// `308 Permanent Redirect`: like [`temporary`](Self::temporary), but clients may remember it.
+    /// `308 Permanent Redirect`: like [`Redirect::temporary`], but clients may remember it.
     pub fn permanent(uri: impl Into<String>) -> Self {
         Self::new(http::StatusCode::PERMANENT_REDIRECT, uri)
     }

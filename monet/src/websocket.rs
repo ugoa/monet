@@ -204,7 +204,7 @@ impl WebSocketUpgrade {
         self
     }
 
-    /// The subprotocol chosen by [`protocols`](Self::protocols), if any.
+    /// The subprotocol chosen by [`WebSocketUpgrade::protocols`], if any.
     pub fn protocol(&self) -> Option<&HeaderValue> {
         self.protocol.as_ref()
     }
@@ -247,7 +247,7 @@ impl WebSocketUpgrade {
     /// the socket, such as one that lost its network. It's off by default.
     ///
     /// Pings only go out, and a silent client is only noticed, while the socket is being read with
-    /// [`recv`](WebSocket::recv) or as a `Stream`. The client's pongs come back like any other
+    /// [`WebSocket::recv`] or as a `Stream`. The client's pongs come back like any other
     /// message. Once the client is found silent, `recv` returns an [`Error::Io`] with
     /// [`io::ErrorKind::TimedOut`], then `None`.
     pub fn keepalive(mut self, interval: Duration) -> Self {
@@ -325,7 +325,7 @@ impl WebSocketUpgrade {
     }
 }
 
-/// An open WebSocket. Besides [`recv`](Self::recv) and [`send`](Self::send), it's also a `Stream`
+/// An open WebSocket. Besides [`WebSocket::recv`] and [`WebSocket::send`], it's also a `Stream`
 /// and a `Sink` of messages, so [`StreamExt::split`] can turn it into a reader and a writer.
 pub struct WebSocket {
     inner: WebSocketStream<Io>,
@@ -369,7 +369,7 @@ impl WebSocket {
     /// A message the client got wrong ends the socket: the client gets a `Close` that says why, the
     /// connection is closed, and this returns the error, then `None`. The code is
     /// [`CloseCode::Size`] (1009) for a message over
-    /// [`max_message_size`](WebSocketUpgrade::max_message_size), [`CloseCode::Invalid`] (1007) for
+    /// [`WebSocketUpgrade::max_message_size`], [`CloseCode::Invalid`] (1007) for
     /// text that isn't UTF-8, and [`CloseCode::Protocol`] (1002) for a frame that breaks the
     /// protocol.
     pub async fn recv(&mut self) -> Option<Result<Message, Error>> {
@@ -390,7 +390,7 @@ impl WebSocket {
 
     /// Resolves when the server starts a graceful stop. An open socket holds up the stop until the
     /// shutdown timeout, so a long-lived socket should race this future against its work and then
-    /// [`close`](Self::close) itself, usually with [`CloseCode::Away`]. The future doesn't borrow
+    /// [`WebSocket::close`] itself, usually with [`CloseCode::Away`]. The future doesn't borrow
     /// the socket.
     pub fn shutdown_triggered(&self) -> ShutdownTriggered {
         self.control.shutdown_triggered()

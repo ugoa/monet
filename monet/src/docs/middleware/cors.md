@@ -37,6 +37,6 @@ credentials, so an authentication check that runs first would reject it.
 
 # Credentials
 
-[`allow_credentials`](Cors::allow_credentials) lets the page send cookies and `Authorization`
+[`Cors::allow_credentials`] lets the page send cookies and `Authorization`
 headers. Browsers don't accept that together with "any origin", so setting both
-[`allow_any_origin`](Cors::allow_any_origin) and `allow_credentials` panics.
+[`Cors::allow_any_origin`] and `allow_credentials` panics.

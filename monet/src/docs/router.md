@@ -19,9 +19,9 @@ let app = Router::new()
 
 [`Router`]'s methods cover the rest:
 
-- [`at`](Router::at) adds a route at a path, with path parameters and one handler per method.
-- [`nest`](Router::nest) mounts a router under a path prefix.
-- [`merge`](Router::merge) combines the routes of two routers.
-- [`serve_dir`](Router::serve_dir) serves the files of a directory, such as CSS and images.
-- [`wrap`](Router::wrap) runs middleware around routes, and [`Route::wrap`] around a single one.
-- [`fallback`](Router::fallback) answers paths that match no route.
+- [`Router::at`] adds a route at a path, with path parameters and one handler per method.
+- [`Router::nest`] mounts a router under a path prefix.
+- [`Router::merge`] combines the routes of two routers.
+- [`Router::serve_dir`] serves the files of a directory, such as CSS and images.
+- [`Router::wrap`] runs middleware around routes, and [`Route::wrap`] around a single one.
+- [`Router::fallback`] answers paths that match no route.

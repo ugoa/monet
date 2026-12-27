@@ -26,9 +26,9 @@ let app = Router::new()
   another server, and it passes. It carries no user's cookies unless the client adds them itself.
 
 Everything else gets `403 Forbidden`. To trust pages on other origins of the same app, such as a
-frontend on `https://app.example.com`, list them in [`allow_origins`](Csrf::allow_origins). A
-frontend that calls the API with cookies usually needs the same list in [`Cors`](crate::middleware::Cors) too, which then
-answers its preflight requests.
+frontend on `https://app.example.com`, list them in [`Csrf::allow_origins`]. A frontend that calls
+the API with cookies usually needs the same list in [`Cors`](crate::middleware::Cors) too, which
+then answers its preflight requests.
 
 Routes that other sites need to call, such as webhooks, belong outside the `Csrf`: add them after
 the `wrap`, or wrap only the routes that need it with

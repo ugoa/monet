@@ -51,8 +51,8 @@ Middleware runs for paths that match no route too, so a request log sees the `40
 routers are combined, three rules decide which middleware still runs for those paths:
 
 - A router's [fallback](Router::fallback) keeps the middleware that was wrapped after it.
-- [`merge`](Router::merge) starts over with a plain `404` when neither router has a fallback.
-- [`nest`](Router::nest) keeps the outer router's answer for unknown paths and its middleware.
+- [`Router::merge`] starts over with a plain `404` when neither router has a fallback.
+- [`Router::nest`] keeps the outer router's answer for unknown paths and its middleware.
 
 So middleware for the whole app is best wrapped last, after every `merge` and `nest`:
 

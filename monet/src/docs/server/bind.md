@@ -5,7 +5,7 @@ the server listens on the first one it can bind. To accept clients on both IPv4 
 `127.0.0.1` and `::1` separately.
 
 Each `bind` call adds one more address, and the server serves all of them, along with the
-addresses of [`bind_tls`](Server::bind_tls) and the sockets of [`bind_unix`](Server::bind_unix):
+addresses of [`Server::bind_tls`] and the sockets of [`Server::bind_unix`]:
 
 ```rust,no_run
 use monet::{Router, Server};

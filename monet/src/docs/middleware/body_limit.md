@@ -1,7 +1,7 @@
 Sets the largest request body, in bytes, that the routes it wraps accept.
 
-Without it, the limit is 2 MiB, or 4 MiB for each message of a gRPC call. A route that takes file uploads
-usually needs more:
+Without it, the limit is 2 MiB, or 4 MiB for each message of a gRPC call. A route that takes file
+uploads usually needs more:
 
 ```rust
 use monet::{Request, Router, middleware::BodyLimit, router::post};
@@ -13,7 +13,8 @@ let app = Router::new()
 ```
 
 The limit kicks in when a handler reads the body, with
-[`into_bytes`](crate::Request::into_bytes), [`into_json`](crate::Request::into_json),
-[`into_form`](crate::Request::into_form) or a multipart reader. A body over the limit gives an
-error that turns into `413 Payload Too Large`. If the request states its size up front in a
-`Content-Length` header, the error comes before any of the body is read.
+[`Request::into_bytes`](crate::Request::into_bytes),
+[`Request::into_json`](crate::Request::into_json), [`Request::into_form`](crate::Request::into_form)
+or a multipart reader. A body over the limit gives an error that turns into `413 Payload Too Large`.
+If the request states its size up front in a `Content-Length` header, the error comes before any of
+the body is read.

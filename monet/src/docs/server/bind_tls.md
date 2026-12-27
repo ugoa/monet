@@ -1,7 +1,7 @@
 Listens on a TCP address for HTTPS. It needs the `tls` feature.
 
 Each connection starts with a TLS handshake, using the certificate and settings of a rustls
-`ServerConfig`. The address resolves just like it does for [`bind`](Server::bind), so one server
+`ServerConfig`. The address resolves just like it does for [`Server::bind`], so one server
 can serve HTTPS on one port and plain HTTP on another:
 
 ```rust,no_run
@@ -44,6 +44,6 @@ The client and the server settle on the HTTP version during the handshake, from 
 other client gets HTTP/1.1. If the list is empty, the server offers HTTP/2 and HTTP/1.1, in that
 order. To serve HTTP/1.1 only, set it to `[b"http/1.1".to_vec()]`.
 
-A handshake has to finish within the [`header_read_timeout`](Server::header_read_timeout). One
+A handshake has to finish within the [`Server::header_read_timeout`]. One
 that fails or takes longer closes its connection, and the server logs it at the debug level, since
 clients that reject a certificate cause this too.

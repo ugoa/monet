@@ -239,7 +239,7 @@ impl ServeDir {
 
     /// Redirects a request for a directory without a trailing slash, so `/dir` goes to `/dir/`.
     /// With this off, `/dir` gets `/dir/index.html` right away, as long as
-    /// [`append_index_html_on_directories`](Self::append_index_html_on_directories) is on. It's on
+    /// [`ServeDir::append_index_html_on_directories`] is on. It's on
     /// by default.
     pub fn redirect_to_trailing_slash(mut self, redirect: bool) -> Self {
         match &mut self.variant {

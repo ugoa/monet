@@ -26,7 +26,7 @@ since images, videos and archives are compressed already. It also skips:
   [`ServeDir`](crate::ServeDir);
 - a partial response to a `Range` request;
 - a response with `Cache-Control: no-transform`;
-- a body known to be smaller than [`min_size`](Compression::min_size), 1024 bytes by default.
+- a body known to be smaller than [`Compression::min_size`], 1024 bytes by default.
 
 Any other streaming body is compressed chunk by chunk, and each chunk goes out as soon as it's
 compressed.

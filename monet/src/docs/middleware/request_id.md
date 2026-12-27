@@ -17,7 +17,7 @@ let app = Router::new()
 If the request already comes with an `x-request-id`, say from a load balancer, that one is kept.
 Otherwise monet makes one like `3f9a0c1d2b4e5f67-42`: a random prefix for each worker plus a
 count, so ids don't repeat after a restart or across servers. For another kind of id, such as
-UUIDs, pass a closure to [`make_id`](RequestId::make_id).
+UUIDs, pass a closure to [`RequestId::make_id`].
 
 An id can only contain visible ASCII characters, because spaces or control characters would mess
 up the log lines. When a client sends one that doesn't fit, its request just gets a new id. When

@@ -32,9 +32,9 @@ that long, so proxies don't close an idle connection.
 
 # Events
 
-An [`Event`] carries text in [`data`](Event::data), or JSON in [`json_data`](Event::json_data). It
-can also have a name, which picks the listener in the browser, an [`id`](Event::id) that the
-browser sends back in `Last-Event-ID` when it reconnects, and a [`retry`](Event::retry) delay
+An [`Event`] carries text in [`Event::data`], or JSON in [`Event::json_data`]. It
+can also have a name, which picks the listener in the browser, an [`Event::id`] that the
+browser sends back in `Last-Event-ID` when it reconnects, and a [`Event::retry`] delay
 before it does:
 
 ```rust

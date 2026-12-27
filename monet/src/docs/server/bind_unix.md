@@ -13,8 +13,8 @@ Server::new(Router::new)
 # }
 ```
 
-Requests that come in on a socket have no [`peer_addr`](crate::Request::peer_addr). With the
-`http2` feature, the server speaks HTTP/2 to clients that open with its preface, just as with
-[`bind`](Server::bind). A socket file left behind by a stopped server gets replaced, and the server
+Requests that come in on a socket have no [`Request::peer_addr`](crate::Request::peer_addr). With
+the `http2` feature, the server speaks HTTP/2 to clients that open with its preface, just as with
+[`Server::bind`]. A socket file left behind by a stopped server gets replaced, and the server
 removes its own socket file when it stops. It won't start if another server is listening on the
 path, or if the path is a file that isn't a socket.
