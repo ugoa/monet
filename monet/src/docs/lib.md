@@ -27,8 +27,8 @@ fn main() {
 ```
 
 [`Server::new`] takes a closure that builds the app. Each worker thread calls it once at startup,
-so every worker gets its own router and its own state, and no two workers ever touch the same
-value by accident.
+so every worker ends up with its own router and its own state, and two workers can never touch the
+same value by accident.
 
 # Router
 
@@ -49,7 +49,7 @@ let users = Router::new()
 let app = Router::new().nest("/users", users);
 ```
 
-The [`router`] module explains paths, methods, nesting and fallbacks in detail.
+Paths, methods, nesting and fallbacks are all covered on the [`router`] page.
 
 # Handler
 
@@ -75,14 +75,14 @@ async fn greet(req: Request, visits: &Visits) -> Result<String> {
 }
 ```
 
-The request has methods to read each part of it: [`Request::path`] for path parameters,
+Each part of the request has its own method: [`Request::path`] for path parameters,
 [`Request::query_params`] for the query string, [`Request::into_json`] and [`Request::into_form`]
 for the body, and [`Request::headers`] for the headers.
 
 # Middleware
 
-Middleware runs around a group of routes. It can be an `async fn` that takes the request and the
-[`Next`] step, plus any states, and [`Router::wrap`] adds it:
+Middleware runs around a group of routes. The simplest one is an `async fn` that takes the request
+and the [`Next`] step, plus any states, and [`Router::wrap`] puts it in place:
 
 ```rust
 use monet::{Next, Request, Response, Router, router::get};
@@ -101,23 +101,23 @@ let app = Router::new().at("/dashboard", get(dashboard)).wrap(log);
 monet comes with [`Cors`](middleware::Cors), [`Csrf`](middleware::Csrf),
 [`RequestId`](middleware::RequestId), [`Timeout`](middleware::Timeout),
 [`BodyLimit`](middleware::BodyLimit) and, with the `compression` feature,
-[`Compression`](middleware::Compression). A type that implements [`Middleware`] works as well,
-which is how a library can ship its own middleware. The [`middleware`] module covers each of them.
+[`Compression`](middleware::Compression). A type that implements [`Middleware`] works too, and
+that's how a library can ship middleware of its own. Each of them is covered on the [`middleware`]
+page.
 
 # Response
 
 A handler can return a string, a status code, [`Json`], [`Html`], a [`Redirect`], or a tuple that
-adds a status and headers to any of them. The [`response`] module lists them all and shows how to
-make your own types into responses.
+adds a status and headers to any of them. The [`response`] page lists them all, and shows how to
+turn other types into responses.
 
-When something goes wrong, return [`response::Result`] and use `?`. Every error that monet returns
-already knows its HTTP status, so a malformed JSON body becomes a `400` or a `422` without any
-extra code.
+When something goes wrong, return [`response::Result`] and use `?`. Every error from monet already
+knows its HTTP status, so a malformed JSON body turns into a `400` or a `422` with no extra code.
 
 # State
 
 The app factory can return the router together with a [`State`], which holds one value of each
-type you add. Handlers, middleware and background tasks name the types they need as `&T`
+type added to it. Handlers, middleware and background tasks just name the types they need as `&T`
 parameters, and monet hands them the worker's value:
 
 ```rust,no_run
@@ -147,16 +147,16 @@ Server::new(move || {
 ```
 
 Here every worker has its own `Cache`, while all of them share one `Config` through an `Arc`. A
-handler asks for a state by the exact type that was added, which is `&Arc<Config>` in this case,
-and can still read `config.site_name` directly. Before a worker serves its first request, monet
-checks that its state holds every type that the router needs, and stops at startup with a list of
-the missing ones.
+handler asks for a state by the exact type that was added, `&Arc<Config>` in this case, and can
+still read `config.site_name` directly. A missing state shows up before the first request: monet
+checks that each worker's state has every type the router needs, and refuses to start with a list
+of the missing ones.
 
 # Template
 
 With the `view` feature, monet renders HTML pages from Jinja templates. A [`View`] loads every
-template of a directory once at startup, the app adds it to the state, and a handler takes it as
-`&View` like any other state. [`context!`] collects the variables that the template sees:
+template in a directory once at startup. Add it to the state, and handlers take it as `&View` like
+any other state. [`context!`] collects the variables the template can see:
 
 ```rust
 # #[cfg(feature = "view")] {
@@ -170,14 +170,14 @@ async fn profile(_req: Request, view: &View) -> Page {
 # }
 ```
 
-The extension of the template's name decides the `Content-Type` of the response and whether
-values are escaped, so the same API renders HTML pages, XML feeds and plain text. The [`view`]
-module explains loading, variables and escaping in detail.
+The template's file extension decides the response's `Content-Type` and whether values get
+escaped, so the same API renders HTML pages, XML feeds and plain text. Loading, variables and
+escaping are covered on the [`view`] page.
 
 # Background tasks
 
 A handler that takes `&Worker` can start a task that keeps running after the response is sent.
-The task borrows the worker's state just like a handler does:
+The task borrows the worker's state, just like a handler:
 
 ```rust
 use std::cell::Cell;
@@ -200,8 +200,8 @@ next to the workers, on the thread that called `run`.
 
 # Server
 
-[`Server`] runs the app on one worker thread per CPU by default. Its methods set where it
-listens and how it behaves, and [`run`](Server::run) starts it:
+[`Server`] runs the app on one worker thread per CPU by default. Its methods set where it listens
+and how it behaves, and [`run`](Server::run) starts it:
 
 ```rust,no_run
 use std::time::Duration;
@@ -215,16 +215,16 @@ Server::new(Router::new)
     .run();
 ```
 
-One server can listen on several TCP addresses, on Unix sockets with [`Server::bind_unix`], and
-on HTTPS with [`Server::bind_tls`] at the same time. The [`Server`] page covers listeners, workers,
-connection limits, graceful shutdown and server tasks.
+One server can listen on several TCP addresses, on Unix sockets with [`Server::bind_unix`], and on
+HTTPS with [`Server::bind_tls`], all at once. Listeners, workers, connection limits, graceful
+shutdown and server tasks are all on the [`Server`] page.
 
 # Graceful shutdown
 
 On `SIGINT` or `SIGTERM`, the server stops accepting connections, lets the requests in flight
 finish, and waits for background tasks and server tasks, for up to 30 seconds by default. A second
-signal stops it right away. [`Server::shutdown_timeout`], [`Server::shutdown_signal`] and
-[`Control`] let you adjust how and when that happens.
+signal stops it right away. To change how and when that happens, see [`Server::shutdown_timeout`],
+[`Server::shutdown_signal`] and [`Control`].
 
 # Features
 
@@ -242,8 +242,8 @@ signal stops it right away. [`Server::shutdown_timeout`], [`Server::shutdown_sig
 
 # Examples
 
-The [examples] folder has a small, runnable app for each topic above. Run one with
-`cargo run -p <name>`, and add `--features compio-rt` to run it on compio.
+The [examples] folder has a small app for each topic above, ready to run with
+`cargo run -p <name>`. Add `--features compio-rt` to run one on compio.
 
 [hyper]: https://docs.rs/hyper
 [tokio]: https://docs.rs/tokio

@@ -34,8 +34,8 @@ impl Compression {
         Self::default()
     }
 
-    /// Leaves a body alone when it's known to be smaller than `bytes`, because compressing a
-    /// small body saves little and costs time. It is 1024 bytes by default.
+    /// Leaves a body alone when it's known to be smaller than `bytes`, since compressing a small
+    /// body saves little and costs time. It's 1024 bytes by default.
     pub fn min_size(mut self, bytes: u64) -> Self {
         self.min_size = bytes;
         self

@@ -77,7 +77,8 @@ impl TestClient {
     ///
     /// # Panics
     ///
-    /// If a route needs a state that the app doesn't provide, as a server does at start.
+    /// Panics if a route needs a state that the app doesn't provide, just like a server does at
+    /// startup.
     pub fn new(app: impl IntoApp) -> Self {
         let (router, mut state) = app.into_app();
         if !state.contains::<Control>() {

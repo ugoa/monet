@@ -1,8 +1,8 @@
 # Parse a Request
 
-The ways to read a request: path parameters, the query, headers, a form, a multipart form (field by
-field, or into one struct), JSON, the raw body, and a value that a middleware adds with
-`insert_ext`. Bodies are read up to 2 MiB, unless `BodyLimit` sets another limit.
+All the ways to read a request: path parameters, the query, headers, a form, a multipart form
+(field by field, or into one struct), JSON, the raw body, and a value that a middleware adds with
+`insert_ext`. Bodies are read up to 2 MiB, unless `BodyLimit` sets a different limit.
 
 ## Usage
 

@@ -11,8 +11,8 @@ uploads. It needs the `multipart` feature.
 
 # The whole form at once
 
-[`Request::into_multipart_form`](crate::Request::into_multipart_form) reads the form into a struct,
-files included. Each field of the struct takes the form field of the same name, and an
+[`Request::into_multipart_form`](crate::Request::into_multipart_form) reads the whole form into a
+struct, files included. Each struct field gets the form field of the same name, and an
 [`UploadedFile`] holds a file's name, type and bytes:
 
 ```rust
@@ -39,8 +39,8 @@ async fn save(req: Request) -> Result<String> {
 # One field at a time
 
 [`Request::into_multipart`](crate::Request::into_multipart) hands out the fields in the order the
-browser sent them, so a large file can be read chunk by chunk, or written to disk without holding
-all of it in memory:
+browser sent them, so a large file can be read chunk by chunk, or written to disk without ever
+holding all of it in memory:
 
 ```rust
 use monet::{Request, response::Result};
@@ -59,8 +59,9 @@ async fn upload(req: Request) -> Result<String> {
 
 # Size limit
 
-A form may be at most 2 MiB by default, and a larger one fails with a `413 Payload Too Large`. The
-[`BodyLimit`](crate::middleware::BodyLimit) middleware sets another limit for the routes it wraps:
+A form can be at most 2 MiB by default, and a larger one fails with `413 Payload Too Large`. The
+[`BodyLimit`](crate::middleware::BodyLimit) middleware sets a different limit for the routes it
+wraps:
 
 ```rust
 use monet::{Request, Router, middleware::BodyLimit, router::post};
@@ -71,5 +72,5 @@ let app = Router::new()
     .wrap(BodyLimit(50 * 1024 * 1024));
 ```
 
-Every error of this module is a [`MultipartError`], which turns into a response with a fitting
-status, so `?` works in a handler that returns [`response::Result`](crate::response::Result).
+Every error here is a [`MultipartError`], which turns into a response with a fitting status, so `?`
+just works in a handler that returns [`response::Result`](crate::response::Result).

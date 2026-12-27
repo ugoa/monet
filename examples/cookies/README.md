@@ -1,12 +1,12 @@
 # Cookies
 
-Two common uses of cookies: a login session, where the cookie holds a random id and the server
-keeps the rest, and a theme preference, where the cookie holds the value itself. `Csrf` keeps
-forms on other sites from posting to the routes in the user's name. The page is the template
-`templates/index.html`.
+Two common uses of cookies: a login session, where the cookie only holds a random id and the
+server keeps the rest, and a theme preference, where the cookie holds the value itself. `Csrf`
+keeps forms on other sites from posting to the routes in the user's name. The page itself is the
+template `templates/index.html`.
 
-For the basics, see `parse-request`, which reads cookies, and `build-response`, which sets and
-deletes them.
+For the basics, `parse-request` shows how to read cookies, and `build-response` how to set and
+delete them.
 
 ## Usage
 
@@ -20,14 +20,14 @@ The server listens on `127.0.0.1:9527`.
 
 ## Try it in a browser
 
-Open http://127.0.0.1:9527, log in with any name, and change the theme. The developer tools list
-both cookies, under Application or Storage. Reload the page, and the server still knows you.
-Restart the server, and you are logged out, because it keeps the sessions in memory, but the theme
-stays.
+Open http://127.0.0.1:9527, log in with any name, and change the theme. Both cookies show up in
+the developer tools, under Application or Storage. After a reload, the server still knows who's
+logged in. After a restart of the server, the login is gone, because sessions only live in memory,
+but the theme stays.
 
 ## Try it with curl
 
-`-c` saves the cookies that the server sets to a file, and `-b` sends them back:
+`-c` saves the cookies the server sets to a file, and `-b` sends them back:
 
 ```sh
 curl -i 127.0.0.1:9527/me                                          # 401, no session
@@ -52,7 +52,7 @@ curl -i -H 'sec-fetch-site: cross-site' -d theme=dark 127.0.0.1:9527/theme   # 4
 curl -i -H 'origin: https://evil.example' -d theme=dark 127.0.0.1:9527/theme  # 403, from an old browser
 ```
 
-`allow_origins` trusts pages on other sites that you own, here a sign-in page on
+`allow_origins` trusts pages on other sites of the same app, here a sign-in page on
 `https://accounts.example.com`:
 
 ```sh

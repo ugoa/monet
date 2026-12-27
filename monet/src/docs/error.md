@@ -2,9 +2,9 @@ The errors that monet returns when a request can't be read the way a handler ask
 
 Each method that reads a request has its own error type:
 [`Request::into_json`](crate::Request::into_json) returns a [`JsonError`],
-[`Request::path`](crate::Request::path) a [`PathError`], and so on. Each of these errors knows
-the status code that fits it, and turns into a plain-text response with that status and a short
-message. So a handler can use `?` on them and leave the response to monet:
+[`Request::path`](crate::Request::path) a [`PathError`], and so on. Each of them knows which status
+code fits, and turns into a plain-text response with that status and a short message. So a handler
+can just use `?` on them and leave the response to monet:
 
 ```rust
 use monet::{Json, Request, response::Result};
@@ -32,20 +32,20 @@ async fn signup(req: Request) -> Result<String> {
 | [`PathError`]      | `path`                                         | 400, 500           |
 | [`MultipartError`] | `into_multipart`, with the `multipart` feature | 400, 413, 415, 422 |
 
-As a rule, `415 Unsupported Media Type` means the request has the wrong `Content-Type`, `400 Bad
-Request` means the data can't be parsed at all, `422 Unprocessable Entity` means it parses but
-doesn't fit the type that the handler asks for, and `413 Payload Too Large` means the body is
-over the [body size limit](crate::middleware#body-size-limit). A `500` from [`PathError`] means
-that the handler asks for path parameters on a route that has none, which is a bug in the app.
+Roughly: `415 Unsupported Media Type` means the request has the wrong `Content-Type`,
+`400 Bad Request` means the data can't be parsed at all, `422 Unprocessable Entity` means it
+parses but doesn't fit the type the handler asks for, and `413 Payload Too Large` means the body
+is over the [body size limit](crate::middleware#body-size-limit). A `500` from [`PathError`] means
+the handler asks for path parameters on a route that has none, which is a bug in the app.
 
-Each error also has a `status` method, and its variants say what went wrong, so a handler can
-match on them when it wants to answer in its own way.
+Each error also has a `status` method, and its variants say what went wrong, so a handler that
+wants to answer differently can match on them.
 
-# Your own error format
+# A custom error format
 
-The response that monet builds is plain text. An API that answers every error in JSON can turn
-each of these errors into its own type. They all implement the [`Rejection`] trait, so a single
-`From` implementation covers every one of them:
+The responses monet builds for these errors are plain text. An API that answers every error in
+JSON can turn them into an error type of its own. They all implement the [`Rejection`] trait, so
+one `From` implementation covers all of them:
 
 ```rust
 use monet::http::StatusCode;
@@ -82,9 +82,9 @@ async fn signup(req: Request) -> Result<String, ApiError> {
 
 # Errors inside other errors
 
-An app that collects its errors in one type, such as an [`anyhow::Error`](https://docs.rs/anyhow),
-can lose the status code of a monet error on the way. [`find_rejection`] looks through an error and
-the chain of errors that caused it, and returns the response of the first monet error it finds.
+An app that collects all its errors in one type, such as [`anyhow::Error`](https://docs.rs/anyhow),
+can lose a monet error's status code along the way. [`find_rejection`] digs through an error and
+the chain of errors behind it, and returns the response of the first monet error it finds.
 Everything else can then become a `500`:
 
 ```rust
@@ -113,12 +113,13 @@ impl IntoResponse for AppError {
 
 When one of these errors turns into a response, monet logs it with
 [`tracing`](https://docs.rs/tracing) under the target `monet::rejection`. An error with a `5xx`
-status is logged at the `ERROR` level, because it points to a problem in the app. Other errors are
-caused by the client, and are logged at the `TRACE` level, so they stay quiet unless the app's log
-filter turns them on, for example with `monet::rejection=trace`.
+status is logged at the `ERROR` level, since it points to a problem in the app. The others are the
+client's fault, so they're logged at the `TRACE` level and stay quiet unless the app's log filter
+turns them on, for example with `monet::rejection=trace`.
 
 # Other types
 
-[`BodyError`] is the error of a request or response [`Body`](crate::Body) while it streams, such as
-a connection that closes halfway through an upload. [`BoxError`] is a short name for
-`Box<dyn Error + Send + Sync>`, the boxed error type that bodies and other parts of monet accept.
+[`BodyError`] is what a request or response [`Body`](crate::Body) gives when something goes wrong
+while it streams, such as a connection that closes halfway through an upload. [`BoxError`] is
+short for `Box<dyn Error + Send + Sync>`, the boxed error type that bodies and other parts of
+monet accept.

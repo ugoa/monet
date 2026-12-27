@@ -1,7 +1,8 @@
 # Logging
 
 Every log target that monet writes to, in one small server. monet logs through
-[`tracing`](https://docs.rs/tracing), so the app installs a subscriber; this one reads `RUST_LOG`.
+[`tracing`](https://docs.rs/tracing), so the app installs a subscriber, and this one reads
+`RUST_LOG`.
 
 | Target | Level | What |
 |---|---|---|
@@ -16,9 +17,9 @@ Every log target that monet writes to, in one small server. monet logs through
 Server task and worker task lines carry an `at` field with the place in the code that started
 them, and each worker task gets a number, so its lines can be matched.
 
-Every line that is logged while a request is handled, by monet or by the app, starts with the
-request's span. Its `id` is the worker's number and that worker's count of requests, so the lines
-of one request can be found among the others. The span also records the `status`, for subscribers
+Every line logged while a request is handled, by monet or by the app, starts with the request's
+span. Its `id` is the worker's number plus that worker's count of requests, so the lines of one
+request are easy to pick out from the others. The span also records the `status`, for subscribers
 that export spans, such as OpenTelemetry. Worker tasks and streamed bodies run outside of it.
 
 ## Request ids
@@ -74,8 +75,8 @@ DEBUG monet::worker: worker 1 stopped
  INFO monet::server: stopped
 ```
 
-The graceful stop waits for the task that is still running. Rust also prints the panic itself
-to stderr, as it does for every panic.
+The graceful stop waits for the task that's still running. Rust also prints the panic itself to
+stderr, as it does for every panic.
 
 ## Filter
 

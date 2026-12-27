@@ -1,12 +1,12 @@
 # WebSocket
 
-`req.into_websocket()` checks the handshake, and the `on_upgrade` callback talks to the client. The
-callback runs on the worker that took the request, and can borrow its state.
+`req.into_websocket()` checks the handshake, and the `on_upgrade` callback then talks to the
+client. The callback runs on the worker that took the request, and can borrow its state.
 
 - `/echo` sends each message back, and pings the client every 10 seconds.
-- `/chat` is a room whose guests may be on different workers. The room is a broadcast channel that
-  every worker shares, so it is `Send` and `Sync`. The worker's name is built by each worker, so it
-  needn't be. When the server stops, each socket closes with code 1001.
+- `/chat` is a room whose guests can be on different workers. The room is a broadcast channel that
+  every worker shares, so it's `Send` and `Sync`. Each worker builds its own name, so that one
+  doesn't need to be. When the server stops, every socket closes with code 1001.
 
 ## Usage
 

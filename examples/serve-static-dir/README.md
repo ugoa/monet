@@ -1,11 +1,12 @@
 # Serve a Static Directory
 
-The folders in `public/`, next to ordinary routes: a site at the root, versioned docs, a
-single-page app and downloads, with `ServeFile` for single files.
+The folders in `public/`, served next to ordinary routes: a site at the root, versioned docs, a
+single-page app and downloads, plus `ServeFile` for single files.
 
 `Compression` compresses responses with the best encoding in `Accept-Encoding` (zstd, Brotli,
-gzip or deflate). A file with a precompressed copy, such as `style.css.br`, is sent as it is. Responses below
-`min_size`, and types that are compressed already, such as images, are left alone.
+gzip or deflate). A file with a precompressed copy, such as `style.css.br`, is sent as it is.
+Responses below `min_size`, and types that are compressed already, such as images, are left
+alone.
 
 ## Usage
 

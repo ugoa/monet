@@ -35,22 +35,24 @@ impl<T> std::ops::DerefMut for MultipartForm<T> {
 /// fills.
 #[derive(Debug, Clone, Deserialize)]
 pub struct UploadedFile {
-    /// The name of the file on the client's computer, such as `me.png`. Don't use it as a path.
+    /// The file's name on the client's computer, such as `me.png`. The client can send any name,
+    /// even `../../etc/passwd`, so don't build a path from it.
     pub file_name: String,
+
     pub content_type: Option<String>,
     #[serde(deserialize_with = "bytes_from_buf")]
     pub bytes: Bytes,
 }
 
 impl Request {
-    /// Reads a `multipart/form-data` body into `T`, through serde. A text field fills a field of
-    /// the same name, as in [`Request::into_form`]: numbers are parsed, a repeated field fills a
-    /// `Vec`, and an empty one is `None` in an `Option`. A file fills an [`UploadedFile`], an
-    /// `Option<UploadedFile>` or a `Vec<UploadedFile>`. A file input that the user left empty
-    /// counts as missing.
+    /// Reads a `multipart/form-data` body into `T`, through serde. A text field fills the struct
+    /// field of the same name, just like [`Request::into_form`]: numbers get parsed, a repeated
+    /// field fills a `Vec`, and an empty one is `None` in an `Option`. A file fills an
+    /// [`UploadedFile`], an `Option<UploadedFile>` or a `Vec<UploadedFile>`. A file input the user
+    /// left empty counts as missing.
     ///
-    /// The whole form, files included, is read into memory, within the body limit. To read a large
-    /// file chunk by chunk, use [`Request::into_multipart`].
+    /// The whole form, files included, is read into memory, up to the body limit. To read a large
+    /// file chunk by chunk, use [`Request::into_multipart`] instead.
     pub async fn into_multipart_form<T>(self) -> Result<MultipartForm<T>, MultipartError>
     where
         T: DeserializeOwned,

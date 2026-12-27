@@ -29,10 +29,10 @@ pub struct Sse {
 }
 
 impl Sse {
-    /// Sends `events` until they end or `until` resolves. Pass
-    /// [`Control::shutdown_triggered`](crate::Control::shutdown_triggered) so that the stream
-    /// ends when the server starts a graceful stop, or [`std::future::pending`] to let `events`
-    /// decide when to end.
+    /// Sends `events` until they run out or `until` resolves. Pass
+    /// [`Control::shutdown_triggered`](crate::Control::shutdown_triggered) to end the stream when
+    /// the server starts a graceful stop, or [`std::future::pending`] to let `events` decide when
+    /// to end.
     pub fn new(
         events: impl Stream<Item = Event> + 'static,
         until: impl Future<Output = ()> + 'static,
@@ -44,8 +44,8 @@ impl Sse {
         }
     }
 
-    /// Sends an empty comment after each `interval` without an event, so that proxies don't close
-    /// the idle connection.
+    /// Sends an empty comment after each `interval` without an event, so proxies don't close the
+    /// idle connection.
     pub fn keep_alive(mut self, interval: Duration) -> Self {
         self.keep_alive = Some(interval);
         self
@@ -145,7 +145,7 @@ impl http_body::Body for SseBody {
     }
 }
 
-/// One event of an [`Sse`] stream. Each method adds a field, in the order of the calls.
+/// One event of an [`Sse`] stream. Each method adds a field, in the order they're called.
 #[derive(Clone, Debug, Default)]
 #[must_use]
 pub struct Event(BytesMut);
@@ -179,8 +179,8 @@ impl Event {
         self
     }
 
-    /// Sets the event's ID. A browser that reconnects sends the last ID that it saw in the
-    /// `Last-Event-ID` header, so the server can continue where the stream left off.
+    /// Sets the event's ID. A browser that reconnects sends the last ID it saw in the
+    /// `Last-Event-ID` header, so the server can pick up where the stream left off.
     pub fn id(mut self, id: impl AsRef<str>) -> Self {
         let id = id.as_ref();
         assert!(
@@ -191,13 +191,13 @@ impl Event {
         self
     }
 
-    /// How long a browser waits before it reconnects, once the stream ends.
+    /// Sets how long a browser waits before it reconnects, once the stream ends.
     pub fn retry(mut self, delay: Duration) -> Self {
         self.field("retry", &delay.as_millis().to_string());
         self
     }
 
-    /// Adds a comment, which helps when you read the stream by hand. Clients ignore it.
+    /// Adds a comment, which is handy for reading the stream by hand. Clients ignore it.
     pub fn comment(mut self, text: impl AsRef<str>) -> Self {
         for line in lines(text.as_ref()) {
             self.field("", line);

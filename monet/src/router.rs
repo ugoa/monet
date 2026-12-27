@@ -23,7 +23,7 @@ use crate::{
 
 type RouteId = usize;
 
-/// Maps request paths to handlers. See [module docs](crate::router) for more details.
+/// Maps request paths to handlers. See the [module docs](crate::router) for more details.
 #[derive(Debug, Default)]
 pub struct Router {
     matcher: matchit::Router<RouteId>,
@@ -118,8 +118,8 @@ impl Router {
         self
     }
 
-    /// Combines the routes of `other` with this router. See
-    /// [Merging routers](crate::router#merging-routers) for more details.
+    /// Adds the routes of `other` to this router. See [Merging
+    /// routers](crate::router#merging-routers) for more details.
     pub fn merge(mut self, other: Self) -> Self {
         match (self.has_custom_fallback(), other.has_custom_fallback()) {
             (false, false) => self.fallback = Chain::default(),
@@ -451,8 +451,8 @@ impl Route {
         self
     }
 
-    /// Add middleware around the Method handlers added so far. See
-    /// [Middleware for one route](crate::router#middleware-for-one-route) for more details.
+    /// Runs middleware around the handlers this route has so far. See [Middleware for one
+    /// route](crate::router#middleware-for-one-route) for more details.
     pub fn wrap<M>(mut self, mw: impl IntoMiddleware<M>) -> Self {
         let mw: Rc<dyn ErasedMiddleware> = Rc::new(mw.into_middleware());
         self.push(&mw);

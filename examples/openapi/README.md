@@ -1,6 +1,6 @@
 # OpenAPI
 
-Monet intergration with OpenAPI support via [utoipa](https://docs.rs/utoipa)
+An OpenAPI document for a monet app, generated with [utoipa](https://docs.rs/utoipa).
 
 ## Usage
 

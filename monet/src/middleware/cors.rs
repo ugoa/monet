@@ -34,12 +34,12 @@ enum Headers {
 }
 
 impl Cors {
-    /// A `Cors` that allows no origin yet.
+    /// Creates a `Cors` that doesn't allow any origin yet.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// The origins allowed, such as `"https://app.example.com"`, compared without regard to case.
+    /// Sets the origins that are allowed, such as `"https://app.example.com"`, ignoring case.
     ///
     /// # Panics
     ///
@@ -62,23 +62,24 @@ impl Cors {
     ///
     /// # Panics
     ///
-    /// Panics if credentials are allowed, because browsers refuse credentials with `*`. List the
-    /// origins instead.
+    /// Panics if credentials are allowed too, because browsers refuse credentials with `*`. List
+    /// the origins instead.
     pub fn allow_any_origin(mut self) -> Self {
         assert!(!self.credentials, "{ANY_WITH_CREDENTIALS}");
         self.origins = Origins::Any;
         self
     }
 
-    /// The methods allowed besides `GET`, `HEAD` and `POST`, which browsers allow anyway.
+    /// Sets the methods that are allowed on top of `GET`, `HEAD` and `POST`, which browsers allow
+    /// anyway.
     pub fn allow_methods(mut self, methods: impl IntoIterator<Item = Method>) -> Self {
         self.methods = methods.into_iter().collect();
         self
     }
 
-    /// The request headers allowed besides the ones that browsers allow anyway, such as `Accept`.
-    /// `Content-Type` with a value other than a form or plain text, and `Authorization`, must be
-    /// listed.
+    /// Sets the request headers that are allowed on top of the ones browsers allow anyway, such as
+    /// `Accept`. `Authorization`, and `Content-Type` with anything other than a form or plain text,
+    /// have to be listed.
     pub fn allow_headers(mut self, headers: impl IntoIterator<Item = HeaderName>) -> Self {
         self.headers = Headers::List(headers.into_iter().collect());
         self
@@ -95,7 +96,7 @@ impl Cors {
     ///
     /// # Panics
     ///
-    /// Panics if any origin is allowed, because browsers refuse credentials with `*`.
+    /// Panics if every origin is allowed too, because browsers refuse credentials with `*`.
     pub fn allow_credentials(mut self) -> Self {
         assert!(
             !matches!(self.origins, Origins::Any),
@@ -105,14 +106,14 @@ impl Cors {
         self
     }
 
-    /// The response headers that the page may read, besides the few that browsers always show,
+    /// Sets the response headers the page may read, on top of the few that browsers always show,
     /// such as `Content-Type`.
     pub fn expose_headers(mut self, headers: impl IntoIterator<Item = HeaderName>) -> Self {
         self.expose = headers.into_iter().collect();
         self
     }
 
-    /// How long a browser may reuse the answer to a preflight.
+    /// Sets how long a browser may reuse the answer to a preflight.
     pub fn max_age(mut self, age: Duration) -> Self {
         self.max_age = Some(age);
         self

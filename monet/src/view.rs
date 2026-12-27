@@ -41,7 +41,8 @@ impl IntoResponse for Rendered {
     }
 }
 
-/// The templates of a directory, loaded once. Clones share them. See [Loading templates](crate::view#loading-templates) for more details.
+/// The templates of a directory, loaded once and shared by every clone. See [Loading
+/// templates](crate::view#loading-templates) for more details.
 #[derive(Clone, Debug)]
 pub struct View(Arc<Environment<'static>>);
 
@@ -144,8 +145,8 @@ impl ContextBuilder {
         self
     }
 
-    /// The named variables come last, so they win over a field of the same name: in a merge, the
-    /// last map that has a key wins.
+    /// The named variables go last, so they win over a field of the same name, since the last map
+    /// with a key wins in a merge.
     pub fn build(self) -> Context {
         let vars = Value::from(self.vars);
         if self.bases.is_empty() {

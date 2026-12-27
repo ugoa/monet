@@ -22,9 +22,9 @@ use crate::runtime;
 /// Controls a server from any thread: starts a graceful or an immediate shutdown, and tells when
 /// one begins.
 ///
-/// Clones control the same server. [`Server::control`](crate::Server::control) gives one before the
-/// server runs, and handlers, worker tasks and server tasks can take `&Control` as a state. See
-/// [Graceful shutdown](crate::Server#graceful-shutdown) for more details.
+/// All clones control the same server. [`Server::control`](crate::Server::control) hands one out
+/// before the server runs, and handlers, worker tasks and server tasks can take `&Control` as a
+/// state. See [Graceful shutdown](crate::Server#graceful-shutdown) for more details.
 #[derive(Clone)]
 pub struct Control(Arc<ControlInner>);
 
@@ -38,8 +38,8 @@ impl Control {
         }))
     }
 
-    /// Starts a graceful shutdown: the server stops accepting connections, lets open requests and
-    /// tasks finish within its shutdown timeout, then returns from `run`. Calling it again does
+    /// Starts a graceful shutdown: the server stops accepting connections, gives open requests and
+    /// tasks until its shutdown timeout to finish, then returns from `run`. Calling it again does
     /// nothing.
     pub fn trigger_shutdown(&self) {
         self.0.shutdown_triggered.fire();
@@ -48,8 +48,8 @@ impl Control {
         }
     }
 
-    /// Shuts the server down now, dropping open connections and tasks without waiting for the
-    /// shutdown timeout.
+    /// Shuts the server down right now, dropping open connections and tasks instead of waiting for
+    /// the shutdown timeout.
     pub fn force_shutdown(&self) {
         self.0.shutdown_forced.fire();
         self.trigger_shutdown();

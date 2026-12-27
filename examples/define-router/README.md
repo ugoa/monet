@@ -1,8 +1,8 @@
 # Define a Router
 
-Method routes, path parameters, catch-alls, `nest`, `merge`, and fallbacks at three levels: a
-route's `.any(..)` for the methods it lacks, a nested router's fallback for the paths under its
-prefix, and the router's fallback for everything else.
+A tour of routing: method routes, path parameters, catch-alls, `nest`, `merge`, and fallbacks at
+three levels. A route's `.any(..)` covers the methods it lacks, a nested router's fallback covers
+the paths under its prefix, and the router's fallback covers everything else.
 
 ## Usage
 
