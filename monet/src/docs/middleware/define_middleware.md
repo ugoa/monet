@@ -16,7 +16,7 @@ async fn log(req: Request, next: Next<'_>) -> Response {
 ```
 
 A type that implements [`Middleware`] works too. That's the better fit for middleware with
-settings, like the ones in this module, or middleware a library ships for others to use:
+internal states, or middleware a library ships for others to use:
 
 ```rust
 use monet::http::HeaderValue;

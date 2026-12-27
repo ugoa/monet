@@ -26,7 +26,13 @@ The middleware wrapped last runs first, so here a request goes through `Cors`, t
 then `Timeout`, before it reaches the handler. [`Router::wrap`](crate::Router::wrap) has more on
 the order, and on which middleware runs for paths that match no route.
 
-To write one, see the [`Middleware`] trait. monet comes with these:
+# Define middleware
+
+[`Middleware`] shows how to define one, as an `async fn` or as a type.
+
+# Built-in middleware
+
+monet comes with these:
 
 - [`Cors`] lets pages from other origins call the routes it wraps.
 - [`Csrf`] refuses requests that pages on other sites send in a logged-in user's name.

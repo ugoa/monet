@@ -27,7 +27,7 @@ pub use self::{
     body_limit::BodyLimit, cors::Cors, csrf::Csrf, request_id::RequestId, timeout::Timeout,
 };
 
-#[doc = include_str!("docs/middleware/middleware.md")]
+#[doc = include_str!("docs/middleware/define_middleware.md")]
 #[allow(async_fn_in_trait)]
 pub trait Middleware: Any {
     async fn transform(&self, request: Request, next: Next<'_>) -> Response;
@@ -72,7 +72,7 @@ impl std::fmt::Debug for dyn ErasedMiddleware {
     }
 }
 
-/// The rest of the chain to run after a middleware. See [`Middleware`] for how to write one.
+/// The rest of the chain to run after a middleware. See [`Middleware`] for how to define one.
 pub struct Next<'a> {
     chain: &'a Chain,
     cursor: usize,
