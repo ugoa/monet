@@ -1,5 +1,8 @@
 # Changelog
 
+# 0.6.1
+- **changed** document enhancement
+
 # 0.6.0
 - **added** `Csrf` middleware refuses requests that pages on other sites send in a logged-in user's
   name, from the `Sec-Fetch-Site` and `Origin` headers.
