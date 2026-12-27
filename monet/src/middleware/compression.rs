@@ -16,8 +16,7 @@ use crate::{
     error::BodyError,
 };
 
-/// Compresses the responses of the routes it wraps. See
-/// [Compression](crate::middleware#compression) for more details.
+#[doc = include_str!("../docs/middleware/compression.md")]
 #[derive(Clone, Debug)]
 pub struct Compression {
     min_size: u64,

@@ -41,8 +41,7 @@ impl IntoResponse for Rendered {
     }
 }
 
-/// The templates of a directory, loaded once and shared by every clone. See [Loading
-/// templates](crate::view#loading-templates) for more details.
+#[doc = include_str!("docs/view/view.md")]
 #[derive(Clone, Debug)]
 pub struct View(Arc<Environment<'static>>);
 
@@ -157,7 +156,7 @@ impl ContextBuilder {
     }
 }
 
-/// Collects the variables of a template. See [Variables](crate::view#variables) for more details.
+#[doc = include_str!("docs/view/context.md")]
 #[macro_export]
 macro_rules! context {
     ($($vars:tt)*) => {

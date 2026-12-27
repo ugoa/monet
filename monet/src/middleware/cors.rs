@@ -4,8 +4,7 @@ use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 
 use crate::{Middleware, Next, Request, Response, error::reject, response::IntoResponse};
 
-/// Lets pages from other origins call the routes it wraps. See [CORS](crate::middleware#cors) for
-/// more details.
+#[doc = include_str!("../docs/middleware/cors.md")]
 #[derive(Clone, Debug, Default)]
 pub struct Cors {
     origins: Origins,

@@ -2,8 +2,7 @@ use crate::{Middleware, Next, Request, Response, error::reject};
 use http::{Method, StatusCode, Uri, header, uri::Authority};
 use tracing::trace;
 
-/// Refuses requests that pages on other sites send in the name of a logged-in user. See
-/// [CSRF](crate::middleware#csrf) for more details.
+#[doc = include_str!("../docs/middleware/csrf.md")]
 #[derive(Clone, Debug, Default)]
 pub struct Csrf {
     origins: Vec<String>,

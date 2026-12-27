@@ -35,7 +35,7 @@ async fn signup(req: Request) -> Result<String> {
 Roughly: `415 Unsupported Media Type` means the request has the wrong `Content-Type`,
 `400 Bad Request` means the data can't be parsed at all, `422 Unprocessable Entity` means it
 parses but doesn't fit the type the handler asks for, and `413 Payload Too Large` means the body
-is over the [body size limit](crate::middleware#body-size-limit). A `500` from [`PathError`] means
+is over the [body size limit](crate::middleware::BodyLimit). A `500` from [`PathError`] means
 the handler asks for path parameters on a route that has none, which is a bug in the app.
 
 Each error also has a `status` method, and its variants say what went wrong, so a handler that

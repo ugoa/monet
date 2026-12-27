@@ -34,58 +34,10 @@ With `templates/hello.html` as:
 fails to render, say because it calls a function that doesn't exist, the client gets a `500`, and
 the error is logged with the template's name and line.
 
-# Loading templates
+# Loading templates and variables
 
-[`View::new`] loads the templates of a directory. Build the `View` once, before the server starts,
-and add it to the state in the app factory. Cloning a `View` is cheap and every clone shares the
-same templates, so all workers can use one copy:
-
-```rust,no_run
-use monet::{Router, Server, State, View};
-
-let view = View::new(concat!(env!("CARGO_MANIFEST_DIR"), "/templates"));
-Server::new(move || (Router::new(), State::new().add(view.clone())))
-    .bind("127.0.0.1:3000")
-    .run();
-```
-
-## Template names
-
-A template's name is its path inside the directory, with `/` between folders, such as
-`index.html` or `partials/nav.html`. Those are the names `render`, `{% extends %}` and
-`{% include %}` take.
-
-# Variables
-
-The [`context!`](crate::context) macro collects a template's variables. It takes them in the same
-shape as a Rust struct literal:
-
-- a name alone, such as `todos`, passes the variable of that name;
-- `name: value` passes any value under that name;
-- `..value` passes each field of a struct, or each entry of a map, as its own variable. A named
-  variable wins over a field of the same name, as in Rust's struct update syntax.
-
-```rust
-use monet::{Page, Request, View, context};
-
-#[derive(serde::Serialize)]
-struct Profile {
-    name: String,
-    posts: u32,
-}
-
-async fn profile(_req: Request, view: &View) -> Page {
-    let profile = Profile { name: "ann".into(), posts: 3 };
-    let tags = vec!["rust", "web"];
-    // The template sees `{{ name }}`, `{{ posts }}`, `{{ tags }}` and `{{ title }}`.
-    view.render("profile.html", context! { tags, title: "Profile", ..profile })
-}
-```
-
-A value can be anything that implements `serde::Serialize`, which covers strings, numbers, `Vec`s,
-`Option`s, maps and the app's own structs with `#[derive(Serialize)]`. The macro only borrows the
-values, so the handler can still use them afterwards. A template without variables takes
-`context! {}`.
+[`View`] covers loading the templates of a directory, and how templates are named.
+[`context!`](crate::context) covers the variables a template gets.
 
 # Content types and escaping
 

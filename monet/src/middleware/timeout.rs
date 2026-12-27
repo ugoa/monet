@@ -4,7 +4,7 @@ use http::StatusCode;
 
 use crate::{Middleware, Next, Request, Response, error::reject, fc::future::Race, runtime};
 
-/// Answers requests that take too long. See [Timeout](crate::middleware#timeout) for more details.
+#[doc = include_str!("../docs/middleware/timeout.md")]
 #[derive(Clone, Copy, Debug)]
 pub struct Timeout {
     limit: Duration,

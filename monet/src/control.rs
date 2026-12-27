@@ -24,7 +24,8 @@ use crate::runtime;
 ///
 /// All clones control the same server. [`Server::control`](crate::Server::control) hands one out
 /// before the server runs, and handlers, worker tasks and server tasks can take `&Control` as a
-/// state. See [Graceful shutdown](crate::Server#graceful-shutdown) for more details.
+/// state. See [`Server::shutdown_timeout`](crate::Server::shutdown_timeout) for what a graceful
+/// stop does.
 #[derive(Clone)]
 pub struct Control(Arc<ControlInner>);
 

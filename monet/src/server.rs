@@ -160,7 +160,7 @@ impl<F, M> Server<F, Unbound, M>
 where
     F: AppFactory<M>,
 {
-    /// Creates a server for an app factory. See the [`Server`] overview for more details.
+    #[doc = include_str!("docs/server/new.md")]
     pub fn new(factory: F) -> Self {
         Self {
             factory: Arc::new(factory),
@@ -188,7 +188,7 @@ where
     F: AppFactory<M>,
     B: PendingTasks,
 {
-    /// Listens on a TCP address. See [TCP](Server#tcp) for more details.
+    #[doc = include_str!("docs/server/bind.md")]
     pub fn bind<A2>(mut self, addr: A2) -> Server<F, Bound, M, B>
     where
         A2: ListenAddr,
@@ -198,7 +198,7 @@ where
         self.into_bound()
     }
 
-    /// Listens on a TCP address for HTTPS. See [HTTPS](Server#https) for more details.
+    #[doc = include_str!("docs/server/bind_tls.md")]
     #[cfg(feature = "tls")]
     pub fn bind_tls<A2>(
         mut self,
@@ -216,7 +216,7 @@ where
         self.into_bound()
     }
 
-    /// Listens on a Unix socket. See [Unix sockets](Server#unix-sockets) for more details.
+    #[doc = include_str!("docs/server/bind_unix.md")]
     #[cfg(unix)]
     pub fn bind_unix(mut self, path: impl Into<PathBuf>) -> Server<F, Bound, M, B> {
         self.listen.push(Listen::Unix(path.into()));
@@ -237,51 +237,45 @@ where
         }
     }
 
-    /// Sets the number of workers. See [Workers](Server#workers) for more details.
+    #[doc = include_str!("docs/server/workers.md")]
     pub fn workers(mut self, num: usize) -> Self {
         self.workers = num;
         self
     }
 
-    /// Sets how long a graceful stop waits. See [Graceful shutdown](Server#graceful-shutdown) for
-    /// more details.
+    #[doc = include_str!("docs/server/shutdown_timeout.md")]
     pub fn shutdown_timeout(mut self, timeout: Duration) -> Self {
         self.shutdown_timeout = timeout;
         self
     }
 
-    /// Sets how long a client may take to send the headers of a request. See
-    /// [Connections](Server#connections) for more details.
+    #[doc = include_str!("docs/server/header_read_timeout.md")]
     pub fn header_read_timeout(mut self, timeout: impl Into<Option<Duration>>) -> Self {
         self.connections.header_read_timeout = timeout.into();
         self
     }
 
-    /// Sets the largest size of all the headers of a request together in bytes. See
-    /// [Connections](Server#connections) for more details.
+    #[doc = include_str!("docs/server/max_header_size.md")]
     pub fn max_header_size(mut self, bytes: usize) -> Self {
         self.connections.max_header_size = Some(bytes);
         self
     }
 
-    /// Sets how many requests one HTTP/2 connection may have in flight. See
-    /// [Connections](Server#connections) for more details.
+    #[doc = include_str!("docs/server/http2_max_concurrent_streams.md")]
     #[cfg(feature = "http2")]
     pub fn http2_max_concurrent_streams(mut self, max: u32) -> Self {
         self.connections.http2_max_concurrent_streams = max;
         self
     }
 
-    /// Sets how often an HTTP/2 client is pinged. See [Connections](Server#connections)
-    /// for more details.
+    #[doc = include_str!("docs/server/http2_keep_alive.md")]
     #[cfg(feature = "http2")]
     pub fn http2_keep_alive(mut self, interval: impl Into<Option<Duration>>) -> Self {
         self.connections.http2_keep_alive = interval.into();
         self
     }
 
-    /// Stops handling `SIGINT` and `SIGTERM`. See [Graceful shutdown](Server#graceful-shutdown) for
-    /// more details.
+    #[doc = include_str!("docs/server/disable_signal.md")]
     pub fn disable_signal(mut self) -> Self {
         if let ShutdownSignal::Os = self.shutdown_signal {
             self.shutdown_signal = ShutdownSignal::None;
@@ -289,15 +283,14 @@ where
         self
     }
 
-    /// Stops the server gracefully when `signal` returns. See
-    /// [Graceful shutdown](Server#graceful-shutdown) for more details.
+    #[doc = include_str!("docs/server/shutdown_signal.md")]
     pub fn shutdown_signal(mut self, signal: impl AsyncFnOnce() + Send + 'static) -> Self {
         self.shutdown_signal =
             ShutdownSignal::Custom(Box::new(move || Box::pin(async move { signal().await })));
         self
     }
 
-    /// Runs `task` alongside the server. See [Server tasks](Server#server-tasks) for more details.
+    #[doc = include_str!("docs/server/spawn.md")]
     #[track_caller]
     pub fn spawn<T, K>(self, task: T) -> Server<F, A, M, (B, PendingTask<T, K>)>
     where
@@ -319,14 +312,12 @@ where
         }
     }
 
-    /// Returns a [`Control`] that shuts the server down from any thread. See
-    /// [Graceful shutdown](Server#graceful-shutdown) for more details.
+    #[doc = include_str!("docs/server/control.md")]
     pub fn control(&self) -> Control {
         self.control.clone()
     }
 
-    /// Starts the server, and blocks until it has stopped. See the [`Server`] overview for more
-    /// details.
+    #[doc = include_str!("docs/server/run.md")]
     pub fn run(self)
     where
         A: IsBound,
