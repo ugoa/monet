@@ -2,11 +2,12 @@
 
 A middleware is an async function that gets the request and `next`, or a type that implements
 `Middleware`. `Router::wrap` applies it to the routes added before it, and the last `wrap` runs
-first. `Route::wrap` does the same for the methods of one route, so on `/posts` only `POST` needs a
-token.
+first. `Route::wrap` does the same for the methods of a single route, which is why only `POST`
+needs a token on `/posts`.
 
-A middleware can take states like a handler. `RateLimit` is one as another crate would ship it: it
-lists its states in `required_state`, so a server that lacks one doesn't start.
+A middleware can take states just like a handler. `RateLimit` is written the way another crate
+would ship it: it lists its states in `required_state`, so a server that's missing one won't
+start.
 
 ## Usage
 

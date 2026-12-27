@@ -23,7 +23,7 @@ use crate::{
 
 type RouteId = usize;
 
-/// Maps request paths to handlers. See [module docs](crate::router) for more details.
+/// Maps request paths to handlers. See the [module docs](crate::router) for more details.
 #[derive(Debug, Default)]
 pub struct Router {
     matcher: matchit::Router<RouteId>,
@@ -76,7 +76,7 @@ impl Router {
         Box::pin(Next::new(chain, state).run(req))
     }
 
-    /// Adds a route at `path`. See [Adding routes](crate::router#adding-routes) for more details.
+    #[doc = include_str!("docs/router/at.md")]
     pub fn at(self, path: &str, route: Route) -> Self {
         self.insert(path, Endpoint::Route(route))
     }
@@ -118,8 +118,7 @@ impl Router {
         self
     }
 
-    /// Combines the routes of `other` with this router. See
-    /// [Merging routers](crate::router#merging-routers) for more details.
+    #[doc = include_str!("docs/router/merge.md")]
     pub fn merge(mut self, other: Self) -> Self {
         match (self.has_custom_fallback(), other.has_custom_fallback()) {
             (false, false) => self.fallback = Chain::default(),
@@ -139,8 +138,7 @@ impl Router {
         self
     }
 
-    /// Mounts `other` under `prefix`. See [Nesting routers](crate::router#nesting-routers) for more
-    /// details.
+    #[doc = include_str!("docs/router/nest.md")]
     pub fn nest(mut self, prefix: &str, other: Self) -> Self {
         assert!(prefix.starts_with('/'));
         assert!(prefix.len() > 1);
@@ -181,8 +179,7 @@ impl Router {
         self
     }
 
-    /// Serves the files of a directory under `prefix`. See
-    /// [Serving files](crate::router#serving-files) for more details.
+    #[doc = include_str!("docs/router/serve_dir.md")]
     pub fn serve_dir(mut self, prefix: &str, serve_dir: ServeDir) -> Self {
         assert!(prefix.starts_with('/'));
 
@@ -205,8 +202,7 @@ impl Router {
         self
     }
 
-    /// Runs middleware around the routes added so far. See [Middleware](crate::router#middleware)
-    /// for more details.
+    #[doc = include_str!("docs/router/wrap.md")]
     pub fn wrap<M>(mut self, mw: impl IntoMiddleware<M>) -> Self {
         let mw: Rc<dyn ErasedMiddleware> = Rc::new(mw.into_middleware());
 
@@ -219,8 +215,7 @@ impl Router {
         self
     }
 
-    /// Sets the handler for paths that match no route. See [Fallback](crate::router#fallback) for
-    /// more details.
+    #[doc = include_str!("docs/router/fallback.md")]
     pub fn fallback<M>(mut self, handler: impl IntoHandler<M>) -> Self {
         assert!(
             !self.has_custom_fallback(),
@@ -451,8 +446,7 @@ impl Route {
         self
     }
 
-    /// Add middleware around the Method handlers added so far. See
-    /// [Middleware for one route](crate::router#middleware-for-one-route) for more details.
+    #[doc = include_str!("docs/router/route_wrap.md")]
     pub fn wrap<M>(mut self, mw: impl IntoMiddleware<M>) -> Self {
         let mw: Rc<dyn ErasedMiddleware> = Rc::new(mw.into_middleware());
         self.push(&mw);

@@ -1,7 +1,7 @@
 Turns the values that handlers return into HTTP responses.
 
 A handler can return any type that implements [`IntoResponse`]. monet implements it for the types
-that web apps return most often, and picks a fitting `Content-Type` for each:
+web apps return most often, each with a fitting `Content-Type`:
 
 ```rust
 use monet::http::StatusCode;
@@ -36,13 +36,13 @@ async fn login(_req: Request) -> Redirect {
 async fn ping(_req: Request) {}
 ```
 
-Bytes, such as a `Vec<u8>`, become `application/octet-stream`, and an `http::Response` that you
-build yourself is sent as it is.
+Bytes, such as a `Vec<u8>`, become `application/octet-stream`, and a hand-built `http::Response`
+is sent as it is.
 
 # Status codes and headers
 
-A tuple adds a status code, headers, or both, in front of any body. Headers come as an array of
-name and value pairs, and replace the body's own headers of the same name:
+A tuple puts a status code, headers, or both in front of any body. Headers come as an array of
+name and value pairs, and replace any header of the same name that the body set:
 
 ```rust
 use monet::http::{StatusCode, header};
@@ -61,12 +61,12 @@ async fn stylesheet(_req: Request) -> impl IntoResponse {
 }
 ```
 
-`impl IntoResponse` saves you from writing out the exact tuple type.
+`impl IntoResponse` saves writing out the exact tuple type.
 
 # Errors
 
-A handler that can fail returns this module's [`Result`], and uses `?` on anything that can become a
-response. The error is then sent instead of the normal response:
+A handler that can fail returns this module's [`Result`], and uses `?` on anything that can become
+a response. If something fails, the error is sent instead of the normal response:
 
 ```rust
 use monet::http::StatusCode;
@@ -87,13 +87,13 @@ async fn add(req: Request) -> Result<String> {
 }
 ```
 
-Each error type that monet returns, such as [`JsonError`](crate::error::JsonError) or
-[`PathError`](crate::error::PathError), already knows its status code and message. Your own error
-types work the same way once they implement [`IntoResponse`].
+Each error type from monet, such as [`JsonError`](crate::error::JsonError) or
+[`PathError`](crate::error::PathError), already knows its status code and message. An app's own
+error types work the same way once they implement [`IntoResponse`].
 
-# Your own types
+# App types
 
-Implementing [`IntoResponse`] lets a type of your app be returned from any handler:
+Once a type implements [`IntoResponse`], any handler can return it:
 
 ```rust
 use monet::http::StatusCode;

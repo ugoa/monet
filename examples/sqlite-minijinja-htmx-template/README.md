@@ -27,8 +27,8 @@ Water the plants
 ```
 
 The handler reads the form with `into_multipart_form`, into a struct with an `UploadedFile` field.
-The imported todos are ordinary todos, to edit, check and delete like the others. A file can hold
-at most 500 todos, within the 2 MiB body limit. One that has more adds nothing.
+The imported todos are ordinary todos, so they can be edited, checked and deleted like the others.
+A file can hold up to 500 todos, within the 2 MiB body limit. A file with more adds nothing.
 
 ```sh
 curl -F file=@todos.txt 127.0.0.1:9527/import

@@ -160,7 +160,7 @@ impl<F, M> Server<F, Unbound, M>
 where
     F: AppFactory<M>,
 {
-    /// Creates a server for an app factory. See the [`Server`] overview for more details.
+    #[doc = include_str!("docs/server/new.md")]
     pub fn new(factory: F) -> Self {
         Self {
             factory: Arc::new(factory),
@@ -188,7 +188,7 @@ where
     F: AppFactory<M>,
     B: PendingTasks,
 {
-    /// Listens on a TCP address. See [TCP](Server#tcp) for more details.
+    #[doc = include_str!("docs/server/bind.md")]
     pub fn bind<A2>(mut self, addr: A2) -> Server<F, Bound, M, B>
     where
         A2: ListenAddr,
@@ -198,7 +198,7 @@ where
         self.into_bound()
     }
 
-    /// Listens on a TCP address for HTTPS. See [HTTPS](Server#https) for more details.
+    #[doc = include_str!("docs/server/bind_tls.md")]
     #[cfg(feature = "tls")]
     pub fn bind_tls<A2>(
         mut self,
@@ -216,7 +216,7 @@ where
         self.into_bound()
     }
 
-    /// Listens on a Unix socket. See [Unix sockets](Server#unix-sockets) for more details.
+    #[doc = include_str!("docs/server/bind_unix.md")]
     #[cfg(unix)]
     pub fn bind_unix(mut self, path: impl Into<PathBuf>) -> Server<F, Bound, M, B> {
         self.listen.push(Listen::Unix(path.into()));
@@ -237,51 +237,87 @@ where
         }
     }
 
-    /// Sets the number of workers. See [Workers](Server#workers) for more details.
+    /// Sets the number of workers.
+    ///
+    /// By default, the server starts one worker for each CPU the process may use, so a container
+    /// with a CPU quota gets as many workers as its quota allows. When the workers fit the
+    /// machine's cores and there's no quota, each worker is pinned to a core of its own, so it
+    /// keeps its CPU cache warm. Under a quota, pinning would put all the containers on a machine
+    /// onto the same first few cores, so the workers run unpinned. A different number helps on a
+    /// machine that runs other services too. Each worker is a thread with its own runtime, and
+    /// serves the connections the server hands it from start to end.
     pub fn workers(mut self, num: usize) -> Self {
         self.workers = num;
         self
     }
 
-    /// Sets how long a graceful stop waits. See [Graceful shutdown](Server#graceful-shutdown) for
-    /// more details.
+    /// Sets how long a graceful stop waits before it stops whatever is left, 30 seconds by default.
+    ///
+    /// On `SIGINT` or `SIGTERM`, such as from `Ctrl+C` or a container that stops, the server stops
+    /// accepting connections, lets the requests in flight finish, and waits for worker tasks and
+    /// server tasks. A second signal stops it right away. A signal that arrives before every worker
+    /// has started ends the process at once, since a graceful stop would wait for an app factory
+    /// that may never return.
+    ///
+    /// [`Server::shutdown_signal`], [`Server::disable_signal`] and
+    /// [`Server::control`] change what starts the stop.
     pub fn shutdown_timeout(mut self, timeout: Duration) -> Self {
         self.shutdown_timeout = timeout;
         self
     }
 
-    /// Sets how long a client may take to send the headers of a request. See
-    /// [Connections](Server#connections) for more details.
+    /// Sets how long a client may take to send the headers of a request, 30 seconds by default.
+    ///
+    /// A slower client, whether by accident or to hold connections open, is disconnected without a
+    /// response. The clock also runs while a kept-alive connection waits for its next request, so
+    /// idle connections get closed after that time too. `None` turns the limit off. On a
+    /// [`Server::bind_tls`] listener, the limit covers the TLS handshake as well. An
+    /// HTTP/2 connection, which sends its requests side by side, is closed once it has had no
+    /// request in flight for that long, and a request that takes longer keeps it open.
     pub fn header_read_timeout(mut self, timeout: impl Into<Option<Duration>>) -> Self {
         self.connections.header_read_timeout = timeout.into();
         self
     }
 
-    /// Sets the largest size of all the headers of a request together in bytes. See
-    /// [Connections](Server#connections) for more details.
+    /// Sets how large a request's headers may be, all together, in bytes.
+    ///
+    /// A request with larger ones gets `431 Request Header Fields Too Large`. Raise it for clients
+    /// that send large cookies or tokens, or lower it to save memory. Without it, the limit is
+    /// about 400 KB for HTTP/1.1, which is also as high as it goes, and 16 KB for HTTP/2. HTTP/1.1
+    /// also counts the request line, and HTTP/2 adds 32 bytes for each header.
     pub fn max_header_size(mut self, bytes: usize) -> Self {
         self.connections.max_header_size = Some(bytes);
         self
     }
 
-    /// Sets how many requests one HTTP/2 connection may have in flight. See
-    /// [Connections](Server#connections) for more details.
+    /// Sets how many requests one HTTP/2 connection may have in flight at once, 200 by default. It
+    /// needs the `http2` feature.
+    ///
+    /// The server tells each client the limit, and a client at the limit waits for one request to
+    /// finish before it sends the next. All the requests of a connection run on one worker, so a
+    /// lower limit keeps one busy client from crowding out the worker's other connections.
     #[cfg(feature = "http2")]
     pub fn http2_max_concurrent_streams(mut self, max: u32) -> Self {
         self.connections.http2_max_concurrent_streams = max;
         self
     }
 
-    /// Sets how often an HTTP/2 client is pinged. See [Connections](Server#connections)
-    /// for more details.
+    /// Sets how often the server pings an HTTP/2 client, 60 seconds by default. It needs the
+    /// `http2` feature.
+    ///
+    /// A client that sends nothing, not even the answer to the ping, before the same time passes
+    /// again is disconnected, and its handlers are dropped. This catches clients that went away
+    /// without closing the connection while a request is in flight, such as a phone that lost its
+    /// network during a quiet gRPC stream. `None` turns the pings off.
     #[cfg(feature = "http2")]
     pub fn http2_keep_alive(mut self, interval: impl Into<Option<Duration>>) -> Self {
         self.connections.http2_keep_alive = interval.into();
         self
     }
 
-    /// Stops handling `SIGINT` and `SIGTERM`. See [Graceful shutdown](Server#graceful-shutdown) for
-    /// more details.
+    /// Stops handling `SIGINT` and `SIGTERM`, and leaves them to the rest of the process.
+    ///
+    /// That helps in tests and in apps that handle signals themselves.
     pub fn disable_signal(mut self) -> Self {
         if let ShutdownSignal::Os = self.shutdown_signal {
             self.shutdown_signal = ShutdownSignal::None;
@@ -289,15 +325,19 @@ where
         self
     }
 
-    /// Stops the server gracefully when `signal` returns. See
-    /// [Graceful shutdown](Server#graceful-shutdown) for more details.
+    /// Stops the server gracefully when an async closure or `async fn` returns, in place of
+    /// `SIGINT` and `SIGTERM`.
+    ///
+    /// It runs on a thread of its own, inside that thread's runtime, so its future doesn't need to
+    /// be `Send`, and it can use the runtime's signal and timer futures. See
+    /// [`Server::shutdown_timeout`] for what a graceful stop does.
     pub fn shutdown_signal(mut self, signal: impl AsyncFnOnce() + Send + 'static) -> Self {
         self.shutdown_signal =
             ShutdownSignal::Custom(Box::new(move || Box::pin(async move { signal().await })));
         self
     }
 
-    /// Runs `task` alongside the server. See [Server tasks](Server#server-tasks) for more details.
+    #[doc = include_str!("docs/server/spawn.md")]
     #[track_caller]
     pub fn spawn<T, K>(self, task: T) -> Server<F, A, M, (B, PendingTask<T, K>)>
     where
@@ -319,14 +359,15 @@ where
         }
     }
 
-    /// Returns a [`Control`] that shuts the server down from any thread. See
-    /// [Graceful shutdown](Server#graceful-shutdown) for more details.
+    #[doc = include_str!("docs/server/control.md")]
     pub fn control(&self) -> Control {
         self.control.clone()
     }
 
-    /// Starts the server, and blocks until it has stopped. See the [`Server`] overview for more
-    /// details.
+    /// Starts the server, and blocks the calling thread until the server has stopped.
+    ///
+    /// A server with nothing to listen on doesn't even compile, because only the `bind` methods
+    /// make `run` available.
     pub fn run(self)
     where
         A: IsBound,

@@ -2,8 +2,7 @@ use crate::{Middleware, Next, Request, Response};
 
 pub const DEFAULT_BODY_LIMIT: usize = 2 * 1024 * 1024;
 
-/// Sets the largest request body in bytes. See [Body size limit](crate::middleware#body-size-limit)
-/// for more details.
+#[doc = include_str!("../docs/middleware/body_limit.md")]
 #[derive(Clone, Copy, Debug)]
 pub struct BodyLimit(pub usize);
 

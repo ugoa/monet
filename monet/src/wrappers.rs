@@ -94,8 +94,8 @@ pub struct Redirect {
 }
 
 impl Redirect {
-    /// `303 See Other`: the client fetches `uri` with `GET`. This is the usual answer to a form
-    /// that was posted, so that reloading the page doesn't post the form again.
+    /// `303 See Other`: the client fetches `uri` with `GET`. It's the usual answer to a posted
+    /// form, so reloading the page doesn't post the form again.
     pub fn to(uri: impl Into<String>) -> Self {
         Self::new(http::StatusCode::SEE_OTHER, uri)
     }
@@ -106,8 +106,7 @@ impl Redirect {
         Self::new(http::StatusCode::TEMPORARY_REDIRECT, uri)
     }
 
-    /// `308 Permanent Redirect`: like [`temporary`](Self::temporary), and clients may remember
-    /// it.
+    /// `308 Permanent Redirect`: like [`Redirect::temporary`], but clients may remember it.
     pub fn permanent(uri: impl Into<String>) -> Self {
         Self::new(http::StatusCode::PERMANENT_REDIRECT, uri)
     }

@@ -1,6 +1,6 @@
 # Define a Handler
 
-The ways to define a handler:
+A handler can be defined in a few ways:
 
 - an async function, with or without states,
 - a closure, with or without states,

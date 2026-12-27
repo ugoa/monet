@@ -3,13 +3,13 @@ gRPC calls, served by plain handlers.
 A gRPC method is a `POST` route at `/<package>.<Service>/<Method>`. Its handler reads the message
 with [`Request::into_grpc`](crate::Request::into_grpc), or the messages of a client stream with
 [`Request::into_grpc_stream`](crate::Request::into_grpc_stream), and replies with a [`Reply`], a
-[`ReplyStream`] or a [`Status`].
-Handlers take states like any other handler, so a service can keep per-worker state such as an
-`Rc<RefCell<_>>`.
+[`ReplyStream`] or a [`Status`]. They take states like any other handler, so a service can keep
+per-worker state such as an `Rc<RefCell<_>>`.
 
 Messages are [prost](https://docs.rs/prost) types: generate them from `.proto` files with
-`prost-build`, or derive them as below. gRPC runs over HTTP/2, which this feature turns on; clients
-connect with TLS through [`Server::bind_tls`](crate::Server::bind_tls), or without it (h2c).
+`prost-build`, or derive them as below. gRPC runs over HTTP/2, which this feature turns on, and
+clients connect with TLS through [`Server::bind_tls`](crate::Server::bind_tls), or without it
+(h2c).
 
 ```rust
 use std::{cell::Cell, rc::Rc};
@@ -70,16 +70,15 @@ fn app() -> (Router, State) {
 }
 ```
 
-A gRPC call that gets a response that isn't gRPC, such as a 404 for a method that the service
-doesn't have, a rejection, or a handler's panic, gets a status instead, which gRPC clients read:
-`UNIMPLEMENTED` for the 404, and the HTTP status and text in its message.
+When a gRPC call would get a response that isn't gRPC, such as a 404 for a method the service
+doesn't have, a rejection, or a handler's panic, it gets a status instead, which gRPC clients can
+read: `UNIMPLEMENTED` for the 404, and otherwise the HTTP status and text in its message.
 
 # Trailers
 
-A call ends with trailers: its status, and pairs that a handler adds, such as totals that are only
-known once a stream ends. [`Reply::trailers`] and [`Status::trailers`] take pairs that are known
-up front. A [`ReplyStream`] takes a [`Trailers`] handle instead, which the stream fills while it
-runs:
+A call ends with trailers: its status, plus any pairs a handler adds, such as totals that are only
+known once a stream ends. [`Reply::trailers`] and [`Status::trailers`] take pairs known up front.
+A [`ReplyStream`] takes a [`Trailers`] handle instead, which the stream fills in as it runs:
 
 ```rust
 # use monet::{Control, Request, grpc::{ReplyStream, Trailers}, stream::{self, StreamExt}};
@@ -101,9 +100,9 @@ The status always wins over a pair of the same name, and an invalid pair ends th
 
 # Health checks
 
-[`Health`] is the standard health service of gRPC, `grpc.health.v1.Health`, which Kubernetes
-probes, Envoy and gRPC clients call. Merge its routes into the app, and set the status of each
-service; the whole server, `""`, starts as serving:
+[`Health`] is gRPC's standard health service, `grpc.health.v1.Health`, the one that Kubernetes
+probes, Envoy and gRPC clients call. Merge its routes into the app and set each service's status.
+The whole server, `""`, starts out as serving:
 
 ```rust
 use monet::{Router, Server, grpc::{Health, ServingStatus}};
@@ -118,14 +117,14 @@ status.set("", ServingStatus::NotServing);
 ```
 
 `Check` answers with the status, or `NOT_FOUND` for a service without one. `Watch` sends the status
-at once, then each change, and `SERVICE_UNKNOWN` until the service has a status.
+right away and then every change, with `SERVICE_UNKNOWN` until the service has a status.
 
 # Reflection
 
-[`Reflection`] is the standard reflection service of gRPC. Tools such as grpcurl, grpcui and
-Postman call it to learn the services and messages of a server, so their users need no `.proto`
-files. prost doesn't keep the descriptions of messages in the code it generates, so they come from
-a descriptor set that protoc writes beside the code:
+[`Reflection`] is gRPC's standard reflection service. Tools such as grpcurl, grpcui and Postman
+call it to learn a server's services and messages, so nobody needs the `.proto` files to try the
+API. prost doesn't keep message descriptions in the code it generates, so they come from a
+descriptor set that protoc writes next to the code:
 
 ```sh
 protoc --proto_path=proto --include_imports --descriptor_set_out=src/descriptors.bin greeter.proto
@@ -139,17 +138,17 @@ let reflection = Reflection::new(include_bytes!("descriptors.bin")).expect("a de
 let server = Server::new(move || Router::new().merge(reflection.router()));
 ```
 
-The service lists every service in the set. Reflection shows the whole API, so public servers often
+It lists every service in the set. Since reflection shows the whole API, public servers often
 leave it out.
 
 # Limits
 
 - The body limit applies to each message, and is 4 MiB without a
-  [`BodyLimit`](crate::middleware::BodyLimit), as in other gRPC servers.
+  [`BodyLimit`](crate::middleware::BodyLimit), like in other gRPC servers.
 - Compressed messages are refused with `UNIMPLEMENTED`, and replies are never compressed.
 - The client's deadline, from its `grpc-timeout` header, ends the call with `DEADLINE_EXCEEDED`:
-  a handler that is still running is dropped, and a reply stream ends at once. Keep long streams
+  a handler that's still running is dropped, and a reply stream ends at once. Keep long streams
   out of the [`Timeout`](crate::middleware::Timeout) middleware.
 - A [`ReplyStream`] given [`Control::shutdown_triggered`](crate::Control::shutdown_triggered) ends
-  with `UNAVAILABLE` when the server starts a graceful stop, which clients retry on another server.
-  A [`Reply`] still sends its message.
+  with `UNAVAILABLE` when the server starts a graceful stop, and clients retry that on another
+  server. A [`Reply`] still sends its message.

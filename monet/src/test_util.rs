@@ -65,7 +65,7 @@ pub fn validate(router: &Router, state: &State) -> Result<(), String> {
 ///
 /// Its state is the app's, with the [`Worker`] and [`Control`] that a worker adds, so a
 /// handler that spawns a background task works as it does in a server. The tasks wait until
-/// [`run_tasks`](Self::run_tasks) runs them.
+/// [`TestClient::run_tasks`] runs them.
 pub struct TestClient {
     router: Router,
     state: State,
@@ -77,7 +77,8 @@ impl TestClient {
     ///
     /// # Panics
     ///
-    /// If a route needs a state that the app doesn't provide, as a server does at start.
+    /// Panics if a route needs a state that the app doesn't provide, just like a server does at
+    /// startup.
     pub fn new(app: impl IntoApp) -> Self {
         let (router, mut state) = app.into_app();
         if !state.contains::<Control>() {
@@ -132,37 +133,37 @@ impl TestClient {
         }
     }
 
-    /// A `GET` request for `uri`. See [`request`](Self::request).
+    /// A `GET` request for `uri`. See [`TestClient::request`].
     pub fn get(&self, uri: &str) -> TestRequest<'_> {
         self.request(Method::GET, uri)
     }
 
-    /// A `POST` request for `uri`. See [`request`](Self::request).
+    /// A `POST` request for `uri`. See [`TestClient::request`].
     pub fn post(&self, uri: &str) -> TestRequest<'_> {
         self.request(Method::POST, uri)
     }
 
-    /// A `PUT` request for `uri`. See [`request`](Self::request).
+    /// A `PUT` request for `uri`. See [`TestClient::request`].
     pub fn put(&self, uri: &str) -> TestRequest<'_> {
         self.request(Method::PUT, uri)
     }
 
-    /// A `PATCH` request for `uri`. See [`request`](Self::request).
+    /// A `PATCH` request for `uri`. See [`TestClient::request`].
     pub fn patch(&self, uri: &str) -> TestRequest<'_> {
         self.request(Method::PATCH, uri)
     }
 
-    /// A `DELETE` request for `uri`. See [`request`](Self::request).
+    /// A `DELETE` request for `uri`. See [`TestClient::request`].
     pub fn delete(&self, uri: &str) -> TestRequest<'_> {
         self.request(Method::DELETE, uri)
     }
 
-    /// A `HEAD` request for `uri`. See [`request`](Self::request).
+    /// A `HEAD` request for `uri`. See [`TestClient::request`].
     pub fn head(&self, uri: &str) -> TestRequest<'_> {
         self.request(Method::HEAD, uri)
     }
 
-    /// An `OPTIONS` request for `uri`. See [`request`](Self::request).
+    /// An `OPTIONS` request for `uri`. See [`TestClient::request`].
     pub fn options(&self, uri: &str) -> TestRequest<'_> {
         self.request(Method::OPTIONS, uri)
     }

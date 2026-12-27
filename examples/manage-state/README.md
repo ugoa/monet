@@ -1,8 +1,9 @@
 # Manage State
 
 Each worker builds its state in the app factory, which can be async. A state that all workers
-share is a clone of one `Arc`, and must be `Send` and `Sync`. A state that each worker owns needs no
-lock. A module can bring its own router and state, which `merge` adds to the app's.
+share is a clone of one `Arc`, so it has to be `Send` and `Sync`. A state that each worker owns
+needs no lock at all. A module can also bring its own router and state, which `merge` adds to the
+app's.
 
 ## Usage
 
@@ -12,7 +13,7 @@ cargo run -p manage-state
 
 ## Try it
 
-Each curl opens a connection, and connections go to the two workers in turn:
+Each curl opens a new connection, and connections go to the two workers in turn:
 
 ```sh
 curl 127.0.0.1:9527/

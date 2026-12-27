@@ -17,7 +17,7 @@ The server listens on `127.0.0.1:9527`, with HTTP/2 without TLS (h2c).
 ## Try it
 
 With [grpcurl](https://github.com/fullstorydev/grpcurl). The server has the reflection service, so
-grpcurl learns the services and messages from it and needs no `.proto` files:
+grpcurl learns the services and messages from it, without any `.proto` files:
 
 ```sh
 # the services, and the methods and messages of one
@@ -40,11 +40,11 @@ grpcurl -plaintext -max-time 1 -d '{"name": "Ada"}' 127.0.0.1:9527 greeter.Greet
 grpcurl -plaintext -d '{"name": "Ada"} {"name": "Bob"}' 127.0.0.1:9527 greeter.Greeter/Chat
 ```
 
-A method that the service doesn't have gets `UNIMPLEMENTED`.
+A method the service doesn't have gets `UNIMPLEMENTED`.
 
 `-max-time` sends the deadline in the `grpc-timeout` header. The server ends the call at that
-deadline too, so `Countdown` stops its stream and doesn't keep working for a client that left. The
-handler needs no code for it.
+deadline too, so `Countdown` stops its stream instead of working on for a client that's gone, and
+the handler needs no code for it.
 
 Each call also ends with trailers, which `grpcurl -v` shows under "Response trailers received":
 `x-worker-greetings` on `SayHello`, `x-invalid-field` on its error, and `x-answered` on `Chat`,
@@ -52,7 +52,8 @@ which is counted while the stream runs.
 
 ### Health checks
 
-The standard health service, which load balancers and Kubernetes probes call, is built into monet:
+The standard health service, the one load balancers and Kubernetes probes call, is built into
+monet:
 
 ```sh
 # the whole server: SERVING
@@ -69,10 +70,10 @@ grpcurl -plaintext -d '{"service": "greeter.Greeter"}' 127.0.0.1:9527 grpc.healt
 
 `src/greeter.rs` holds the messages of `proto/greeter.proto` as prost types. It was generated with
 `protoc` and the [protoc-gen-prost](https://github.com/neoeinstein/protoc-gen-prost) plugin. To
-generate it again, install these tools, and run them from this folder:
+generate it again, install these tools and run them from this folder:
 
 ```sh
-brew install protobuf            # protoc; or your system's package manager
+brew install protobuf            # protoc, or from the system's package manager
 cargo install protoc-gen-prost   # the plugin that writes prost code
 
 cd examples/grpc
@@ -82,9 +83,9 @@ protoc --proto_path=proto --prost_out=src --prost_opt=flat_output_dir greeter.pr
 * `flat_output_dir` writes `src/greeter.rs` directly, instead of into a `greeter/` folder.
 
 The reflection service reads `src/descriptors.bin`, the descriptions of both `.proto` files.
-`proto/health.proto` has the messages of the health service that monet has built in, so it is only
-in the descriptions, not in the generated code. After a change to a `.proto` file, write the
-descriptions again:
+`proto/health.proto` has the messages of monet's built-in health service, so it's only in the
+descriptions, not in the generated code. After a change to a `.proto` file, write the descriptions
+again:
 
 ```sh
 protoc --proto_path=proto --include_imports --descriptor_set_out=src/descriptors.bin \

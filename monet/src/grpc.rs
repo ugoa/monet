@@ -40,7 +40,7 @@ pub(crate) const DEFAULT_MESSAGE_LIMIT: usize = 4 * 1024 * 1024;
 /// Each message starts with one byte that says if it is compressed, then four for its length.
 const PREFIX_LEN: usize = 5;
 
-/// The status codes of gRPC for a call that fails. OK isn't one of them: a call that succeeds ends
+/// gRPC's status codes for a call that fails. OK isn't one of them, since a call that succeeds ends
 /// with OK on its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Code {
@@ -62,8 +62,8 @@ pub enum Code {
     Unauthenticated = 16,
 }
 
-/// An error that ends a call: its code is never OK. The client gets the code, the message and the
-/// trailers.
+/// An error that ends a call, so its code is never OK. The client gets the code, the message and
+/// the trailers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Status {
     pub code: Code,
@@ -186,7 +186,8 @@ impl<T: Message + 'static> IntoResponse for Reply<T> {
     }
 }
 
-/// A reply that sends the messages of a stream. An error ends it with that status.
+/// A reply that sends the messages of a stream. If the stream yields an error, the reply ends with
+/// that status.
 #[must_use]
 pub struct ReplyStream {
     messages: LocalBoxStream<'static, Result<Bytes, Status>>,
@@ -195,10 +196,10 @@ pub struct ReplyStream {
 }
 
 impl ReplyStream {
-    /// Sends `messages` until they end or `until` resolves, which ends the reply with
-    /// `UNAVAILABLE`. Pass [`Control::shutdown_triggered`](crate::Control::shutdown_triggered) so
-    /// that the reply ends when the server starts a graceful stop, or [`std::future::pending`] to
-    /// let `messages` decide when to end.
+    /// Sends `messages` until they run out or `until` resolves, which ends the reply with
+    /// `UNAVAILABLE`. Pass [`Control::shutdown_triggered`](crate::Control::shutdown_triggered) to
+    /// end the reply when the server starts a graceful stop, or [`std::future::pending`] to let
+    /// `messages` decide when to end.
     pub fn new<T: Message + 'static>(
         messages: impl Stream<Item = Result<T, Status>> + 'static,
         until: impl Future<Output = ()> + 'static,
@@ -210,7 +211,7 @@ impl ReplyStream {
         }
     }
 
-    /// Sends the pairs of `trailers` after the last message, as they are when the stream ends.
+    /// Sends the pairs in `trailers` after the last message, as they are when the stream ends.
     pub fn trailers(mut self, trailers: Trailers) -> Self {
         self.trailers = trailers;
         self
@@ -244,8 +245,8 @@ fn reply(
     (headers, Body::new(body)).into_response()
 }
 
-/// Pairs that a [`ReplyStream`] sends after its last message. Its clones share the pairs, so a
-/// stream can add them while it runs. Pairs added after the stream ends are lost.
+/// Pairs that a [`ReplyStream`] sends after its last message. All clones share the same pairs, so a
+/// stream can add to them while it runs. Pairs added after the stream ends are lost.
 #[derive(Clone, Debug)]
 pub struct Trailers(Rc<RefCell<Pairs>>);
 

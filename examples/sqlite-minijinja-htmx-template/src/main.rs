@@ -85,7 +85,7 @@ fn parse_todo_list(text: &str) -> Result<Vec<String>, String> {
     }
 }
 
-/// Each field is a template variable
+/// Each field is a template variable.
 #[derive(Serialize)]
 struct TodoList {
     todos: Vec<Todo>,

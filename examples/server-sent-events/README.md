@@ -1,6 +1,7 @@
 # Server-Sent Events
 
-Responses that stream: server-sent events with `Sse`, and a plain body with `Body::from_stream`.
+Two kinds of streaming response: server-sent events with `Sse`, and a plain body with
+`Body::from_stream`.
 
 ## Usage
 
@@ -21,6 +22,6 @@ curl -N 127.0.0.1:9527/clock # an event every second, and a comment after 5s of 
 curl -N 127.0.0.1:9527/lines # five lines, one every half second
 ```
 
-The clock never ends on its own, but it gets `control.shutdown_triggered()`, so it ends when the
-server starts a graceful stop, and Ctrl-C doesn't wait for open pages. The browser then reconnects,
-and once the server is back, it continues from the last event ID that it saw.
+The clock never ends on its own, but it gets `control.shutdown_triggered()`, so it ends as soon as
+the server starts a graceful stop, and Ctrl-C doesn't have to wait for open pages. The browser
+then reconnects, and once the server is back, it picks up from the last event ID it saw.

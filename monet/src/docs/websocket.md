@@ -3,8 +3,8 @@ at any time. It needs the `websocket` feature.
 
 In the browser, `new WebSocket("ws://localhost:3000/echo")` opens the connection. On the server, a
 handler checks the handshake with [`Request::into_websocket`](crate::Request::into_websocket), and
-answers with the response that [`WebSocketUpgrade::on_upgrade`] returns. Once that response is
-sent, the callback runs with the open [`WebSocket`]:
+answers with the response that [`WebSocketUpgrade::on_upgrade`] returns. As soon as that response
+is sent, the callback runs with the open [`WebSocket`]:
 
 ```rust,no_run
 use monet::{
@@ -26,8 +26,8 @@ async fn echo(req: Request) -> Result<Response> {
 }
 ```
 
-The callback runs on the worker that served the request, and it can take the worker's states as
-references after the socket, just like a handler does:
+The callback runs on the worker that served the request, and can take the worker's states as
+references after the socket, just like a handler:
 
 ```rust,no_run
 use std::cell::Cell;
@@ -48,14 +48,14 @@ async fn chat(req: Request) -> Result<Response> {
 # Options
 
 [`WebSocketUpgrade`] lets the handler pick a subprotocol from the ones the client offers, limit the
-size of a message, and send pings at an interval to find clients that went away without closing. Once the server
-starts a graceful stop, [`WebSocket::shutdown_triggered`] resolves, and the callback can say goodbye
-and end the socket with [`WebSocket::close`].
+size of a message, and send pings at an interval to catch clients that went away without closing.
+Once the server starts a graceful stop, [`WebSocket::shutdown_triggered`] resolves, and the
+callback can say goodbye and end the socket with [`WebSocket::close`].
 
 # Security
 
-Browsers let any website open a WebSocket to any server, and they send along the user's cookies.
-A socket that relies on cookies should therefore check which site the page came from, with
+Browsers let any website open a WebSocket to any server, and they send the user's cookies along.
+So a socket that relies on cookies should check which site the page came from, with
 [`WebSocketUpgrade::allowed_origins`]:
 
 ```rust,no_run
@@ -69,9 +69,9 @@ async fn live(req: Request) -> Result<Response> {
 
 # HTTP/2
 
-With the `http2` feature, a client may also open a WebSocket over HTTP/2 (RFC 8441), with a
-`CONNECT` request that monet routes as a `GET`. The socket is then one stream of the connection,
-which keeps serving other requests next to it.
+With the `http2` feature, a client can also open a WebSocket over HTTP/2 (RFC 8441), with a
+`CONNECT` request that monet routes as a `GET`. The socket is then just one stream of the
+connection, which keeps serving other requests next to it.
 
 The message types come from [tungstenite](https://docs.rs/tungstenite), and this module re-exports
 the ones a handler needs, such as [`Message`] and [`CloseFrame`].

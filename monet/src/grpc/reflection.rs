@@ -10,9 +10,9 @@ use prost::Message;
 use super::{Code, ReplyStream};
 use crate::{Control, Request, Router, router::post};
 
-/// The standard reflection service of gRPC, which tools such as grpcurl, grpcui and Postman call
-/// to learn the services, methods and messages of a server, so that they need no `.proto` files.
-/// It serves both `grpc.reflection.v1` and the older `grpc.reflection.v1alpha`.
+/// gRPC's standard reflection service, which tools such as grpcurl, grpcui and Postman call to
+/// learn a server's services, methods and messages, so nobody needs the `.proto` files. It serves
+/// both `grpc.reflection.v1` and the older `grpc.reflection.v1alpha`.
 #[derive(Clone)]
 pub struct Reflection(Arc<Index>);
 
@@ -28,9 +28,9 @@ struct Index {
 }
 
 impl Reflection {
-    /// Reads a descriptor set, the bytes of a `FileDescriptorSet`, such as the file that
-    /// `protoc --include_imports --descriptor_set_out=FILE` writes. Without `--include_imports`,
-    /// tools can't see the files that the `.proto` files import.
+    /// Reads a descriptor set, the bytes of a `FileDescriptorSet`, such as the file that `protoc
+    /// --include_imports --descriptor_set_out=FILE` writes. Without `--include_imports`, tools
+    /// can't see the files that the `.proto` files import.
     pub fn new(descriptor_set: &[u8]) -> Result<Self, prost::DecodeError> {
         let set = FileSet::decode(descriptor_set)?;
         let mut index = Index {
@@ -67,7 +67,7 @@ impl Reflection {
         Ok(Self(Arc::new(index)))
     }
 
-    /// The `ServerReflectionInfo` routes of both versions, to merge into the app's router.
+    /// Returns the `ServerReflectionInfo` routes of both versions, to merge into the app's router.
     pub fn router(&self) -> Router {
         let (v1, v1alpha) = (self.clone(), self.clone());
         Router::new()

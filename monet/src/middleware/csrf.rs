@@ -2,21 +2,20 @@ use crate::{Middleware, Next, Request, Response, error::reject};
 use http::{Method, StatusCode, Uri, header, uri::Authority};
 use tracing::trace;
 
-/// Refuses requests that pages on other sites send in the name of a logged-in user. See
-/// [CSRF](crate::middleware#csrf) for more details.
+#[doc = include_str!("../docs/middleware/csrf.md")]
 #[derive(Clone, Debug, Default)]
 pub struct Csrf {
     origins: Vec<String>,
 }
 
 impl Csrf {
-    /// Creates a new `Csrf` Middleware with no trusted origins.
+    /// Creates a `Csrf` that trusts no other origin.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Other origins whose page may send requests, such as `"https://app.example.com"`, compared
-    /// case-insensitively.
+    /// Trusts pages on these other origins to send requests, such as `"https://app.example.com"`,
+    /// ignoring case.
     ///
     /// # Panics
     ///
@@ -69,7 +68,7 @@ impl Csrf {
             };
         }
 
-        // sec-fetch-site is non-exist at this point
+        // There's no `Sec-Fetch-Site` from here on.
         let Some(origin) = origin_opt else {
             trace!(
                 "request passed: neither sec-fetch-site nor origin header (same-origin or not a browser request)"

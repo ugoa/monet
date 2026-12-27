@@ -61,7 +61,7 @@ enum ServeVariant {
     },
 }
 
-/// The precompressed files that a [`ServeDir`] looks for, next to each file.
+/// The precompressed copies a [`ServeDir`] looks for, next to each file.
 #[derive(Clone, Copy, Debug, Default)]
 struct PrecompressedVariants {
     gzip: bool,
@@ -130,7 +130,7 @@ impl ServeVariant {
 }
 
 impl ServeDir {
-    /// Create a new [`ServeDir`].
+    /// Creates a `ServeDir` that serves the files in `path`.
     pub fn new<P>(path: P) -> Self
     where
         P: AsRef<Path>,
@@ -208,26 +208,22 @@ impl ServeDir {
         self
     }
 
-    /// Configure whether syntactically valid multi-range requests should be ignored.
+    /// Ignores requests for several byte ranges at once.
     ///
-    /// When enabled, a request containing multiple byte ranges is served as a normal full
-    /// response with status `200 OK`, as if the `Range` header were absent. This check happens
-    /// before semantic range validation, so overlapping or otherwise unsatisfiable multi-range
-    /// requests are also ignored. Malformed range headers, which include reversed ranges such as
-    /// `bytes=3-1`, and unsatisfiable single-range requests still result in
-    /// `416 Range Not Satisfiable`.
+    /// With this on, a request for several ranges gets the whole file with `200 OK`, as if it had
+    /// no `Range` header. The check comes before the ranges themselves are checked, so overlapping
+    /// or otherwise unsatisfiable multi-range requests are ignored too. A malformed `Range` header,
+    /// including a reversed range like `bytes=3-1`, or a single range that can't be satisfied still
+    /// gets `416 Range Not Satisfiable`.
     ///
-    /// Defaults to `false`.
+    /// It's off by default.
     pub fn ignore_multi_range_requests(mut self, ignore: bool) -> Self {
         self.ignore_multi_range_requests = ignore;
         self
     }
 
-    /// If the requested path is a directory append `index.html`.
-    ///
-    /// This is useful for static sites.
-    ///
-    /// Defaults to `true`.
+    /// Serves a directory's `index.html` when the request is for the directory itself, which is
+    /// what static sites usually want. It's on by default.
     pub fn append_index_html_on_directories(mut self, append: bool) -> Self {
         match &mut self.variant {
             ServeVariant::Directory {
@@ -241,13 +237,10 @@ impl ServeDir {
         }
     }
 
-    /// Whether to redirect directory requests without a trailing slash.
-    ///
-    /// When enabled, a request to `/dir` redirects to `/dir/`. When disabled,
-    /// `/dir/index.html` is served directly at `/dir` if
-    /// [`append_index_html_on_directories`](Self::append_index_html_on_directories) is enabled.
-    ///
-    /// Defaults to `true`.
+    /// Redirects a request for a directory without a trailing slash, so `/dir` goes to `/dir/`.
+    /// With this off, `/dir` gets `/dir/index.html` right away, as long as
+    /// [`ServeDir::append_index_html_on_directories`] is on. It's on
+    /// by default.
     pub fn redirect_to_trailing_slash(mut self, redirect: bool) -> Self {
         match &mut self.variant {
             ServeVariant::Directory {
@@ -261,9 +254,8 @@ impl ServeDir {
         }
     }
 
-    /// If the requested path doesn't specify a file extension, append `.html`.
-    ///
-    /// Defaults to `false`.
+    /// Adds `.html` to a request path that has no file extension, so `/about` serves `about.html`.
+    /// It's off by default.
     pub fn html_as_default_extension(mut self, append: bool) -> Self {
         match &mut self.variant {
             ServeVariant::Directory {
@@ -277,9 +269,7 @@ impl ServeDir {
         }
     }
 
-    /// Sets how many bytes of a file are read and sent at a time.
-    ///
-    /// The default is 256 KiB.
+    /// Sets how many bytes of a file are read and sent at a time, 256 KiB by default.
     pub fn with_buf_chunk_size(mut self, chunk_size: NonZeroUsize) -> Self {
         self.buf_chunk_size = chunk_size;
         self

@@ -12,8 +12,7 @@ const X_REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
 
 type MakeId = Box<dyn Fn(&Request) -> String>;
 
-/// Gives each request an id, which its log lines carry and its response sends back. See
-/// [Request id](crate::middleware#request-id) for more details.
+#[doc = include_str!("../docs/middleware/request_id.md")]
 pub struct RequestId {
     make_id: MakeId,
 }
@@ -32,7 +31,7 @@ impl RequestId {
         }
     }
 
-    /// User defined method to makes ids, such as UUIDs. It's only called when a request doesn't
+    /// User-defined method to make ids, such as UUIDs. It's only called when a request doesn't
     /// bring its own `x-request-id`. If it returns something that isn't a valid id, the request
     /// goes without one and an error shows up in the logs.
     pub fn make_id(mut self, make_id: impl Fn(&Request) -> String + 'static) -> Self {

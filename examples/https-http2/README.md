@@ -18,7 +18,7 @@ TLS_CERT=fullchain.pem TLS_KEY=privkey.pem cargo run -p https-http2
 
 ## Try it
 
-Open https://localhost:9443 and http://localhost:9527. The page sends 24 requests of 200 ms each:
+Open https://localhost:9443 and http://localhost:9527. The page sends 24 requests of 200 ms each.
 HTTP/2 runs them side by side on one connection in about 200 ms, while HTTP/1.1 needs 6
 connections and about 800 ms.
 
@@ -28,5 +28,6 @@ curl -skZ --http1.1 'https://localhost:9443/slow/[1-24]' | sort | uniq -c       
 curl -sZ --http2-prior-knowledge 'http://localhost:9527/slow/[1-24]' | sort | uniq -c   # h2c
 ```
 
-For a certificate that browsers trust locally, make one with [mkcert](https://github.com/FiloSottile/mkcert):
+For a certificate that local browsers trust, make one with
+[mkcert](https://github.com/FiloSottile/mkcert):
 `mkcert -install && mkcert -cert-file cert.pem -key-file key.pem localhost 127.0.0.1`.

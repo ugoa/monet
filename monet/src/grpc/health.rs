@@ -27,9 +27,9 @@ impl ServingStatus {
     }
 }
 
-/// The standard health service of gRPC, `grpc.health.v1.Health`, which load balancers and
-/// Kubernetes probes call. Its clones share the statuses, so a status set on any thread reaches
-/// every worker.
+/// gRPC's standard health service, `grpc.health.v1.Health`, which load balancers and Kubernetes
+/// probes call. All clones share the same statuses, so a status set on any thread reaches every
+/// worker.
 #[derive(Clone)]
 pub struct Health(Arc<Mutex<Statuses>>);
 
@@ -41,7 +41,7 @@ struct Statuses {
 }
 
 impl Health {
-    /// A health service that reports the whole server, the service `""`, as serving.
+    /// Creates a health service that reports the whole server, the service `""`, as serving.
     pub fn new() -> Self {
         let health = Self(Arc::default());
         health.set("", ServingStatus::Serving);
@@ -57,7 +57,7 @@ impl Health {
             .retain(|watcher| watcher.unbounded_send(()).is_ok());
     }
 
-    /// The `Check` and `Watch` routes, to merge into the app's router.
+    /// Returns the `Check` and `Watch` routes, to merge into the app's router.
     pub fn router(&self) -> Router {
         let (check, watch) = (self.clone(), self.clone());
         Router::new()
