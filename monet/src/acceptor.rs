@@ -229,7 +229,7 @@ impl Acceptor {
         }
 
         let shutdown_token = Token(usize::MAX);
-        control.set_waker(Waker::new(poll.registry(), shutdown_token)?);
+        control.set_shutdown_waker(Waker::new(poll.registry(), shutdown_token)?);
 
         let mut events = Events::with_capacity(listeners.len() + 1);
         let mut ready: Vec<usize> = Vec::new();

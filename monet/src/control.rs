@@ -35,7 +35,7 @@ impl Control {
             workers_ready: Event::new(),
             shutdown_triggered: Event::new(),
             shutdown_forced: Event::new(),
-            waker: OnceLock::new(),
+            shutdown_waker: OnceLock::new(),
         }))
     }
 
@@ -44,7 +44,7 @@ impl Control {
     /// nothing.
     pub fn trigger_shutdown(&self) {
         self.0.shutdown_triggered.fire();
-        if let Some(waker) = self.0.waker.get() {
+        if let Some(waker) = self.0.shutdown_waker.get() {
             let _ = waker.wake();
         }
     }
@@ -87,8 +87,8 @@ impl Control {
     }
 
     /// Sets the waker that `trigger_shutdown` uses to wake the acceptor.
-    pub(crate) fn set_waker(&self, waker: mio::Waker) {
-        let _ = self.0.waker.set(waker);
+    pub(crate) fn set_shutdown_waker(&self, waker: mio::Waker) {
+        let _ = self.0.shutdown_waker.set(waker);
     }
 
     /// Whether both control the same server.
@@ -113,7 +113,7 @@ struct ControlInner {
     workers_ready: Event,
     shutdown_triggered: Event,
     shutdown_forced: Event,
-    waker: OnceLock<mio::Waker>,
+    shutdown_waker: OnceLock<mio::Waker>,
 }
 
 type EventReceiver = Shared<oneshot::Receiver<()>>;
