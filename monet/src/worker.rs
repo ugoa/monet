@@ -219,7 +219,7 @@ pub fn run<R>(
     ready_tx: std::sync::mpsc::Sender<()>,
     control: &Control,
     timeout: Duration,
-    config: ConnectionConfig,
+    conn_config: ConnectionConfig,
 ) where
     R: IntoApp,
 {
@@ -300,7 +300,7 @@ pub fn run<R>(
                         &router,
                         &state,
                         drain.clone(),
-                        config,
+                        conn_config,
                         (worker_id, &request_counter),
                     );
                     connections.insert(AssertUnwindSafe(conn).catch_unwind());
