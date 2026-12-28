@@ -238,15 +238,25 @@ impl Acceptor {
             if control.is_shutdown_triggered() {
                 return Ok(());
             }
-            // Readiness is edge-triggered, so a listener that failed gets no new event for the
-            // connections still in its queue. Retry it at once.
-            let timeout = (!failed.is_empty()).then_some(Duration::ZERO);
+
+            // Readiness is edge-triggered, so a previously failed listener won't be notified again
+            // unless a new connection arrives. To accept the connections still waiting, set the timeout
+            // to 0 so poll() returns immediately and listener.accept() can be retried.
+            let timeout: Option<Duration> = (!failed.is_empty()).then_some(Duration::ZERO);
+
+            // Sleep until:
+            //  - a listener has a connection,
+            //  - the shutdown waker fires,
+            //  - a signal fired
+            // Or returns without sleeping when there are failed listeners waiting to retry.
             match poll.poll(&mut events, timeout) {
                 Ok(()) => (),
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                 Err(e) => return Err(e),
             }
+
             ready.extend(events.iter().map(|event| event.token().0));
+            // All failed events are moved into ready, and the list is cleared up.
             ready.append(&mut failed);
             for key in ready.drain(..) {
                 let Some(listener) = listeners.get(key) else {
@@ -280,7 +290,7 @@ impl Acceptor {
         }
     }
 
-    // Sends the connection to the workers in turn. A worker that has stopped is dropped from the
+    // Sends the connection to the workers in turn. A worker failed to receive is removed from the
     // list, and the next one gets the connection. Returns false when no worker is left.
     fn dispatch(&mut self, mut stream: Stream) -> bool {
         while !self.workers.is_empty() {
