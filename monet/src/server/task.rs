@@ -63,7 +63,7 @@ pub struct PendingTask<J, K>(
 #[doc(hidden)]
 pub struct FutureMarker;
 #[doc(hidden)]
-pub struct NoStateMarker;
+pub struct NoArgsMarker;
 #[doc(hidden)]
 pub struct ControlMarker;
 
@@ -93,7 +93,7 @@ where
     }
 }
 
-impl<F> IntoServerTask<NoStateMarker> for F
+impl<F> IntoServerTask<NoArgsMarker> for F
 where
     F: AsyncFnOnce(),
 {
