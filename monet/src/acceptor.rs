@@ -52,10 +52,10 @@ fn bind(addr: SocketAddr) -> io::Result<TcpListener> {
     Ok(TcpListener::from_std(socket.into()))
 }
 
-/// Listens on the Unix socket file at `path`.
+/// Listens on the Unix socket at `path`.
 #[cfg(unix)]
 pub(super) fn bind_unix(path: &Path) -> UnixListener {
-    let bind_socket_file = || -> io::Result<UnixListener> {
+    let bind_unix_socket = || -> io::Result<UnixListener> {
         let stale_socket = fs::symlink_metadata(path)
             .is_ok_and(|meta| meta.file_type().is_socket())
             && UnixStream::connect(path)
@@ -70,7 +70,7 @@ pub(super) fn bind_unix(path: &Path) -> UnixListener {
         Ok(UnixListener::from_std(socket.into()))
     };
 
-    bind_socket_file().unwrap_or_else(|e| panic!("cannot listen on {}: {e}", path.display()))
+    bind_unix_socket().unwrap_or_else(|e| panic!("cannot listen on {}: {e}", path.display()))
 }
 
 pub(super) enum Listener {
