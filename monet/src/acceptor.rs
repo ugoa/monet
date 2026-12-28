@@ -290,8 +290,8 @@ impl Acceptor {
         }
     }
 
-    // Sends the connection to the workers in turn. A worker failed to receive is removed from the
-    // list, and the next one gets the connection. Returns false when no worker is left.
+    /// Sends the connection to the workers in turn. A worker failed to receive is removed from the
+    /// list, and the next one gets the connection. Returns false when no worker is left.
     fn dispatch(&mut self, mut stream: Stream) -> bool {
         while !self.workers.is_empty() {
             let i = self.next % self.workers.len();
