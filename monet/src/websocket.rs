@@ -569,9 +569,9 @@ pub struct SocketCallback {
 }
 
 #[doc(hidden)]
-pub struct NoStateCallback;
+pub struct NoStateMarker;
 #[doc(hidden)]
-pub struct StateCallback<T>(PhantomData<fn() -> T>);
+pub struct StateMarker<T>(PhantomData<fn() -> T>);
 
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
@@ -585,7 +585,7 @@ pub trait IntoSocketCallback<M>: 'static {
     fn into_callback(self) -> SocketCallback;
 }
 
-impl<F> IntoSocketCallback<NoStateCallback> for F
+impl<F> IntoSocketCallback<NoStateMarker> for F
 where
     F: AsyncFnOnce(WebSocket) + 'static,
 {
@@ -599,7 +599,7 @@ where
 
 macro_rules! impl_socket_callback {
     ($($a:ident),+) => {
-        impl<F, $($a),+> IntoSocketCallback<StateCallback<($($a,)+)>> for F
+        impl<F, $($a),+> IntoSocketCallback<StateMarker<($($a,)+)>> for F
         where
             F: AsyncFnOnce(WebSocket, $(&$a),+) + 'static,
             $($a: 'static,)+

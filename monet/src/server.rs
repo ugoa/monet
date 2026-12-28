@@ -101,10 +101,10 @@ impl Listen {
 }
 
 #[doc(hidden)]
-pub struct SyncFactory;
+pub struct SyncFactoryMarker;
 
 #[doc(hidden)]
-pub struct AsyncFactory;
+pub struct AsyncFactoryMarker;
 
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
@@ -119,7 +119,7 @@ pub trait AppFactory<M>: Send + Sync + 'static {
     fn build(&self) -> impl Future<Output = Self::App>;
 }
 
-impl<R, F> AppFactory<SyncFactory> for F
+impl<R, F> AppFactory<SyncFactoryMarker> for F
 where
     R: IntoApp,
     F: Send + Sync + 'static + Fn() -> R,
@@ -131,7 +131,7 @@ where
     }
 }
 
-impl<R, F> AppFactory<AsyncFactory> for F
+impl<R, F> AppFactory<AsyncFactoryMarker> for F
 where
     R: IntoApp,
     F: Send + Sync + 'static + AsyncFn() -> R,
@@ -144,7 +144,7 @@ where
 }
 
 #[doc = include_str!("docs/server.md")]
-pub struct Server<F, A = Unbound, M = SyncFactory, B = ()> {
+pub struct Server<F, A = Unbound, M = SyncFactoryMarker, B = ()> {
     factory: Arc<F>,
     listen: Vec<Listen>,
     workers: usize,

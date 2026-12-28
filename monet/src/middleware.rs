@@ -112,11 +112,11 @@ impl<'a> Next<'a> {
 }
 
 #[doc(hidden)]
-pub struct Custom;
+pub struct CustomMarker;
 #[doc(hidden)]
-pub struct Plain;
+pub struct NoStateMarker;
 #[doc(hidden)]
-pub struct WithState<T>(PhantomData<fn() -> T>);
+pub struct StateMarker<T>(PhantomData<fn() -> T>);
 
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
@@ -132,7 +132,7 @@ pub trait IntoMiddleware<M>: 'static {
     fn into_middleware(self) -> Self::Middleware;
 }
 
-impl<M: Middleware> IntoMiddleware<Custom> for M {
+impl<M: Middleware> IntoMiddleware<CustomMarker> for M {
     type Middleware = M;
 
     fn into_middleware(self) -> M {
@@ -157,7 +157,7 @@ where
     }
 }
 
-impl<F, Resp> IntoMiddleware<Plain> for F
+impl<F, Resp> IntoMiddleware<NoStateMarker> for F
 where
     F: 'static + AsyncFn(Request, Next<'_>) -> Resp,
     Resp: IntoResponse,
@@ -194,7 +194,7 @@ macro_rules! impl_middleware {
             }
         }
 
-        impl<F, Resp, $($s),+> IntoMiddleware<WithState<($($s,)+)>> for F
+        impl<F, Resp, $($s),+> IntoMiddleware<StateMarker<($($s,)+)>> for F
         where
             F: 'static + AsyncFn(Request, Next<'_>, $(&$s),+) -> Resp,
             Resp: IntoResponse,

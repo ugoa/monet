@@ -61,11 +61,11 @@ pub struct PendingTask<J, K>(
 );
 
 #[doc(hidden)]
-pub struct FutureForm;
+pub struct FutureMarker;
 #[doc(hidden)]
-pub struct NoArgsForm;
+pub struct NoStateMarker;
 #[doc(hidden)]
-pub struct HandleForm;
+pub struct ControlMarker;
 
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
@@ -81,7 +81,7 @@ pub trait IntoServerTask<K> {
         Self: 'h;
 }
 
-impl<F> IntoServerTask<FutureForm> for F
+impl<F> IntoServerTask<FutureMarker> for F
 where
     F: Future<Output = ()>,
 {
@@ -93,7 +93,7 @@ where
     }
 }
 
-impl<F> IntoServerTask<NoArgsForm> for F
+impl<F> IntoServerTask<NoStateMarker> for F
 where
     F: AsyncFnOnce(),
 {
@@ -105,7 +105,7 @@ where
     }
 }
 
-impl<F> IntoServerTask<HandleForm> for F
+impl<F> IntoServerTask<ControlMarker> for F
 where
     F: AsyncFnOnce(&Control),
 {

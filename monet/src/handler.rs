@@ -54,11 +54,11 @@ impl std::fmt::Debug for dyn ErasedHandler {
 }
 
 #[doc(hidden)]
-pub struct Custom;
+pub struct CustomMarker;
 #[doc(hidden)]
-pub struct RequestOnly;
+pub struct NoStateMarker;
 #[doc(hidden)]
-pub struct WithState<T>(PhantomData<fn() -> T>);
+pub struct StateMarker<T>(PhantomData<fn() -> T>);
 
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
@@ -73,7 +73,7 @@ pub trait IntoHandler<M>: 'static {
     fn into_handler(self) -> Self::Handler;
 }
 
-impl<H: Handler> IntoHandler<Custom> for H {
+impl<H: Handler> IntoHandler<CustomMarker> for H {
     type Handler = H;
 
     fn into_handler(self) -> H {
@@ -98,7 +98,7 @@ where
     }
 }
 
-impl<F, Resp> IntoHandler<RequestOnly> for F
+impl<F, Resp> IntoHandler<NoStateMarker> for F
 where
     F: 'static + AsyncFn(Request) -> Resp,
     Resp: IntoResponse,
@@ -134,7 +134,7 @@ macro_rules! impl_handler {
             }
         }
 
-        impl<F, Resp, $($s),+> IntoHandler<WithState<($($s,)+)>> for F
+        impl<F, Resp, $($s),+> IntoHandler<StateMarker<($($s,)+)>> for F
         where
             F: 'static + AsyncFn(Request, $(&$s),+) -> Resp,
             Resp: IntoResponse,

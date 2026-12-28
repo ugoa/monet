@@ -140,11 +140,11 @@ pub struct PendingTask {
 }
 
 #[doc(hidden)]
-pub struct FutureTask;
+pub struct FutureMarker;
 #[doc(hidden)]
-pub struct NoStateTask;
+pub struct NoStateMarker;
 #[doc(hidden)]
-pub struct StateTask<T>(PhantomData<fn() -> T>);
+pub struct StateMarker<T>(PhantomData<fn() -> T>);
 
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
@@ -158,7 +158,7 @@ pub trait IntoWorkerTask<M>: 'static {
     fn into_task(self) -> PendingTask;
 }
 
-impl<F> IntoWorkerTask<FutureTask> for F
+impl<F> IntoWorkerTask<FutureMarker> for F
 where
     F: Future<Output = ()> + 'static,
 {
@@ -170,7 +170,7 @@ where
     }
 }
 
-impl<F> IntoWorkerTask<NoStateTask> for F
+impl<F> IntoWorkerTask<NoStateMarker> for F
 where
     F: AsyncFnOnce() + 'static,
 {
@@ -193,7 +193,7 @@ enum Event {
 
 macro_rules! impl_task {
     ($($a:ident),+) => {
-        impl<F, $($a),+> IntoWorkerTask<StateTask<($($a,)+)>> for F
+        impl<F, $($a),+> IntoWorkerTask<StateMarker<($($a,)+)>> for F
         where
             F: AsyncFnOnce($(&$a),+) + 'static,
             $($a: 'static,)+
