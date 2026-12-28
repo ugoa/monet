@@ -25,7 +25,6 @@ use std::{
 };
 
 const BACKLOG: i32 = 1024;
-const WAKE: Token = Token(usize::MAX);
 
 pub(super) fn bind_any(addrs: &[SocketAddr]) -> TcpListener {
     let mut last_err = None;
@@ -43,34 +42,35 @@ pub(super) fn bind_any(addrs: &[SocketAddr]) -> TcpListener {
 
 fn bind(addr: SocketAddr) -> io::Result<TcpListener> {
     let socket = Socket::new(Domain::for_address(addr), Type::STREAM, Some(Protocol::TCP))?;
+
     #[cfg(unix)]
     socket.set_reuse_address(true)?;
+
     socket.bind(&addr.into())?;
     socket.listen(BACKLOG)?;
     socket.set_nonblocking(true)?;
     Ok(TcpListener::from_std(socket.into()))
 }
 
-/// Listens on the Unix socket at `path`.
+/// Listens on the Unix socket file at `path`.
 #[cfg(unix)]
 pub(super) fn bind_unix(path: &Path) -> UnixListener {
-    bind_unix_socket(path).unwrap_or_else(|e| panic!("cannot listen on {}: {e}", path.display()))
-}
+    let bind_socket_file = || -> io::Result<UnixListener> {
+        let stale_socket = fs::symlink_metadata(path)
+            .is_ok_and(|meta| meta.file_type().is_socket())
+            && UnixStream::connect(path)
+                .is_err_and(|e| e.kind() == io::ErrorKind::ConnectionRefused);
+        if stale_socket {
+            fs::remove_file(path)?;
+        }
+        let socket = Socket::new(Domain::UNIX, Type::STREAM, None)?;
+        socket.bind(&socket2::SockAddr::unix(path)?)?;
+        socket.listen(BACKLOG)?;
+        socket.set_nonblocking(true)?;
+        Ok(UnixListener::from_std(socket.into()))
+    };
 
-/// A socket file that a server left behind when it stopped is replaced, but a running server's
-/// socket isn't, and neither is a file that isn't a socket.
-#[cfg(unix)]
-fn bind_unix_socket(path: &Path) -> io::Result<UnixListener> {
-    let stale_socket = fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_socket())
-        && UnixStream::connect(path).is_err_and(|e| e.kind() == io::ErrorKind::ConnectionRefused);
-    if stale_socket {
-        fs::remove_file(path)?;
-    }
-    let socket = Socket::new(Domain::UNIX, Type::STREAM, None)?;
-    socket.bind(&socket2::SockAddr::unix(path)?)?;
-    socket.listen(BACKLOG)?;
-    socket.set_nonblocking(true)?;
-    Ok(UnixListener::from_std(socket.into()))
+    bind_socket_file().unwrap_or_else(|e| panic!("cannot listen on {}: {e}", path.display()))
 }
 
 pub(super) enum Listener {
@@ -182,6 +182,7 @@ pub(super) struct Acceptor {
     next: usize,
 }
 
+/// Makes one channel per worker: the acceptor keeps the senders and each worker gets an inbox.
 pub(super) fn channels(n: usize) -> (Acceptor, Vec<Inbox>) {
     let (workers, inboxes) = (0..n).map(|_| futures_mpsc::unbounded()).unzip();
     (Acceptor { workers, next: 0 }, inboxes)
@@ -221,15 +222,18 @@ impl Acceptor {
     /// registered with mio's `Poll` under its index.
     fn accept(&mut self, listeners: &mut [Listener], control: &Control) -> io::Result<()> {
         let mut poll = Poll::new()?;
-        control.set_waker(Waker::new(poll.registry(), WAKE)?);
+
         for (key, listener) in listeners.iter_mut().enumerate() {
             poll.registry()
                 .register(listener.source(), Token(key), Interest::READABLE)?;
         }
 
+        let shutdown_token = Token(usize::MAX);
+        control.set_waker(Waker::new(poll.registry(), shutdown_token)?);
+
         let mut events = Events::with_capacity(listeners.len() + 1);
-        let mut ready = Vec::new();
-        let mut failed = Vec::new();
+        let mut ready: Vec<usize> = Vec::new();
+        let mut failed: Vec<usize> = Vec::new();
         loop {
             if control.is_shutdown_triggered() {
                 return Ok(());
