@@ -44,9 +44,8 @@ impl Worker {
         self.0.check_state("spawn", &needs);
 
         self.0.tasks.borrow_mut().push((run, Location::caller()));
-        let waker = self.0.waker.borrow().clone();
-        if let Some(waker) = waker {
-            waker.wake();
+        if let Some(waker) = &*self.0.waker.borrow() {
+            waker.wake_by_ref();
         }
     }
 }

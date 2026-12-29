@@ -49,13 +49,13 @@ pub fn run<R>(
         if !state.contains::<Control>() {
             state = state.add(control.clone());
         }
-        let (worker, queue) = Worker::new();
+        let (worker, task_queue) = Worker::new();
         let state = state.add(worker);
 
         if let Err(message) = router.validate(&state) {
             panic!("{message}");
         }
-        queue.set_state(&state);
+        task_queue.set_state(&state);
 
         let mut tasks: FutureGroup<LocalBoxFuture<'_, ()>> = FutureGroup::new();
         let request_counter = Cell::new(0);
@@ -73,7 +73,7 @@ pub fn run<R>(
 
         loop {
             let draining = deadline.is_some();
-            if draining && connections.is_empty() && tasks.is_empty() && queue.is_empty() {
+            if draining && connections.is_empty() && tasks.is_empty() && task_queue.is_empty() {
                 break;
             }
 
@@ -99,7 +99,7 @@ pub fn run<R>(
             };
 
             let tasks_fut = async {
-                poll_fn(|cx| queue.poll(cx, &state, &mut tasks)).await;
+                poll_fn(|cx| task_queue.poll(cx, &state, &mut tasks)).await;
                 Event::TaskCompleted
             };
 
