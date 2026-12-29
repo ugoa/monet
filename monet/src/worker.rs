@@ -245,7 +245,7 @@ async fn serve(
             let handler = crate::grpc::until_deadline(grpc.as_ref(), handler);
             // A panicking handler gets a 500, instead of a connection that closes without a response.
             let response = handler.await.unwrap_or_else(|panic| {
-                error!(%method, path = %uri.path(), "a handler panicked: {}", panic_message(&*panic));
+                error!(%method, path = %uri.path(), "a handler panicked: {}", to_str(&*panic));
                 http::StatusCode::INTERNAL_SERVER_ERROR.into_response()
             });
             // A gRPC call that ends before any message, such as at its deadline, has its status here.
@@ -392,12 +392,12 @@ fn report_closed(closed: std::thread::Result<hyper::Result<()>>) {
         Ok(Err(e)) => debug!("a connection ended with an error: {e}"),
         Err(panic) => error!(
             "a connection panicked, outside a handler: {}",
-            panic_message(&*panic)
+            to_str(&*panic)
         ),
     }
 }
 
-pub(crate) fn panic_message(panic: &(dyn std::any::Any + Send)) -> &str {
+pub(crate) fn to_str(panic: &(dyn std::any::Any + Send)) -> &str {
     panic
         .downcast_ref::<&str>()
         .copied()

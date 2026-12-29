@@ -8,7 +8,7 @@ use futures::{FutureExt, StreamExt, future::LocalBoxFuture};
 use futures_concurrency::{future::FutureGroup, prelude::*};
 use tracing::{error, info, warn};
 
-use crate::{control::Control, runtime, worker::panic_message};
+use crate::{control::Control, runtime, worker::to_str};
 
 /// A task's future, made by `start`, and where the application passed it to `Server::spawn`.
 type StartedTask<'h> = (LocalBoxFuture<'h, ()>, &'static Location<'static>);
@@ -149,7 +149,7 @@ pub(crate) fn run(tasks: impl PendingTasks, control: &Control, timeout: Duration
                         target: "monet::server::task",
                         at = %location,
                         "server task panicked: {}",
-                        panic_message(&*panic)
+                        to_str(&*panic)
                     ),
                 }
             });

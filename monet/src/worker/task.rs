@@ -15,7 +15,7 @@ use futures::{FutureExt, Stream, future::LocalBoxFuture};
 use futures_concurrency::future::FutureGroup;
 use tracing::{error, info};
 
-use super::panic_message;
+use super::to_str;
 use crate::state::{State, StateType};
 
 /// Numbers the background tasks of all workers, so that the log lines of one task can be matched.
@@ -101,11 +101,7 @@ impl TaskQueue {
                         start.elapsed()
                     ),
                     Err(panic) => error!(
-                        target: "monet::worker::task",
-                        at = %location,
-                        "task {id} panicked: {}",
-                        panic_message(&*panic)
-                    ),
+                        target: "monet::worker::task", at = %location, "task {id} panicked: {}", to_str(&*panic)),
                 }
             }));
         }
