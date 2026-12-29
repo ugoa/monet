@@ -35,7 +35,7 @@ enum Event {
 
 pub fn run<R>(
     worker_id: usize,
-    init: impl Future<Output = R>,
+    app_fut: impl Future<Output = R>,
     mut inbox: acceptor::Inbox,
     ready_tx: std::sync::mpsc::Sender<()>,
     control: &Control,
@@ -45,7 +45,7 @@ pub fn run<R>(
     R: IntoApp,
 {
     let app = async {
-        let (router, mut state) = init.await.into_app();
+        let (router, mut state) = app_fut.await.into_app();
         if !state.contains::<Control>() {
             state = state.add(control.clone());
         }
