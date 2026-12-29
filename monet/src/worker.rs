@@ -1,4 +1,4 @@
-mod task;
+pub(crate) mod task;
 
 use std::{
     cell::Cell,
@@ -22,7 +22,7 @@ use crate::{
     IntoResponse, Router, acceptor, control::Control, runtime, server::IntoApp, state::State,
     stream::StreamExt,
 };
-pub use task::{TaskQueue, Worker};
+pub use task::Worker;
 
 enum Event {
     NewConnection(acceptor::Stream),

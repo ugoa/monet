@@ -101,7 +101,10 @@ impl TaskQueue {
                         start.elapsed()
                     ),
                     Err(panic) => error!(
-                        target: "monet::worker::task", at = %location, "task {id} panicked: {}", to_str(&*panic)),
+                        target: "monet::worker::task",
+                        at = %location,
+                        "task {id} panicked: {}",
+                        to_str(&*panic)),
                 }
             }));
         }

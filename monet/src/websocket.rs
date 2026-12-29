@@ -37,7 +37,7 @@ use crate::{
     middleware::body_limit::DEFAULT_BODY_LIMIT,
     response::{IntoResponse, Response},
     state::StateType,
-    worker::TaskQueue,
+    worker::task::TaskQueue,
 };
 
 /// Why [`Request::into_websocket`] failed.
