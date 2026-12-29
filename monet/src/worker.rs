@@ -57,7 +57,7 @@ pub fn run<R>(
         }
         task_queue.set_state(&state);
 
-        let mut tasks: FutureGroup<LocalBoxFuture<'_, ()>> = FutureGroup::new();
+        let mut task_group: FutureGroup<LocalBoxFuture<'_, ()>> = FutureGroup::new();
         let request_counter = Cell::new(0);
         let mut connections = FutureGroup::new();
 
@@ -73,7 +73,8 @@ pub fn run<R>(
 
         loop {
             let draining = deadline.is_some();
-            if draining && connections.is_empty() && tasks.is_empty() && task_queue.is_empty() {
+            if draining && connections.is_empty() && task_group.is_empty() && task_queue.is_empty()
+            {
                 break;
             }
 
@@ -99,7 +100,7 @@ pub fn run<R>(
             };
 
             let tasks_fut = async {
-                poll_fn(|cx| task_queue.poll(cx, &state, &mut tasks)).await;
+                poll_fn(|cx| task_queue.poll(cx, &state, &mut task_group)).await;
                 Event::TaskCompleted
             };
 
@@ -131,7 +132,7 @@ pub fn run<R>(
                         target: "monet::worker",
                         "worker {worker_id} is draining {} connection(s) and {} task(s)",
                         connections.len(),
-                        tasks.len()
+                        task_group.len()
                     );
                     if let Some(drain_tx) = drain_tx.take() {
                         let _ = drain_tx.send(());
@@ -141,11 +142,11 @@ pub fn run<R>(
                 Event::ConnectionClosed => (),
                 Event::TaskCompleted => (),
                 Event::Forced => {
-                    if !connections.is_empty() || !tasks.is_empty() {
+                    if !connections.is_empty() || !task_group.is_empty() {
                         warn!(
                             "Stopping now: dropping {} connection(s) and {} task(s)",
                             connections.len(),
-                            tasks.len()
+                            task_group.len()
                         );
                     }
                     break;
@@ -154,7 +155,7 @@ pub fn run<R>(
                     warn!(
                         "The shutdown timeout has passed: dropping {} connection(s) and {} task(s)",
                         connections.len(),
-                        tasks.len()
+                        task_group.len()
                     );
                     break;
                 }

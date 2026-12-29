@@ -82,7 +82,7 @@ impl TaskQueue {
         &self,
         cx: &mut Context<'_>,
         state: &'a State,
-        tasks: &mut FutureGroup<LocalBoxFuture<'a, ()>>,
+        group: &mut FutureGroup<LocalBoxFuture<'a, ()>>,
     ) -> Poll<()> {
         *self.waker.borrow_mut() = Some(cx.waker().clone());
 
@@ -92,7 +92,7 @@ impl TaskQueue {
             let id = NEXT_TASK_ID.fetch_add(1, Ordering::Relaxed);
             info!(target: "monet::worker::task", at = %location, "task {id} started");
             let start = Instant::now();
-            tasks.insert(Box::pin(async move {
+            group.insert(Box::pin(async move {
                 match AssertUnwindSafe(task).catch_unwind().await {
                     Ok(()) => info!(
                         target: "monet::worker::task",
@@ -110,10 +110,10 @@ impl TaskQueue {
             }));
         }
 
-        if tasks.is_empty() {
+        if group.is_empty() {
             return Poll::Pending;
         }
-        match Pin::new(tasks).poll_next(cx) {
+        match Pin::new(group).poll_next(cx) {
             Poll::Ready(Some(())) => Poll::Ready(()),
             _ => Poll::Pending,
         }
@@ -225,4 +225,3 @@ mod tests {
         assert_eq!(wakes.0.load(SeqCst), 1);
     }
 }
-
