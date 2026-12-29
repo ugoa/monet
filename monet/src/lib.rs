@@ -16,16 +16,15 @@ mod request;
 mod serve_dir;
 mod server;
 mod state;
-
-#[cfg(feature = "__private")]
-#[doc(hidden)]
-pub mod test_util;
-
 mod runtime;
 mod acceptor;
 mod worker;
 mod wrappers;
 mod control;
+
+#[cfg(feature = "__private")]
+#[doc(hidden)]
+pub mod test_util;
 
 #[cfg(feature = "cookie")]
 mod cookies;
