@@ -91,8 +91,14 @@ pub(crate) async fn run<R>(
 
         let conns_fut = async {
             if !connections.is_empty() {
-                if let Some(closed) = connections.next().await {
-                    report_closed(closed);
+                type ConnectionResult = Option<std::thread::Result<hyper::Result<()>>>;
+                let result: ConnectionResult = connections.next().await;
+                match result {
+                    Some(Ok(Err(e))) => debug!("a connection ended with an error: {e}"),
+                    Some(Err(panic)) => {
+                        error!("a connection panicked outside handler: {}", to_str(&*panic))
+                    }
+                    Some(Ok(Ok(()))) | None => (),
                 }
                 Event::ConnectionClosed
             } else {
@@ -172,46 +178,6 @@ pub(crate) struct ConnectionConfig {
     pub(crate) http2_max_concurrent_streams: u32,
     #[cfg(feature = "http2")]
     pub(crate) http2_keep_alive: Option<Duration>,
-}
-
-async fn serve2(
-    stream: acceptor::Stream,
-    router: &Router,
-    state: &State,
-    drain: &LatchListener,
-    config: ConnectionConfig,
-    worker_id: usize,
-    request_counter: &Cell<u64>,
-) -> hyper::Result<()> {
-    let ConnectionConfig {
-        header_read_timeout,
-        max_header_size,
-        ..
-    } = config;
-
-    let (peer_addr, is_tls) = (stream.peer_addr(), stream.is_tls());
-
-    let io = connect(stream, header_read_timeout).map(Some);
-
-    let (io, protocol) = match (io, drain.clone().map(|_| None)).race().await {
-        Some(Ok(io)) => io,
-        Some(Err(e)) => {
-            debug!("cannot set up a connection from {peer_addr:?}: {e}");
-            return Ok(());
-        }
-        None => return Ok(()),
-    };
-
-    #[cfg(feature = "websocket")]
-    let upgraded = Cell::new(None);
-
-    #[cfg(feature = "http2")]
-    let tasks = crate::http2::TaskSet::default();
-
-    #[cfg(all(feature = "websocket", feature = "http2"))]
-    let spawner = tasks.spawner();
-
-    Ok(())
 }
 
 /// Serves an accepted connection. Once the worker start to drain, the connection finishes
@@ -428,35 +394,20 @@ async fn connect(
     (connect, timeout_fut).race().await
 }
 
-/// Runs `conn` until it closes. Once `drain` resolves, `graceful_shutdown` asks it to finish the
-/// requests in flight and then close.
+/// Runs `conn` until it closes. If/when `drain` resolves, `graceful_shutdown` makes the conn
+/// to finish in-flight requests and then close.
 async fn until_drained<C: Future>(
     conn: C,
     drain: impl Future,
     graceful_shutdown: impl FnOnce(Pin<&mut C>),
 ) -> C::Output {
     let mut conn = pin!(conn);
-    match select(conn.as_mut(), pin!(drain)).await {
-        Either::Left((result, _)) => result,
-        Either::Right(_) => {
+    match (conn.as_mut().map(Some), drain.map(|_| None)).race().await {
+        Some(result) => result,
+        None => {
             graceful_shutdown(conn.as_mut());
             conn.await
         }
-    }
-}
-
-/// Logs how a connection ended, unless it ended normally. A panic here happened outside a handler,
-/// which catches its own: most likely in a response body, which hyper reads after the handler
-/// has returned. An error, such as a client that went away mid-response, is common enough to log
-/// only at the debug level.
-fn report_closed(closed: std::thread::Result<hyper::Result<()>>) {
-    match closed {
-        Ok(Ok(())) => (),
-        Ok(Err(e)) => debug!("a connection ended with an error: {e}"),
-        Err(panic) => error!(
-            "a connection panicked, outside a handler: {}",
-            to_str(&*panic)
-        ),
     }
 }
 
