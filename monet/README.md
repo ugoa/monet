@@ -25,18 +25,19 @@ use monet::{
 use serde::{Deserialize, Serialize};
 
 fn main() {
-    let config = Config {
-        site_name: "Shop".to_owned(),
-        db_url: "postgres://localhost/shop".to_owned(),
-    };
     let view = View::new("templates");
 
     monet::Server::new(async move || {
         let router = Router::new().at("/users/{id}/orders", get(orders));
 
+        let config = Config {
+            site_name: "Shop".to_owned(),
+            db_url: "postgres://localhost/shop".to_owned(),
+        };
+
         let state = State::new()
             .add(Db::connect(&config.db_url).await)
-            .add(config.clone())
+            .add(config)
             .add(view.clone());
 
         (router, state)
