@@ -80,11 +80,12 @@ pub async fn run<R>(
 
         let accept_fut = async {
             if draining {
-                return pending().await;
-            }
-            match inbox.next().await {
-                Some(stream) => Event::ConnectionReceived(stream),
-                None => Event::AcceptorStopped,
+                pending().await
+            } else {
+                match inbox.next().await {
+                    Some(stream) => Event::ConnectionReceived(stream),
+                    None => Event::AcceptorStopped,
+                }
             }
         };
 
