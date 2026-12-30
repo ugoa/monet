@@ -217,7 +217,7 @@ async fn serve(
     #[cfg(all(feature = "websocket", feature = "http2"))]
     let spawner = h2_taskset.spawner();
 
-    let service = service_fn(|req: hyper::Request<_>| {
+    let service = service_fn(|hyper_request: hyper::Request<_>| {
         #[cfg(all(feature = "websocket", feature = "http2"))]
         let spawner = spawner.clone();
 
@@ -229,24 +229,28 @@ async fn serve(
             target: "monet::span",
             "request",
             id = format_args!("{worker_id}-{}", request_counter.get()),
-            method = %req.method(),
-            path = %req.uri().path(),
+            method = %hyper_request.method(),
+            path = %hyper_request.uri().path(),
             request_id = field::Empty,
             status = field::Empty,
         );
         let request_span = span.clone();
         async move {
             // The logs leave the query out, as it often holds tokens or other private data.
-            let (method, uri, start) = (req.method().clone(), req.uri().clone(), Instant::now());
+            let (method, uri, start) = (
+                hyper_request.method().clone(),
+                hyper_request.uri().clone(),
+                Instant::now(),
+            );
 
             #[cfg(feature = "grpc")]
-            let grpc = crate::grpc::GrpcCall::of(req.headers());
+            let grpc = crate::grpc::GrpcCall::of(hyper_request.headers());
 
             #[cfg(feature = "websocket")]
-            let (mut req, slot) = crate::websocket::SocketSlot::attach(req, state);
+            let (mut req, slot) = crate::websocket::SocketSlot::attach(hyper_request, state);
 
             #[cfg(not(feature = "websocket"))]
-            let mut req = crate::Request::from(req);
+            let mut req = crate::Request::from(hyper_request);
 
             req.parts.peer_addr = peer_addr;
             req.parts.tls = is_tls;
