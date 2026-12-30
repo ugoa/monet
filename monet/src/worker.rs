@@ -206,7 +206,7 @@ async fn serve2(
     let upgraded = Cell::new(None);
 
     #[cfg(feature = "http2")]
-    let tasks = crate::http2::Tasks::default();
+    let tasks = crate::http2::TaskSet::default();
 
     #[cfg(all(feature = "websocket", feature = "http2"))]
     let spawner = tasks.spawner();
@@ -246,7 +246,7 @@ async fn serve(
     let upgraded = Cell::new(None);
 
     #[cfg(feature = "http2")]
-    let tasks = crate::http2::Tasks::default();
+    let tasks = crate::http2::TaskSet::default();
 
     #[cfg(all(feature = "websocket", feature = "http2"))]
     let spawner = tasks.spawner();
