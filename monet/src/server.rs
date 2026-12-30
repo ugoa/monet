@@ -18,6 +18,7 @@ use crate::{
     Router,
     acceptor::{self, Listener},
     control::{Control, ShutdownSignal, watch_custom_signal, watch_os_signal},
+    runtime,
     state::State,
     worker,
 };
@@ -461,7 +462,7 @@ fn spawn_workers<R, F, B>(
                     );
                 }
 
-                worker::run(
+                let app = worker::run(
                     worker_id,
                     async move { factory().await },
                     inbox,
@@ -470,6 +471,8 @@ fn spawn_workers<R, F, B>(
                     timeout,
                     conn_config,
                 );
+                runtime::block_on(app);
+                debug!(target: "monet::worker", "worker {worker_id} stopped");
             });
             spawned.expect("should start a worker thread");
         }

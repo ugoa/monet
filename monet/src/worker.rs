@@ -36,7 +36,7 @@ enum Event {
     DeadlinePassed,
 }
 
-pub fn run<R>(
+pub async fn run<R>(
     worker_id: usize,
     app_fut: impl Future<Output = R>,
     mut inbox: acceptor::Inbox,
@@ -47,125 +47,119 @@ pub fn run<R>(
 ) where
     R: IntoApp,
 {
-    let app = async {
-        let (router, mut state) = app_fut.await.into_app();
-        if !state.contains::<Control>() {
-            state = state.add(control.clone());
+    let (router, mut state) = app_fut.await.into_app();
+    if !state.contains::<Control>() {
+        state = state.add(control.clone());
+    }
+    let (worker, task_queue) = Worker::new();
+    let state = state.add(worker);
+
+    if let Err(message) = router.validate(&state) {
+        panic!("{message}");
+    }
+    task_queue.set_state(&state);
+
+    let mut task_group: FutureGroup<LocalBoxFuture<'_, ()>> = FutureGroup::new();
+    let request_counter = Cell::new(0);
+    let mut connections = FutureGroup::new();
+
+    let drain = Latch::new();
+
+    let mut deadline: Option<LocalBoxFuture<'static, ()>> = None;
+    let mut forced = pin!(control.shutdown_forced());
+
+    debug!(target: "monet::worker", "worker {worker_id} is ready");
+    let _ = ready_tx.send(());
+    drop(ready_tx);
+
+    loop {
+        let draining = drain.has_fired();
+        if draining && connections.is_empty() && task_group.is_empty() && task_queue.is_empty() {
+            break;
         }
-        let (worker, task_queue) = Worker::new();
-        let state = state.add(worker);
 
-        if let Err(message) = router.validate(&state) {
-            panic!("{message}");
-        }
-        task_queue.set_state(&state);
+        let accept_fut = async {
+            if draining {
+                return pending().await;
+            }
+            match inbox.next().await {
+                Some(stream) => Event::ConnectionReceived(stream),
+                None => Event::AcceptorStopped,
+            }
+        };
 
-        let mut task_group: FutureGroup<LocalBoxFuture<'_, ()>> = FutureGroup::new();
-        let request_counter = Cell::new(0);
-        let mut connections = FutureGroup::new();
+        let conns_fut = async {
+            if !connections.is_empty() {
+                if let Some(closed) = connections.next().await {
+                    report_closed(closed);
+                }
+                Event::ConnectionClosed
+            } else {
+                pending().await
+            }
+        };
 
-        let drain = Latch::new();
+        let tasks_fut = async {
+            poll_fn(|cx| task_queue.poll(cx, &state, &mut task_group)).await;
+            Event::TaskCompleted
+        };
 
-        let mut deadline: Option<LocalBoxFuture<'static, ()>> = None;
-        let mut forced = pin!(control.shutdown_forced());
+        let stop_fut = async {
+            let forced = forced.as_mut().map(|_| Event::ShutdownForced);
+            match deadline.as_mut() {
+                Some(deadline) => {
+                    let passed = deadline.as_mut().map(|_| Event::DeadlinePassed);
+                    (forced, passed).race().await
+                }
+                None => forced.await,
+            }
+        };
 
-        debug!(target: "monet::worker", "worker {worker_id} is ready");
-        let _ = ready_tx.send(());
-        drop(ready_tx);
-
-        loop {
-            let draining = drain.has_fired();
-            if draining && connections.is_empty() && task_group.is_empty() && task_queue.is_empty()
-            {
+        match (stop_fut, conns_fut, tasks_fut, accept_fut).race().await {
+            Event::ConnectionReceived(stream) => {
+                let conn = serve(
+                    stream,
+                    &router,
+                    &state,
+                    drain.listen(),
+                    conn_config,
+                    worker_id,
+                    &request_counter,
+                );
+                connections.insert(AssertUnwindSafe(conn).catch_unwind());
+            }
+            Event::AcceptorStopped => {
+                debug!(
+                    target: "monet::worker",
+                    "worker {worker_id} is draining {} connection(s) and {} task(s)",
+                    connections.len(),
+                    task_group.len()
+                );
+                drain.fire();
+                deadline = Some(Box::pin(runtime::sleep(timeout)));
+            }
+            Event::ConnectionClosed => (),
+            Event::TaskCompleted => (),
+            Event::ShutdownForced => {
+                if !connections.is_empty() || !task_group.is_empty() {
+                    warn!(
+                        "Stopping now: dropping {} connection(s) and {} task(s)",
+                        connections.len(),
+                        task_group.len()
+                    );
+                }
                 break;
             }
-
-            let accept_fut = async {
-                if draining {
-                    return pending().await;
-                }
-                match inbox.next().await {
-                    Some(stream) => Event::ConnectionReceived(stream),
-                    None => Event::AcceptorStopped,
-                }
-            };
-
-            let conns_fut = async {
-                if !connections.is_empty() {
-                    if let Some(closed) = connections.next().await {
-                        report_closed(closed);
-                    }
-                    Event::ConnectionClosed
-                } else {
-                    pending().await
-                }
-            };
-
-            let tasks_fut = async {
-                poll_fn(|cx| task_queue.poll(cx, &state, &mut task_group)).await;
-                Event::TaskCompleted
-            };
-
-            let stop_fut = async {
-                let forced = forced.as_mut().map(|_| Event::ShutdownForced);
-                match deadline.as_mut() {
-                    Some(deadline) => {
-                        let passed = deadline.as_mut().map(|_| Event::DeadlinePassed);
-                        (forced, passed).race().await
-                    }
-                    None => forced.await,
-                }
-            };
-
-            match (stop_fut, conns_fut, tasks_fut, accept_fut).race().await {
-                Event::ConnectionReceived(stream) => {
-                    let conn = serve(
-                        stream,
-                        &router,
-                        &state,
-                        drain.listen(),
-                        conn_config,
-                        worker_id,
-                        &request_counter,
-                    );
-                    connections.insert(AssertUnwindSafe(conn).catch_unwind());
-                }
-                Event::AcceptorStopped => {
-                    debug!(
-                        target: "monet::worker",
-                        "worker {worker_id} is draining {} connection(s) and {} task(s)",
-                        connections.len(),
-                        task_group.len()
-                    );
-                    drain.fire();
-                    deadline = Some(Box::pin(runtime::sleep(timeout)));
-                }
-                Event::ConnectionClosed => (),
-                Event::TaskCompleted => (),
-                Event::ShutdownForced => {
-                    if !connections.is_empty() || !task_group.is_empty() {
-                        warn!(
-                            "Stopping now: dropping {} connection(s) and {} task(s)",
-                            connections.len(),
-                            task_group.len()
-                        );
-                    }
-                    break;
-                }
-                Event::DeadlinePassed => {
-                    warn!(
-                        "The shutdown timeout has passed: dropping {} connection(s) and {} task(s)",
-                        connections.len(),
-                        task_group.len()
-                    );
-                    break;
-                }
+            Event::DeadlinePassed => {
+                warn!(
+                    "The shutdown timeout has passed: dropping {} connection(s) and {} task(s)",
+                    connections.len(),
+                    task_group.len()
+                );
+                break;
             }
         }
-    };
-
-    runtime::block_on(app);
-    debug!(target: "monet::worker", "worker {worker_id} stopped");
+    }
 }
 
 /// How the worker serves its connections, as the server was set up.
