@@ -246,10 +246,10 @@ async fn serve(
     let upgraded = Cell::new(None);
 
     #[cfg(feature = "http2")]
-    let tasks = crate::http2::TaskSet::default();
+    let h2_taskset = crate::http2::TaskSet::default();
 
     #[cfg(all(feature = "websocket", feature = "http2"))]
-    let spawner = tasks.spawner();
+    let spawner = h2_taskset.spawner();
 
     let service = service_fn(|req: hyper::Request<_>| {
         #[cfg(all(feature = "websocket", feature = "http2"))]
@@ -344,7 +344,7 @@ async fn serve(
 
         #[cfg(feature = "http2")]
         runtime::Protocol::Http2 => {
-            let mut builder = hyper::server::conn::http2::Builder::new(tasks.clone());
+            let mut builder = hyper::server::conn::http2::Builder::new(h2_taskset.clone());
             builder
                 .timer(runtime::timer())
                 .max_concurrent_streams(config.http2_max_concurrent_streams)
@@ -364,12 +364,12 @@ async fn serve(
             // just as an HTTP/1.1 connection closes while it waits for its next request.
             let idle = async {
                 match header_read_timeout {
-                    Some(limit) => tasks.idle_for(limit).await,
+                    Some(limit) => h2_taskset.idle_for(limit).await,
                     None => pending().await,
                 }
             };
             let close = (drain.map(|_| ()), idle).race();
-            tasks
+            h2_taskset
                 .run(until_drained(conn, close, |conn| conn.graceful_shutdown()))
                 .await
         }
