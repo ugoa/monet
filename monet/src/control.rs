@@ -116,16 +116,16 @@ struct ControlInner {
     shutdown_waker: OnceLock<mio::Waker>,
 }
 
-type LatchListener = Shared<oneshot::Receiver<()>>;
+pub(crate) type LatchListener = Shared<oneshot::Receiver<()>>;
 
-struct Latch {
+pub(crate) struct Latch {
     fired: AtomicBool,
     sender: Mutex<Option<oneshot::Sender<()>>>,
     receiver: LatchListener,
 }
 
 impl Latch {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let (sender, receiver) = oneshot::channel();
         Self {
             fired: AtomicBool::new(false),
@@ -134,19 +134,19 @@ impl Latch {
         }
     }
 
-    fn fire(&self) {
+    pub(crate) fn fire(&self) {
         self.fired.store(true, Ordering::Release);
         if let Some(sender) = self.sender.lock().unwrap_or_else(|e| e.into_inner()).take() {
             let _ = sender.send(());
         }
     }
 
-    fn has_fired(&self) -> bool {
-        self.fired.load(Ordering::Acquire)
+    pub(crate) fn listen(&self) -> LatchListener {
+        self.receiver.clone()
     }
 
-    fn listen(&self) -> LatchListener {
-        self.receiver.clone()
+    fn has_fired(&self) -> bool {
+        self.fired.load(Ordering::Acquire)
     }
 }
 

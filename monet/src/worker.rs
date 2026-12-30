@@ -11,15 +11,18 @@ use std::{
 
 use futures::{
     FutureExt,
-    channel::oneshot,
-    future::{Either, LocalBoxFuture, Shared, pending, poll_fn, select},
+    future::{Either, LocalBoxFuture, pending, poll_fn, select},
 };
 use futures_concurrency::future::{FutureGroup, Race};
 use hyper::{server::conn::http1, service::service_fn};
 use tracing::{Instrument, debug, error, field, info, info_span, warn};
 
 use crate::{
-    IntoResponse, Router, acceptor, control::Control, runtime, server::IntoApp, state::State,
+    IntoResponse, Router, acceptor,
+    control::{Control, Latch, LatchListener},
+    runtime,
+    server::IntoApp,
+    state::State,
     stream::StreamExt,
 };
 pub use task::Worker;
@@ -61,9 +64,8 @@ pub fn run<R>(
         let request_counter = Cell::new(0);
         let mut connections = FutureGroup::new();
 
-        let (drain_tx, drain_rx) = oneshot::channel::<()>();
-        let mut drain_tx = Some(drain_tx);
-        let drain = drain_rx.shared();
+        let drain = Latch::new();
+
         let mut deadline: Option<LocalBoxFuture<'static, ()>> = None;
         let mut forced = pin!(control.shutdown_forced());
 
@@ -121,9 +123,10 @@ pub fn run<R>(
                         stream,
                         &router,
                         &state,
-                        drain.clone(),
+                        drain.listen(),
                         conn_config,
-                        (worker_id, &request_counter),
+                        worker_id,
+                        &request_counter,
                     );
                     connections.insert(AssertUnwindSafe(conn).catch_unwind());
                 }
@@ -134,9 +137,7 @@ pub fn run<R>(
                         connections.len(),
                         task_group.len()
                     );
-                    if let Some(drain_tx) = drain_tx.take() {
-                        let _ = drain_tx.send(());
-                    }
+                    drain.fire();
                     deadline = Some(Box::pin(runtime::sleep(timeout)));
                 }
                 Event::ConnectionClosed => (),
@@ -178,18 +179,17 @@ pub(crate) struct ConnectionConfig {
     pub(crate) http2_keep_alive: Option<Duration>,
 }
 
-type Drain = Shared<oneshot::Receiver<()>>;
-
 /// Serves an accepted connection until it closes. Once the worker drains, the connection finishes
 /// the requests in flight and then closes, and one whose TLS handshake hasn't finished closes
-/// at once. `worker_id` and the worker's count of `requests` make the id of each request.
+/// at once. `worker_id` and the request_counter make the id of each request.
 async fn serve(
     stream: acceptor::Stream,
     router: &Router,
     state: &State,
-    drain: Drain,
+    drain: LatchListener,
     config: ConnectionConfig,
-    (worker_id, request_counter): (usize, &Cell<u64>),
+    worker_id: usize,
+    request_counter: &Cell<u64>,
 ) -> hyper::Result<()> {
     let ConnectionConfig {
         header_read_timeout,
