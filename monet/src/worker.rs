@@ -289,19 +289,23 @@ async fn serve(
             #[cfg(feature = "grpc")]
             let handler = crate::grpc::until_deadline(grpc.as_ref(), handler);
 
-            // A panicking handler gets a 500, instead of a connection that closes without a response.
             let response = handler.await.unwrap_or_else(|panic| {
                 error!(%method, path = %uri.path(), "a handler panicked: {}", to_str(&*panic));
                 http::StatusCode::INTERNAL_SERVER_ERROR.into_response()
             });
-            // A gRPC call that ends before any message, such as at its deadline, has its status here.
-            let grpc_status = match response.headers().get("grpc-status") {
+
+            let status = "";
+            // When gRPC call that ends before any message, grpc-status will be present in response
+            // header instead of trailers.
+            #[cfg(feature = "grpc")]
+            let status = match response.headers().get("grpc-status") {
                 Some(code) => format!(" grpc-status={}", code.to_str().unwrap_or("?")),
                 None => String::new(),
             };
+
             info!(
                 target: "monet::request",
-                "{method} {} {}{grpc_status} {:.1?}",
+                "{method} {} {}{status} {:.1?}",
                 uri.path(),
                 response.status().as_u16(),
                 start.elapsed()
@@ -313,6 +317,7 @@ async fn serve(
             if let Some(task) = slot.and_then(|slot| slot.take()) {
                 match protocol {
                     runtime::Protocol::Http1 => upgraded.set(Some(task)),
+
                     #[cfg(feature = "http2")]
                     runtime::Protocol::Http2 => spawner.spawn(crate::websocket::run(task, state)),
                 }
