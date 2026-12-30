@@ -36,7 +36,7 @@ enum Event {
     DeadlinePassed,
 }
 
-pub async fn run<R>(
+pub(crate) async fn run<R>(
     worker_id: usize,
     app_fut: impl Future<Output = R>,
     mut inbox: acceptor::Inbox,
