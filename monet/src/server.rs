@@ -462,7 +462,7 @@ fn spawn_workers<R, F, B>(
                     );
                 }
 
-                let app = worker::run(
+                runtime::block_on(worker::run(
                     worker_id,
                     async move { factory().await },
                     inbox,
@@ -470,8 +470,7 @@ fn spawn_workers<R, F, B>(
                     control,
                     timeout,
                     conn_config,
-                );
-                runtime::block_on(app);
+                ));
                 debug!(target: "monet::worker", "worker {worker_id} stopped");
             });
             spawned.expect("should start a worker thread");
