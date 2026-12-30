@@ -145,7 +145,7 @@ impl Latch {
         self.receiver.clone()
     }
 
-    fn has_fired(&self) -> bool {
+    pub(crate) fn has_fired(&self) -> bool {
         self.fired.load(Ordering::Acquire)
     }
 }

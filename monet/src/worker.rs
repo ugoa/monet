@@ -28,11 +28,11 @@ use crate::{
 pub use task::Worker;
 
 enum Event {
-    NewConnection(acceptor::Stream),
+    ConnectionReceived(acceptor::Stream),
     AcceptorStopped,
     ConnectionClosed,
     TaskCompleted,
-    Forced,
+    ShutdownForced,
     DeadlinePassed,
 }
 
@@ -74,7 +74,7 @@ pub fn run<R>(
         drop(ready_tx);
 
         loop {
-            let draining = deadline.is_some();
+            let draining = drain.has_fired();
             if draining && connections.is_empty() && task_group.is_empty() && task_queue.is_empty()
             {
                 break;
@@ -85,7 +85,7 @@ pub fn run<R>(
                     return pending().await;
                 }
                 match inbox.next().await {
-                    Some(stream) => Event::NewConnection(stream),
+                    Some(stream) => Event::ConnectionReceived(stream),
                     None => Event::AcceptorStopped,
                 }
             };
@@ -107,7 +107,7 @@ pub fn run<R>(
             };
 
             let stop_fut = async {
-                let forced = forced.as_mut().map(|_| Event::Forced);
+                let forced = forced.as_mut().map(|_| Event::ShutdownForced);
                 match deadline.as_mut() {
                     Some(deadline) => {
                         let passed = deadline.as_mut().map(|_| Event::DeadlinePassed);
@@ -118,7 +118,7 @@ pub fn run<R>(
             };
 
             match (stop_fut, conns_fut, tasks_fut, accept_fut).race().await {
-                Event::NewConnection(stream) => {
+                Event::ConnectionReceived(stream) => {
                     let conn = serve(
                         stream,
                         &router,
@@ -142,7 +142,7 @@ pub fn run<R>(
                 }
                 Event::ConnectionClosed => (),
                 Event::TaskCompleted => (),
-                Event::Forced => {
+                Event::ShutdownForced => {
                     if !connections.is_empty() || !task_group.is_empty() {
                         warn!(
                             "Stopping now: dropping {} connection(s) and {} task(s)",
