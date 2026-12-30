@@ -26,7 +26,7 @@ type Tls = Tcp;
 
 pub type Connection = super::Transport<Tcp, Unix, Tls>;
 
-/// Moves an accepted stream onto the runtime, after its TLS handshake if it has one.
+/// Moves an accepted stream onto the runtime.
 pub async fn connection(stream: Stream) -> io::Result<(Connection, Protocol)> {
     match stream {
         Stream::Tcp(stream) => {

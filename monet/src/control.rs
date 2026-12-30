@@ -32,10 +32,10 @@ pub struct Control(Arc<ControlInner>);
 impl Control {
     pub(crate) fn new() -> Self {
         Self(Arc::new(ControlInner {
-            workers_ready: Event::new(),
-            shutdown_triggered: Event::new(),
-            shutdown_forced: Event::new(),
-            waker: OnceLock::new(),
+            workers_ready: Latch::new(),
+            shutdown_triggered: Latch::new(),
+            shutdown_forced: Latch::new(),
+            shutdown_waker: OnceLock::new(),
         }))
     }
 
@@ -44,7 +44,7 @@ impl Control {
     /// nothing.
     pub fn trigger_shutdown(&self) {
         self.0.shutdown_triggered.fire();
-        if let Some(waker) = self.0.waker.get() {
+        if let Some(waker) = self.0.shutdown_waker.get() {
             let _ = waker.wake();
         }
     }
@@ -56,7 +56,7 @@ impl Control {
         self.trigger_shutdown();
     }
 
-    /// Resolves once a shutdown has begun.
+    /// Resolves when a shutdown has begun.
     pub fn shutdown_triggered(&self) -> ShutdownTriggered {
         ShutdownTriggered(self.0.shutdown_triggered.listen())
     }
@@ -69,7 +69,7 @@ impl Control {
         self.0.shutdown_forced.has_fired()
     }
 
-    pub(crate) fn shutdown_forced(&self) -> EventReceiver {
+    pub(crate) fn shutdown_forced(&self) -> LatchListener {
         self.0.shutdown_forced.listen()
     }
 
@@ -82,13 +82,13 @@ impl Control {
         self.0.workers_ready.has_fired()
     }
 
-    pub(crate) fn workers_ready(&self) -> EventReceiver {
+    pub(crate) fn workers_ready(&self) -> LatchListener {
         self.0.workers_ready.listen()
     }
 
     /// Sets the waker that `trigger_shutdown` uses to wake the acceptor.
-    pub(crate) fn set_waker(&self, waker: mio::Waker) {
-        let _ = self.0.waker.set(waker);
+    pub(crate) fn set_shutdown_waker(&self, waker: mio::Waker) {
+        let _ = self.0.shutdown_waker.set(waker);
     }
 
     /// Whether both control the same server.
@@ -98,7 +98,7 @@ impl Control {
 }
 
 #[must_use]
-pub struct ShutdownTriggered(EventReceiver);
+pub struct ShutdownTriggered(LatchListener);
 
 impl Future for ShutdownTriggered {
     type Output = ();
@@ -110,22 +110,22 @@ impl Future for ShutdownTriggered {
 
 /// The events that one server's threads fire and wait on.
 struct ControlInner {
-    workers_ready: Event,
-    shutdown_triggered: Event,
-    shutdown_forced: Event,
-    waker: OnceLock<mio::Waker>,
+    workers_ready: Latch,
+    shutdown_triggered: Latch,
+    shutdown_forced: Latch,
+    shutdown_waker: OnceLock<mio::Waker>,
 }
 
-type EventReceiver = Shared<oneshot::Receiver<()>>;
+pub(crate) type LatchListener = Shared<oneshot::Receiver<()>>;
 
-struct Event {
+pub(crate) struct Latch {
     fired: AtomicBool,
     sender: Mutex<Option<oneshot::Sender<()>>>,
-    receiver: EventReceiver,
+    receiver: LatchListener,
 }
 
-impl Event {
-    fn new() -> Self {
+impl Latch {
+    pub(crate) fn new() -> Self {
         let (sender, receiver) = oneshot::channel();
         Self {
             fired: AtomicBool::new(false),
@@ -134,19 +134,19 @@ impl Event {
         }
     }
 
-    fn fire(&self) {
+    pub(crate) fn fire(&self) {
         self.fired.store(true, Ordering::Release);
         if let Some(sender) = self.sender.lock().unwrap_or_else(|e| e.into_inner()).take() {
             let _ = sender.send(());
         }
     }
 
-    fn has_fired(&self) -> bool {
-        self.fired.load(Ordering::Acquire)
+    pub(crate) fn listen(&self) -> LatchListener {
+        self.receiver.clone()
     }
 
-    fn listen(&self) -> EventReceiver {
-        self.receiver.clone()
+    pub(crate) fn has_fired(&self) -> bool {
+        self.fired.load(Ordering::Acquire)
     }
 }
 

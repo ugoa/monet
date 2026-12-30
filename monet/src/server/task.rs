@@ -8,7 +8,7 @@ use futures::{FutureExt, StreamExt, future::LocalBoxFuture};
 use futures_concurrency::{future::FutureGroup, prelude::*};
 use tracing::{error, info, warn};
 
-use crate::{control::Control, runtime, worker::panic_message};
+use crate::{control::Control, runtime, worker::to_str};
 
 /// A task's future, made by `start`, and where the application passed it to `Server::spawn`.
 type StartedTask<'h> = (LocalBoxFuture<'h, ()>, &'static Location<'static>);
@@ -61,11 +61,11 @@ pub struct PendingTask<J, K>(
 );
 
 #[doc(hidden)]
-pub struct FutureForm;
+pub struct FutureMarker;
 #[doc(hidden)]
-pub struct NoArgsForm;
+pub struct NoArgsMarker;
 #[doc(hidden)]
-pub struct HandleForm;
+pub struct ControlMarker;
 
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
@@ -81,7 +81,7 @@ pub trait IntoServerTask<K> {
         Self: 'h;
 }
 
-impl<F> IntoServerTask<FutureForm> for F
+impl<F> IntoServerTask<FutureMarker> for F
 where
     F: Future<Output = ()>,
 {
@@ -93,7 +93,7 @@ where
     }
 }
 
-impl<F> IntoServerTask<NoArgsForm> for F
+impl<F> IntoServerTask<NoArgsMarker> for F
 where
     F: AsyncFnOnce(),
 {
@@ -105,7 +105,7 @@ where
     }
 }
 
-impl<F> IntoServerTask<HandleForm> for F
+impl<F> IntoServerTask<ControlMarker> for F
 where
     F: AsyncFnOnce(&Control),
 {
@@ -149,7 +149,7 @@ pub(crate) fn run(tasks: impl PendingTasks, control: &Control, timeout: Duration
                         target: "monet::server::task",
                         at = %location,
                         "server task panicked: {}",
-                        panic_message(&*panic)
+                        to_str(&*panic)
                     ),
                 }
             });

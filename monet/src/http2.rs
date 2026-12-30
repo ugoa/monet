@@ -30,7 +30,7 @@ use crate::{runtime::Protocol, stream::StreamExt};
 
 /// The executor of one HTTP/2 connection, whose tasks may borrow for `'a`.
 #[derive(Clone, Default)]
-pub(crate) struct Tasks<'a>(Rc<RefCell<Spawned<'a>>>);
+pub(crate) struct TaskSet<'a>(Rc<RefCell<Spawned<'a>>>);
 
 struct Spawned<'a> {
     /// The tasks that hyper spawned since `run` last took them.
@@ -51,7 +51,7 @@ impl Default for Spawned<'_> {
     }
 }
 
-impl<'a, F> hyper::rt::Executor<F> for Tasks<'a>
+impl<'a, F> hyper::rt::Executor<F> for TaskSet<'a>
 where
     F: Future<Output = ()> + 'a,
 {
@@ -74,12 +74,12 @@ pub(crate) struct Spawner<'a>(std::rc::Weak<RefCell<Spawned<'a>>>);
 impl<'a> Spawner<'a> {
     pub(crate) fn spawn(&self, task: impl Future<Output = ()> + 'a) {
         if let Some(spawned) = self.0.upgrade() {
-            hyper::rt::Executor::execute(&Tasks(spawned), task);
+            hyper::rt::Executor::execute(&TaskSet(spawned), task);
         }
     }
 }
 
-impl<'a> Tasks<'a> {
+impl<'a> TaskSet<'a> {
     #[cfg(feature = "websocket")]
     pub(crate) fn spawner(&self) -> Spawner<'a> {
         Spawner(Rc::downgrade(&self.0))
@@ -253,7 +253,7 @@ mod tests {
         crate::runtime::block_on(async {
             let done = Cell::new(false);
             let (open, opened) = futures::channel::oneshot::channel::<()>();
-            let tasks = Tasks::default();
+            let tasks = TaskSet::default();
             let connection = async {
                 tasks.execute(async {
                     let _ = opened.await;
@@ -280,7 +280,7 @@ mod tests {
     fn a_connection_is_idle_only_while_no_task_runs() {
         crate::runtime::block_on(async {
             let limit = Duration::from_millis(50);
-            let tasks = Tasks::default();
+            let tasks = TaskSet::default();
             let (open, opened) = futures::channel::oneshot::channel::<()>();
             let busy = async {
                 tasks.execute(async {
@@ -313,7 +313,7 @@ mod tests {
     #[test]
     fn a_task_spawned_by_a_task_runs_too() {
         crate::runtime::block_on(async {
-            let tasks = Tasks::default();
+            let tasks = TaskSet::default();
             let done = Rc::new(Cell::new(false));
             let (inner, flag) = (tasks.clone(), Rc::clone(&done));
             tasks.execute(async move {

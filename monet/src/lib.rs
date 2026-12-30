@@ -16,16 +16,15 @@ mod request;
 mod serve_dir;
 mod server;
 mod state;
-
-#[cfg(feature = "__private")]
-#[doc(hidden)]
-pub mod test_util;
-
 mod runtime;
 mod acceptor;
 mod worker;
 mod wrappers;
 mod control;
+
+#[cfg(feature = "__private")]
+#[doc(hidden)]
+pub mod test_util;
 
 #[cfg(feature = "cookie")]
 mod cookies;
@@ -52,7 +51,7 @@ pub use crate::{
     handler::{Handler, IntoHandler},
     middleware::{Middleware, Next},
     request::{Extensions, Parts, Request},
-    response::{ErrorResponse, IntoResponse, Response},
+    response::{ErrorResponse, IntoResponse, Redirect, Response},
     router::Router,
     runtime::block_on,
     serve_dir::{ServeDir, ServeFile},
@@ -60,7 +59,7 @@ pub use crate::{
     sse::Sse,
     state::{State, StateType},
     worker::Worker,
-    wrappers::{Form, Html, Json, Path, Query, Redirect},
+    wrappers::{Form, Html, Json, Path, Query},
 };
 
 #[cfg(feature = "cookie")]

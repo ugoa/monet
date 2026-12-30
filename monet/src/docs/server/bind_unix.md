@@ -4,13 +4,13 @@ A reverse proxy on the same machine, such as nginx, can reach the server through
 file, and the file's permissions decide who else gets to:
 
 ```rust,no_run
-# #[cfg(unix)] {
+#[cfg(unix)] {
 use monet::{Router, Server};
 
 Server::new(Router::new)
     .bind_unix("/run/app.sock")
     .run();
-# }
+}
 ```
 
 Requests that come in on a socket have no [`Request::peer_addr`](crate::Request::peer_addr). With

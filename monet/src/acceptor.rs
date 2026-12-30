@@ -25,7 +25,6 @@ use std::{
 };
 
 const BACKLOG: i32 = 1024;
-const WAKE: Token = Token(usize::MAX);
 
 pub(super) fn bind_any(addrs: &[SocketAddr]) -> TcpListener {
     let mut last_err = None;
@@ -43,8 +42,10 @@ pub(super) fn bind_any(addrs: &[SocketAddr]) -> TcpListener {
 
 fn bind(addr: SocketAddr) -> io::Result<TcpListener> {
     let socket = Socket::new(Domain::for_address(addr), Type::STREAM, Some(Protocol::TCP))?;
+
     #[cfg(unix)]
     socket.set_reuse_address(true)?;
+
     socket.bind(&addr.into())?;
     socket.listen(BACKLOG)?;
     socket.set_nonblocking(true)?;
@@ -54,23 +55,22 @@ fn bind(addr: SocketAddr) -> io::Result<TcpListener> {
 /// Listens on the Unix socket at `path`.
 #[cfg(unix)]
 pub(super) fn bind_unix(path: &Path) -> UnixListener {
-    bind_unix_socket(path).unwrap_or_else(|e| panic!("cannot listen on {}: {e}", path.display()))
-}
+    let bind_unix_socket = || -> io::Result<UnixListener> {
+        let stale_socket = fs::symlink_metadata(path)
+            .is_ok_and(|meta| meta.file_type().is_socket())
+            && UnixStream::connect(path)
+                .is_err_and(|e| e.kind() == io::ErrorKind::ConnectionRefused);
+        if stale_socket {
+            fs::remove_file(path)?;
+        }
+        let socket = Socket::new(Domain::UNIX, Type::STREAM, None)?;
+        socket.bind(&socket2::SockAddr::unix(path)?)?;
+        socket.listen(BACKLOG)?;
+        socket.set_nonblocking(true)?;
+        Ok(UnixListener::from_std(socket.into()))
+    };
 
-/// A socket file that a server left behind when it stopped is replaced, but a running server's
-/// socket isn't, and neither is a file that isn't a socket.
-#[cfg(unix)]
-fn bind_unix_socket(path: &Path) -> io::Result<UnixListener> {
-    let stale_socket = fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_socket())
-        && UnixStream::connect(path).is_err_and(|e| e.kind() == io::ErrorKind::ConnectionRefused);
-    if stale_socket {
-        fs::remove_file(path)?;
-    }
-    let socket = Socket::new(Domain::UNIX, Type::STREAM, None)?;
-    socket.bind(&socket2::SockAddr::unix(path)?)?;
-    socket.listen(BACKLOG)?;
-    socket.set_nonblocking(true)?;
-    Ok(UnixListener::from_std(socket.into()))
+    bind_unix_socket().unwrap_or_else(|e| panic!("cannot listen on {}: {e}", path.display()))
 }
 
 pub(super) enum Listener {
@@ -182,6 +182,7 @@ pub(super) struct Acceptor {
     next: usize,
 }
 
+/// Makes one channel per worker: the acceptor keeps the senders and each worker gets an inbox.
 pub(super) fn channels(n: usize) -> (Acceptor, Vec<Inbox>) {
     let (workers, inboxes) = (0..n).map(|_| futures_mpsc::unbounded()).unzip();
     (Acceptor { workers, next: 0 }, inboxes)
@@ -221,28 +222,41 @@ impl Acceptor {
     /// registered with mio's `Poll` under its index.
     fn accept(&mut self, listeners: &mut [Listener], control: &Control) -> io::Result<()> {
         let mut poll = Poll::new()?;
-        control.set_waker(Waker::new(poll.registry(), WAKE)?);
+
         for (key, listener) in listeners.iter_mut().enumerate() {
             poll.registry()
                 .register(listener.source(), Token(key), Interest::READABLE)?;
         }
 
+        let shutdown_token = Token(usize::MAX);
+        control.set_shutdown_waker(Waker::new(poll.registry(), shutdown_token)?);
+
         let mut events = Events::with_capacity(listeners.len() + 1);
-        let mut ready = Vec::new();
-        let mut failed = Vec::new();
+        let mut ready: Vec<usize> = Vec::new();
+        let mut failed: Vec<usize> = Vec::new();
         loop {
             if control.is_shutdown_triggered() {
                 return Ok(());
             }
-            // Readiness is edge-triggered, so a listener that failed gets no new event for the
-            // connections still in its queue. Retry it at once.
-            let timeout = (!failed.is_empty()).then_some(Duration::ZERO);
+
+            // Readiness is edge-triggered, so a previously failed listener won't be notified again
+            // unless a new connection arrives. To accept the connections still waiting, set the timeout
+            // to 0 so poll() returns immediately and listener.accept() can be retried.
+            let timeout: Option<Duration> = (!failed.is_empty()).then_some(Duration::ZERO);
+
+            // Sleep until:
+            //  - a listener has a connection,
+            //  - the shutdown waker fires,
+            //  - a signal fired
+            // Or returns without sleeping when there are failed listeners waiting to retry.
             match poll.poll(&mut events, timeout) {
                 Ok(()) => (),
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                 Err(e) => return Err(e),
             }
+
             ready.extend(events.iter().map(|event| event.token().0));
+            // All failed events are moved into ready, and the list is cleared up.
             ready.append(&mut failed);
             for key in ready.drain(..) {
                 let Some(listener) = listeners.get(key) else {
@@ -276,8 +290,8 @@ impl Acceptor {
         }
     }
 
-    // Sends the connection to the workers in turn. A worker that has stopped is dropped from the
-    // list, and the next one gets the connection. Returns false when no worker is left.
+    /// Sends the connection to the workers in turn. A worker failed to receive is removed from the
+    /// list, and the next one gets the connection. Returns false when no worker is left.
     fn dispatch(&mut self, mut stream: Stream) -> bool {
         while !self.workers.is_empty() {
             let i = self.next % self.workers.len();

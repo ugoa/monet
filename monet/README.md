@@ -33,10 +33,12 @@ fn main() {
 
     monet::Server::new(async move || {
         let router = Router::new().at("/users/{id}/orders", get(orders));
+
         let state = State::new()
             .add(Db::connect(&config.db_url).await)
             .add(config.clone())
             .add(view.clone());
+
         (router, state)
     })
     .bind("127.0.0.1:9527")

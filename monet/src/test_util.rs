@@ -50,7 +50,7 @@ use http_body_util::BodyExt;
 
 use crate::{
     Control, Request, Response, Router, State, Worker, body::Body, response::ResponseFut,
-    worker::TaskQueue,
+    worker::task::TaskQueue,
 };
 
 /// Server types that the tests in `monet/tests` name, which the crate root does not export.

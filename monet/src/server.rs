@@ -15,8 +15,10 @@ use tracing::{debug, info, trace};
 
 use self::task::{IntoServerTask, PendingTask, PendingTasks};
 use crate::{
-    Router, acceptor,
+    Router,
+    acceptor::{self, Listener},
     control::{Control, ShutdownSignal, watch_custom_signal, watch_os_signal},
+    runtime,
     state::State,
     worker,
 };
@@ -101,10 +103,10 @@ impl Listen {
 }
 
 #[doc(hidden)]
-pub struct SyncFactory;
+pub struct SyncFactoryMarker;
 
 #[doc(hidden)]
-pub struct AsyncFactory;
+pub struct AsyncFactoryMarker;
 
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
@@ -119,7 +121,7 @@ pub trait AppFactory<M>: Send + Sync + 'static {
     fn build(&self) -> impl Future<Output = Self::App>;
 }
 
-impl<R, F> AppFactory<SyncFactory> for F
+impl<R, F> AppFactory<SyncFactoryMarker> for F
 where
     R: IntoApp,
     F: Send + Sync + 'static + Fn() -> R,
@@ -131,7 +133,7 @@ where
     }
 }
 
-impl<R, F> AppFactory<AsyncFactory> for F
+impl<R, F> AppFactory<AsyncFactoryMarker> for F
 where
     R: IntoApp,
     F: Send + Sync + 'static + AsyncFn() -> R,
@@ -144,14 +146,14 @@ where
 }
 
 #[doc = include_str!("docs/server.md")]
-pub struct Server<F, A = Unbound, M = SyncFactory, B = ()> {
+pub struct Server<F, A = Unbound, M = SyncFactoryMarker, B = ()> {
     factory: Arc<F>,
     listen: Vec<Listen>,
     workers: usize,
     control: Control,
     shutdown_signal: ShutdownSignal,
     shutdown_timeout: Duration,
-    connections: worker::ConnectionConfig,
+    conn_config: worker::ConnectionConfig,
     tasks: B,
     _marker: PhantomData<fn() -> (A, M)>,
 }
@@ -169,7 +171,7 @@ where
             control: Control::new(),
             shutdown_signal: ShutdownSignal::Os,
             shutdown_timeout: Duration::from_secs(30),
-            connections: worker::ConnectionConfig {
+            conn_config: worker::ConnectionConfig {
                 header_read_timeout: Some(Duration::from_secs(30)),
                 max_header_size: None,
                 #[cfg(feature = "http2")]
@@ -231,7 +233,7 @@ where
             control: self.control,
             shutdown_signal: self.shutdown_signal,
             shutdown_timeout: self.shutdown_timeout,
-            connections: self.connections,
+            conn_config: self.conn_config,
             tasks: self.tasks,
             _marker: PhantomData,
         }
@@ -275,7 +277,7 @@ where
     /// HTTP/2 connection, which sends its requests side by side, is closed once it has had no
     /// request in flight for that long, and a request that takes longer keeps it open.
     pub fn header_read_timeout(mut self, timeout: impl Into<Option<Duration>>) -> Self {
-        self.connections.header_read_timeout = timeout.into();
+        self.conn_config.header_read_timeout = timeout.into();
         self
     }
 
@@ -286,7 +288,7 @@ where
     /// about 400 KB for HTTP/1.1, which is also as high as it goes, and 16 KB for HTTP/2. HTTP/1.1
     /// also counts the request line, and HTTP/2 adds 32 bytes for each header.
     pub fn max_header_size(mut self, bytes: usize) -> Self {
-        self.connections.max_header_size = Some(bytes);
+        self.conn_config.max_header_size = Some(bytes);
         self
     }
 
@@ -298,7 +300,7 @@ where
     /// lower limit keeps one busy client from crowding out the worker's other connections.
     #[cfg(feature = "http2")]
     pub fn http2_max_concurrent_streams(mut self, max: u32) -> Self {
-        self.connections.http2_max_concurrent_streams = max;
+        self.conn_config.http2_max_concurrent_streams = max;
         self
     }
 
@@ -311,7 +313,7 @@ where
     /// network during a quiet gRPC stream. `None` turns the pings off.
     #[cfg(feature = "http2")]
     pub fn http2_keep_alive(mut self, interval: impl Into<Option<Duration>>) -> Self {
-        self.connections.http2_keep_alive = interval.into();
+        self.conn_config.http2_keep_alive = interval.into();
         self
     }
 
@@ -350,7 +352,7 @@ where
             control: self.control,
             shutdown_signal: self.shutdown_signal,
             shutdown_timeout: self.shutdown_timeout,
-            connections: self.connections,
+            conn_config: self.conn_config,
             tasks: (
                 self.tasks,
                 PendingTask(task, Location::caller(), PhantomData),
@@ -376,11 +378,10 @@ where
         let cores = core_affinity::get_core_ids().unwrap_or_default();
         let core_ids = worker_cores(self.workers, available, &cores);
 
-        let factory = self.factory;
-        let app_factory = async move || factory.build().await;
+        let app_factory = async move || self.factory.build().await;
 
-        let listeners: Vec<_> = self.listen.iter().map(Listen::bind).collect();
-        let socket_files: Vec<_> = listeners
+        let listeners: Vec<Listener> = self.listen.iter().map(Listen::bind).collect();
+        let socket_files: Vec<PathBuf> = listeners
             .iter()
             .filter_map(acceptor::Listener::socket_file)
             .collect();
@@ -402,7 +403,7 @@ where
             self.tasks,
             &self.control,
             self.shutdown_timeout,
-            self.connections,
+            self.conn_config,
         );
         self.control.trigger_shutdown();
         for path in socket_files {
@@ -429,7 +430,7 @@ fn spawn_workers<R, F, B>(
     tasks: B,
     control: &Control,
     timeout: Duration,
-    connections: worker::ConnectionConfig,
+    conn_config: worker::ConnectionConfig,
 ) where
     B: PendingTasks,
     R: IntoApp,
@@ -443,7 +444,7 @@ fn spawn_workers<R, F, B>(
             let factory = Arc::clone(factory);
             let ready_tx = ready_tx.clone();
 
-            let thread = thread::Builder::new().name(format!("monet-worker-{worker_id}"));
+            let thread = thread::Builder::new().name(format!("monet-worker{worker_id}"));
             let spawned = thread.spawn_scoped(scope, move || {
                 trace!(
                     target: "monet::worker",
@@ -461,17 +462,18 @@ fn spawn_workers<R, F, B>(
                     );
                 }
 
-                worker::run(
+                runtime::block_on(worker::run(
                     worker_id,
                     async move { factory().await },
                     inbox,
                     ready_tx,
                     control,
                     timeout,
-                    connections,
-                );
+                    conn_config,
+                ));
+                debug!(target: "monet::worker", "worker {worker_id} stopped");
             });
-            spawned.expect("cannot start a worker thread");
+            spawned.expect("should start a worker thread");
         }
         drop(ready_tx);
 
@@ -490,7 +492,7 @@ fn spawn_workers<R, F, B>(
             accept()
         } else {
             let acceptor = scope.spawn(accept);
-            task::run(tasks, control, timeout);
+            self::task::run(tasks, control, timeout);
             acceptor
                 .join()
                 .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
