@@ -444,7 +444,7 @@ fn spawn_workers<R, F, B>(
             let factory = Arc::clone(factory);
             let ready_tx = ready_tx.clone();
 
-            let thread = thread::Builder::new().name(format!("monet-worker-{worker_id}"));
+            let thread = thread::Builder::new().name(format!("monet-worker{worker_id}"));
             let spawned = thread.spawn_scoped(scope, move || {
                 trace!(
                     target: "monet::worker",
