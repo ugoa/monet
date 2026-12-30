@@ -264,7 +264,9 @@ async fn serve(
                 http::StatusCode::INTERNAL_SERVER_ERROR.into_response()
             });
 
+            #[cfg(not(feature = "grpc"))]
             let status = "";
+
             // When gRPC call that ends before any message, grpc-status will be present in response
             // header instead of trailers.
             #[cfg(feature = "grpc")]
