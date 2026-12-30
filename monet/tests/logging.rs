@@ -98,7 +98,7 @@ fn a_panic_in_a_response_body_is_logged() {
 
     let logs = wait_for_log("the body broke");
     assert!(
-        logs.contains("a connection panicked, outside a handler: the body broke"),
+        logs.contains("a connection panicked outside handler: the body broke"),
         "{logs}"
     );
 }
