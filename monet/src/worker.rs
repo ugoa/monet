@@ -11,7 +11,7 @@ use std::{
 
 use futures::{
     FutureExt,
-    future::{Either, LocalBoxFuture, pending, poll_fn, select},
+    future::{LocalBoxFuture, pending, poll_fn},
 };
 use futures_concurrency::future::{FutureGroup, Race};
 use hyper::{server::conn::http1, service::service_fn};
