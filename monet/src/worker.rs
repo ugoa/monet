@@ -174,9 +174,49 @@ pub(crate) struct ConnectionConfig {
     pub(crate) http2_keep_alive: Option<Duration>,
 }
 
-/// Serves an accepted connection until it closes. Once the worker drains, the connection finishes
-/// the requests in flight and then closes, and one whose TLS handshake hasn't finished closes
-/// at once. `worker_id` and the request_counter make the id of each request.
+async fn serve2(
+    stream: acceptor::Stream,
+    router: &Router,
+    state: &State,
+    drain: &LatchListener,
+    config: ConnectionConfig,
+    worker_id: usize,
+    request_counter: &Cell<u64>,
+) -> hyper::Result<()> {
+    let ConnectionConfig {
+        header_read_timeout,
+        max_header_size,
+        ..
+    } = config;
+
+    let (peer_addr, is_tls) = (stream.peer_addr(), stream.is_tls());
+
+    let io = connect(stream, header_read_timeout).map(Some);
+
+    let (io, protocol) = match (io, drain.clone().map(|_| None)).race().await {
+        Some(Ok(io)) => io,
+        Some(Err(e)) => {
+            debug!("cannot set up a connection from {peer_addr:?}: {e}");
+            return Ok(());
+        }
+        None => return Ok(()),
+    };
+
+    #[cfg(feature = "websocket")]
+    let upgraded = Cell::new(None);
+
+    #[cfg(feature = "http2")]
+    let tasks = crate::http2::Tasks::default();
+
+    #[cfg(all(feature = "websocket", feature = "http2"))]
+    let spawner = tasks.spawner();
+
+    Ok(())
+}
+
+/// Serves an accepted connection. Once the worker start to drain, the connection finishes
+/// the in-flight requests and then closes. For the one whose TLS handshake hasn't finished,
+/// it closes immediately.
 async fn serve(
     stream: acceptor::Stream,
     router: &Router,
@@ -191,9 +231,9 @@ async fn serve(
         max_header_size,
         ..
     } = config;
-    let (peer_addr, tls) = (stream.peer_addr(), stream.is_tls());
-    let connect = connect(stream, header_read_timeout).map(Some);
-    let (io, protocol) = match (connect, drain.clone().map(|_| None)).race().await {
+    let (peer_addr, is_tls) = (stream.peer_addr(), stream.is_tls());
+    let io = connect(stream, header_read_timeout).map(Some);
+    let (io, protocol) = match (io, drain.clone().map(|_| None)).race().await {
         Some(Ok(io)) => io,
         Some(Err(e)) => {
             debug!("cannot set up a connection from {peer_addr:?}: {e}");
@@ -201,18 +241,23 @@ async fn serve(
         }
         None => return Ok(()),
     };
-    // The WebSocket of an HTTP/1.1 connection, which runs once hyper hands the connection over.
+
     #[cfg(feature = "websocket")]
     let upgraded = Cell::new(None);
+
     #[cfg(feature = "http2")]
     let tasks = crate::http2::Tasks::default();
+
     #[cfg(all(feature = "websocket", feature = "http2"))]
     let spawner = tasks.spawner();
+
     let service = service_fn(|req: hyper::Request<_>| {
         #[cfg(all(feature = "websocket", feature = "http2"))]
         let spawner = spawner.clone();
+
         #[cfg(feature = "websocket")]
         let upgraded = &upgraded;
+
         request_counter.set(request_counter.get() + 1);
         let span = info_span!(
             target: "monet::span",
@@ -227,17 +272,23 @@ async fn serve(
         async move {
             // The logs leave the query out, as it often holds tokens or other private data.
             let (method, uri, start) = (req.method().clone(), req.uri().clone(), Instant::now());
+
             #[cfg(feature = "grpc")]
             let grpc = crate::grpc::GrpcCall::of(req.headers());
+
             #[cfg(feature = "websocket")]
             let (mut req, slot) = crate::websocket::SocketSlot::attach(req, state);
+
             #[cfg(not(feature = "websocket"))]
             let mut req = crate::Request::from(req);
+
             req.parts.peer_addr = peer_addr;
-            req.parts.tls = tls;
+            req.parts.tls = is_tls;
             let handler = AssertUnwindSafe(router.dispatch(req, state)).catch_unwind();
+
             #[cfg(feature = "grpc")]
             let handler = crate::grpc::until_deadline(grpc.as_ref(), handler);
+
             // A panicking handler gets a 500, instead of a connection that closes without a response.
             let response = handler.await.unwrap_or_else(|panic| {
                 error!(%method, path = %uri.path(), "a handler panicked: {}", to_str(&*panic));
@@ -256,6 +307,7 @@ async fn serve(
                 start.elapsed()
             );
             request_span.record("status", response.status().as_u16());
+
             // An HTTP/2 socket is a stream of the connection, and runs beside its other requests.
             #[cfg(feature = "websocket")]
             if let Some(task) = slot.and_then(|slot| slot.take()) {
@@ -265,11 +317,13 @@ async fn serve(
                     runtime::Protocol::Http2 => spawner.spawn(crate::websocket::run(task, state)),
                 }
             }
+
             #[cfg(feature = "grpc")]
             let response = match &grpc {
                 Some(call) => crate::grpc::finish(call, response).await,
                 None => response,
             };
+
             Ok::<_, Infallible>(response)
         }
         .instrument(span)
@@ -287,6 +341,7 @@ async fn serve(
             let conn = builder.serve_connection(io, service).with_upgrades();
             until_drained(conn, drain, |conn| conn.graceful_shutdown()).await
         }
+
         #[cfg(feature = "http2")]
         runtime::Protocol::Http2 => {
             let mut builder = hyper::server::conn::http2::Builder::new(tasks.clone());
@@ -300,8 +355,10 @@ async fn serve(
             if let Some(bytes) = max_header_size {
                 builder.max_header_list_size(u32::try_from(bytes).unwrap_or(u32::MAX));
             }
+
             #[cfg(feature = "websocket")]
             builder.enable_connect_protocol();
+
             let conn = builder.serve_connection(io, service);
             // An HTTP/2 connection closes when no request is in flight for the header read timeout,
             // just as an HTTP/1.1 connection closes while it waits for its next request.
@@ -317,10 +374,12 @@ async fn serve(
                 .await
         }
     };
+
     #[cfg(feature = "websocket")]
     if let Some(task) = upgraded.take() {
         crate::websocket::run(task, state).await;
     }
+
     result
 }
 
@@ -341,23 +400,27 @@ async fn connect(
     let connect = async {
         #[cfg(feature = "http2")]
         let plain = !stream.is_tls();
+
         let (io, protocol) = runtime::connection(stream).await?;
+
         #[cfg(feature = "http2")]
         if plain {
             return crate::http2::sniff(io).await;
         }
+
         #[cfg(feature = "http2")]
         let io = crate::http2::Rewind::new(io);
+
         Ok((io, protocol))
     };
     let Some(timeout) = timeout else {
         return connect.await;
     };
-    let timed_out = async {
+    let timeout_fut = async {
         runtime::sleep(timeout).await;
         Err(std::io::ErrorKind::TimedOut.into())
     };
-    (connect, timed_out).race().await
+    (connect, timeout_fut).race().await
 }
 
 /// Runs `conn` until it closes. Once `drain` resolves, `graceful_shutdown` asks it to finish the
